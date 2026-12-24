@@ -7,6 +7,7 @@ import {
   ApiProblemError,
   authApi,
   doctorApi,
+  type AllowedReportMime,
   type DoctorPatientHeader,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
@@ -18,7 +19,7 @@ interface DoctorPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type DoctorTab = "timeline" | "encounter" | "history" | "appointments";
+type DoctorTab = "timeline" | "encounter" | "history" | "reports" | "appointments";
 
 export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const { t, i18n } = useTranslation();
@@ -71,6 +72,16 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
     "consultation" | "follow_up" | "dental_procedure" | "review"
   >("follow_up");
   const [apptNotes, setApptNotes] = useState("");
+
+  // Slice 5: Diagnostic report 2-phase upload & soft-retraction state
+  const [repEncounterId, setRepEncounterId] = useState("");
+  const [repTitle, setRepTitle] = useState("");
+  const [repCategory, setRepCategory] = useState<
+    "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other"
+  >("lab");
+  const [repFile, setRepFile] = useState<File | null>(null);
+  const [retractReportId, setRetractReportId] = useState<string | null>(null);
+  const [retractReason, setRetractReason] = useState("");
 
   const workspaceQuery = useQuery({
     queryKey: queryKeys.doctor.workspace(clinicSlug),
@@ -253,6 +264,82 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
       setActionError(err instanceof ApiProblemError ? err.detail : "Unable to schedule appointment.");
     },
   });
+
+  const uploadReportMutation = useMutation({
+    mutationFn: async () => {
+      if (!repFile) throw new Error("Choose a PDF, JPEG, PNG, or WebP file to upload.");
+      const allowed: readonly AllowedReportMime[] = [
+        "application/pdf",
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+      ];
+      if (!allowed.includes(repFile.type as AllowedReportMime)) {
+        throw new Error("Only PDF, JPEG, PNG, or WebP files are permitted (max 10 MB).");
+      }
+      const targetEncounterId = repEncounterId || record?.encounters.find((e) => e.authoring_clinic_id === record.viewing_clinic_id && e.authoring_doctor_user_id === record.viewing_doctor_user_id)?.id;
+      if (!targetEncounterId) {
+        throw new Error("Create an encounter in your active clinic before attaching a report.");
+      }
+      const init = await doctorApi.initiateReportUpload(clinicSlug, targetEncounterId, {
+        title: repTitle.trim(),
+        report_category: repCategory,
+        filename: repFile.name,
+        content_type: repFile.type as AllowedReportMime,
+        size_bytes: repFile.size,
+      });
+      const putResp = await fetch(init.upload_url, {
+        method: "PUT",
+        headers: { "Content-Type": init.required_content_type },
+        body: repFile,
+      });
+      if (!putResp.ok) {
+        throw new Error(`Private S3 upload failed (${putResp.status}).`);
+      }
+      return doctorApi.confirmReportUpload(clinicSlug, init.report.id);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Diagnostic report verified (magic bytes + SHA-256) and stored privately.");
+      setRepTitle("");
+      setRepFile(null);
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(
+        err instanceof ApiProblemError
+          ? err.detail
+          : err instanceof Error
+            ? err.message
+            : "Unable to upload report.",
+      );
+    },
+  });
+
+  const retractReportMutation = useMutation({
+    mutationFn: () => doctorApi.retractReport(clinicSlug, retractReportId!, retractReason.trim()),
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Report soft-retracted and hidden from the Patient Portal (audited).");
+      setRetractReportId(null);
+      setRetractReason("");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to retract report.");
+    },
+  });
+
+  async function handleDownloadDoctorReport(reportId: string) {
+    try {
+      const dl = await doctorApi.getReportDownloadUrl(clinicSlug, reportId);
+      window.open(dl.download_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to generate signed download link.");
+    }
+  }
 
   const endSessionMutation = useMutation({
     mutationFn: () => doctorApi.endClinicSession(),
@@ -497,6 +584,13 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   >
                     History &amp; Surgeries (
                     {(record?.history_entries.length ?? 0) + (record?.surgeries.length ?? 0)})
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "reports" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("reports")}
+                  >
+                    Reports ({record?.reports.length ?? 0})
                   </button>
                   <button
                     type="button"
@@ -974,6 +1068,178 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                 {h.authoring_clinic_name}
                               </div>
                               {h.details && <p style={{ margin: "0.4rem 0 0" }}>{h.details}</p>}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === "reports" && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <form
+                          className="cs-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            uploadReportMutation.mutate();
+                          }}
+                        >
+                          <h3>Upload Diagnostic Report (Private S3 + Magic-Byte Verification)</h3>
+                          <p className="cs-muted">
+                            Allowed: PDF, JPEG, PNG, WebP up to 10 MB. Disguised SVG/HTML/executables
+                            are automatically rejected and deleted.
+                          </p>
+                          <div className="cs-grid-2">
+                            <label className="cs-field">
+                              <span>Attach to your encounter</span>
+                              <select
+                                required
+                                value={repEncounterId}
+                                onChange={(e) => setRepEncounterId(e.target.value)}
+                              >
+                                <option value="">Select your encounter in this clinic...</option>
+                                {record.encounters
+                                  .filter(
+                                    (e) =>
+                                      e.authoring_clinic_id === record.viewing_clinic_id &&
+                                      e.authoring_doctor_user_id === record.viewing_doctor_user_id,
+                                  )
+                                  .map((e) => (
+                                    <option key={e.id} value={e.id}>
+                                      {e.encounter_date} — {e.chief_complaint.slice(0, 50)} ({e.status})
+                                    </option>
+                                  ))}
+                              </select>
+                            </label>
+                            <label className="cs-field">
+                              <span>Report category</span>
+                              <select
+                                value={repCategory}
+                                onChange={(e) =>
+                                  setRepCategory(
+                                    e.target.value as
+                                      | "lab"
+                                      | "imaging"
+                                      | "dental_xray"
+                                      | "discharge_summary"
+                                      | "other",
+                                  )
+                                }
+                              >
+                                <option value="lab">Lab Report</option>
+                                <option value="imaging">Imaging / Scan</option>
+                                <option value="dental_xray">Dental X-Ray</option>
+                                <option value="discharge_summary">Discharge Summary</option>
+                                <option value="other">Other Clinical Document</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label className="cs-field">
+                            <span>Report title</span>
+                            <input
+                              required
+                              minLength={2}
+                              value={repTitle}
+                              onChange={(e) => setRepTitle(e.target.value)}
+                              placeholder="e.g., Complete Blood Count (CBC) / Periapical X-Ray"
+                            />
+                          </label>
+                          <label className="cs-field">
+                            <span>Select PDF / JPEG / PNG / WebP file (max 10 MB)</span>
+                            <input
+                              type="file"
+                              required
+                              accept="application/pdf,image/jpeg,image/png,image/webp"
+                              onChange={(e) => setRepFile(e.target.files?.[0] ?? null)}
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="cs-btn cs-btn-primary"
+                            disabled={uploadReportMutation.isPending}
+                          >
+                            {uploadReportMutation.isPending
+                              ? "Uploading & Verifying Magic Bytes..."
+                              : "Upload & Verify Report"}
+                          </button>
+                        </form>
+
+                        <h4 style={{ marginTop: "1.25rem" }}>
+                          Patient Diagnostic Reports ({record.reports.length})
+                        </h4>
+                        <div className="cs-record-list">
+                          {record.reports.map((rep) => (
+                            <article key={rep.id} className="cs-record-item">
+                              <div className="cs-record-header">
+                                <div>
+                                  <span className="cs-badge">
+                                    {rep.report_category.replace("_", " ")} ·{" "}
+                                    {rep.upload_status.toUpperCase()}
+                                  </span>
+                                  <h4 style={{ margin: "0.35rem 0 0.15rem" }}>{rep.title}</h4>
+                                  <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                                    {rep.original_filename} ({Math.max(1, Math.round(rep.size_bytes / 1024))} KB) ·{" "}
+                                    {rep.authoring_doctor_name} · {rep.authoring_clinic_name}
+                                  </div>
+                                  {rep.retraction_reason && (
+                                    <p className="cs-alert cs-alert-error" style={{ marginTop: "0.4rem" }}>
+                                      Retracted: {rep.retraction_reason}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="cs-topbar-actions">
+                                  {rep.upload_status === "verified" && (
+                                    <button
+                                      type="button"
+                                      className="cs-btn cs-btn-secondary"
+                                      onClick={() => void handleDownloadDoctorReport(rep.id)}
+                                    >
+                                      Download (60s Signed URL)
+                                    </button>
+                                  )}
+                                  {rep.retractable_by_current_doctor && (
+                                    <button
+                                      type="button"
+                                      className="cs-btn cs-btn-danger"
+                                      onClick={() => setRetractReportId(rep.id)}
+                                    >
+                                      Soft-Retract
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {retractReportId === rep.id && (
+                                <form
+                                  className="cs-form"
+                                  style={{ marginTop: "0.75rem" }}
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    retractReportMutation.mutate();
+                                  }}
+                                >
+                                  <label className="cs-field">
+                                    <span>Mandatory retraction reason (audited)</span>
+                                    <input
+                                      required
+                                      minLength={5}
+                                      value={retractReason}
+                                      onChange={(e) => setRetractReason(e.target.value)}
+                                      placeholder="e.g., Uploaded wrong scan; replacement attached"
+                                    />
+                                  </label>
+                                  <div className="cs-topbar-actions">
+                                    <button type="submit" className="cs-btn cs-btn-danger">
+                                      Confirm Soft-Retraction
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="cs-btn cs-btn-secondary"
+                                      onClick={() => setRetractReportId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
                             </article>
                           ))}
                         </div>

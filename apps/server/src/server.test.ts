@@ -43,6 +43,12 @@ import {
   type PatientAccessTransparencyDTO,
 } from "./longitudinalRepository.js";
 import {
+  MIME_TO_EXT,
+  inspectReportMagicBytes,
+  sanitizeReportFilename,
+  type AllowedReportMime,
+} from "./magicBytes.js";
+import {
   CROCKFORD_ALPHABET,
   NAMMA_AROGYA_ID_REGEX,
   generateNammaArogyaPatientId,
@@ -50,6 +56,12 @@ import {
   normalizeNammaArogyaPatientId,
 } from "./patientId.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
+import type {
+  ClinicalReportDTO,
+  ReportDownloadUrlDTO,
+  ReportRepository,
+  ReportUploadInitDTO,
+} from "./reportRepository.js";
 import {
   DuplicatePatientError,
   type CreatePatientParams,
@@ -1129,6 +1141,249 @@ class InMemoryClinicalRepository implements ClinicalRepository {
   }
 }
 
+class InMemoryReportRepository implements ReportRepository {
+  reports: Array<ClinicalReportDTO & { storage_key: string }> = [];
+  objects = new Map<string, Uint8Array>();
+  securityEvents: Array<{ eventType: string; reportId: string }> = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+    private readonly longitudinalRepo: InMemoryLongitudinalRepository,
+    private readonly clinicalRepo: InMemoryClinicalRepository,
+  ) {}
+
+  private assertGrant(doctorUserId: string, clinicId: string, patientId: string): void {
+    const ok = this.longitudinalRepo.grants.some(
+      (g) =>
+        g.doctor_user_id === doctorUserId &&
+        g.clinic_id === clinicId &&
+        g.patient_id === patientId &&
+        g.revoked_at === null &&
+        new Date(g.expires_at).getTime() > Date.now(),
+    );
+    if (!ok) throw new PatientAccessGrantRequiredError();
+  }
+
+  async listReportsForDoctor(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+  }): Promise<ClinicalReportDTO[]> {
+    return this.reports
+      .filter((r) => {
+        if (r.patient_id !== params.patientId) return false;
+        const enc = this.clinicalRepo.encounters.find((e) => e.id === r.encounter_id);
+        const isAuthor =
+          r.authoring_clinic_id === params.clinicId &&
+          r.authoring_doctor_user_id === params.doctorUserId;
+        if (r.upload_status === "verified" && enc && enc.status !== "draft") return true;
+        return isAuthor && r.upload_status !== "rejected";
+      })
+      .map(({ storage_key: _k, ...r }) => ({
+        ...r,
+        retractable_by_current_doctor:
+          r.upload_status === "verified" &&
+          r.authoring_clinic_id === params.clinicId &&
+          r.authoring_doctor_user_id === params.doctorUserId,
+      }));
+  }
+
+  async listReportsForPatient(params: { patientId: string }): Promise<ClinicalReportDTO[]> {
+    return this.reports
+      .filter((r) => {
+        if (r.patient_id !== params.patientId || r.upload_status !== "verified") return false;
+        const enc = this.clinicalRepo.encounters.find((e) => e.id === r.encounter_id);
+        return Boolean(enc && enc.status !== "draft");
+      })
+      .map(({ storage_key: _k, ...r }) => ({ ...r, retractable_by_current_doctor: false }));
+  }
+
+  async initiateUpload(params: {
+    doctorUserId: string;
+    clinicId: string;
+    encounterId: string;
+    title: string;
+    reportCategory: "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other";
+    filename: string;
+    contentType: AllowedReportMime;
+    sizeBytes: number;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReportUploadInitDTO> {
+    const enc = this.clinicalRepo.encounters.find((e) => e.id === params.encounterId);
+    if (!enc) throw new ClinicalDomainError(404, "ENCOUNTER_NOT_FOUND", "Not found", "Missing.");
+    if (enc.authoring_clinic_id !== params.clinicId || enc.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(403, "CROSS_CLINIC_EDIT_FORBIDDEN", "Forbidden", "Other clinic.");
+    }
+    this.assertGrant(params.doctorUserId, params.clinicId, enc.patient_id);
+    const id = randomUUID();
+    const storageKey = `reports/${enc.patient_id}/${id}.${MIME_TO_EXT[params.contentType]}`;
+    const doc = this.doctorRepo.profiles.get(params.doctorUserId);
+    const mem = (this.doctorRepo.memberships.get(params.doctorUserId) ?? []).find(
+      (m) => m.clinic_id === params.clinicId,
+    );
+    const row = {
+      id,
+      encounter_id: enc.id,
+      patient_id: enc.patient_id,
+      authoring_clinic_id: params.clinicId,
+      authoring_clinic_name: mem?.clinic_name ?? "Clinic",
+      authoring_clinic_city: mem?.city ?? "Bengaluru",
+      authoring_doctor_user_id: params.doctorUserId,
+      authoring_doctor_name: doc?.full_name ?? "Doctor",
+      title: params.title,
+      report_category: params.reportCategory,
+      original_filename: sanitizeReportFilename(params.filename),
+      declared_mime: params.contentType,
+      verified_mime: null,
+      size_bytes: params.sizeBytes,
+      sha256_hex: null,
+      upload_status: "pending" as const,
+      magic_bytes_verified: false,
+      verified_at: null,
+      retracted_at: null,
+      retraction_reason: null,
+      created_at: new Date().toISOString(),
+      retractable_by_current_doctor: false,
+      storage_key: storageKey,
+    };
+    this.reports.unshift(row);
+    const { storage_key: _k, ...dto } = row;
+    return {
+      report: dto,
+      upload_url: `https://s3.ap-south-1.amazonaws.com/mock-bucket/${storageKey}?X-Amz-Expires=120`,
+      upload_method: "PUT",
+      required_content_type: params.contentType,
+      expires_in_seconds: 120,
+    };
+  }
+
+  async confirmUpload(params: {
+    doctorUserId: string;
+    clinicId: string;
+    reportId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ClinicalReportDTO> {
+    const idx = this.reports.findIndex((r) => r.id === params.reportId);
+    const cur = this.reports[idx];
+    if (!cur) throw new ClinicalDomainError(404, "REPORT_NOT_FOUND", "Not found", "Missing.");
+    if (cur.authoring_clinic_id !== params.clinicId || cur.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(403, "CROSS_CLINIC_EDIT_FORBIDDEN", "Forbidden", "Other clinic.");
+    }
+    const bytes = this.objects.get(cur.storage_key);
+    if (!bytes) {
+      throw new ClinicalDomainError(400, "REPORT_OBJECT_NOT_UPLOADED", "Not uploaded", "Upload first.");
+    }
+    const check = inspectReportMagicBytes(bytes, cur.declared_mime);
+    if (!check.valid || !check.detectedMime) {
+      this.objects.delete(cur.storage_key);
+      this.reports[idx] = { ...cur, upload_status: "rejected" };
+      this.securityEvents.push({
+        eventType: "report_magic_byte_spoof_rejected",
+        reportId: cur.id,
+      });
+      throw new ClinicalDomainError(
+        422,
+        "INVALID_FILE_SIGNATURE",
+        "Invalid or disguised file rejected",
+        check.rejectionReason ?? "Invalid magic bytes.",
+      );
+    }
+    const updated = {
+      ...cur,
+      verified_mime: check.detectedMime,
+      size_bytes: bytes.length,
+      sha256_hex: "0".repeat(64),
+      upload_status: "verified" as const,
+      magic_bytes_verified: true,
+      verified_at: new Date().toISOString(),
+      retractable_by_current_doctor: true,
+    };
+    this.reports[idx] = updated;
+    const { storage_key: _k, ...dto } = updated;
+    return dto;
+  }
+
+  async createDoctorDownloadUrl(params: {
+    doctorUserId: string;
+    clinicId: string;
+    reportId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReportDownloadUrlDTO> {
+    const cur = this.reports.find((r) => r.id === params.reportId);
+    if (!cur || cur.upload_status !== "verified" || !cur.verified_mime) {
+      throw new ClinicalDomainError(404, "REPORT_NOT_FOUND", "Not found", "Missing.");
+    }
+    this.assertGrant(params.doctorUserId, params.clinicId, cur.patient_id);
+    return {
+      report_id: cur.id,
+      filename: cur.original_filename,
+      content_type: cur.verified_mime,
+      download_url: `https://s3.ap-south-1.amazonaws.com/mock-bucket/${cur.storage_key}?X-Amz-Expires=60`,
+      expires_in_seconds: 60,
+    };
+  }
+
+  async createPatientDownloadUrl(params: {
+    patientUserId: string;
+    reportId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReportDownloadUrlDTO> {
+    const pat = this.patientRepo.byUserId.get(params.patientUserId);
+    const cur = this.reports.find((r) => r.id === params.reportId);
+    const enc = cur ? this.clinicalRepo.encounters.find((e) => e.id === cur.encounter_id) : undefined;
+    if (
+      !pat ||
+      !cur ||
+      cur.patient_id !== pat.patient_id ||
+      cur.upload_status !== "verified" ||
+      !cur.verified_mime ||
+      !enc ||
+      enc.status === "draft"
+    ) {
+      throw new ClinicalDomainError(404, "REPORT_NOT_FOUND", "Not found", "Missing.");
+    }
+    return {
+      report_id: cur.id,
+      filename: cur.original_filename,
+      content_type: cur.verified_mime,
+      download_url: `https://s3.ap-south-1.amazonaws.com/mock-bucket/${cur.storage_key}?X-Amz-Expires=60`,
+      expires_in_seconds: 60,
+    };
+  }
+
+  async retractReport(params: {
+    doctorUserId: string;
+    clinicId: string;
+    reportId: string;
+    reason: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ClinicalReportDTO> {
+    const idx = this.reports.findIndex((r) => r.id === params.reportId);
+    const cur = this.reports[idx];
+    if (!cur) throw new ClinicalDomainError(404, "REPORT_NOT_FOUND", "Not found", "Missing.");
+    if (cur.authoring_clinic_id !== params.clinicId || cur.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(403, "CROSS_CLINIC_EDIT_FORBIDDEN", "Forbidden", "Other clinic.");
+    }
+    const updated = {
+      ...cur,
+      upload_status: "retracted" as const,
+      retracted_at: new Date().toISOString(),
+      retraction_reason: params.reason,
+      retractable_by_current_doctor: false,
+    };
+    this.reports[idx] = updated;
+    this.securityEvents.push({ eventType: "clinical_report_retracted", reportId: cur.id });
+    const { storage_key: _k, ...dto } = updated;
+    return dto;
+  }
+}
+
 async function startTestServer(options?: { requireEmailVerification?: boolean }) {
   const auth = new FakeAuthGateway();
   auth.requireEmailVerification = options?.requireEmailVerification ?? false;
@@ -1136,6 +1391,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
   const doctorRepo = new InMemoryDoctorRepository();
   const longitudinalRepo = new InMemoryLongitudinalRepository(repo, doctorRepo);
   const clinicalRepo = new InMemoryClinicalRepository(repo, doctorRepo, longitudinalRepo);
+  const reportRepo = new InMemoryReportRepository(repo, doctorRepo, longitudinalRepo, clinicalRepo);
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
     auth,
@@ -1143,6 +1399,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
     doctorRepo,
     longitudinalRepo,
     clinicalRepo,
+    reportRepo,
     rateLimiter,
     backendHealthCheck: async () => true,
     appUrl: "https://namma-arogya.amplify.app",
@@ -1160,6 +1417,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
     doctorRepo,
     longitudinalRepo,
     clinicalRepo,
+    reportRepo,
   };
 }
 
@@ -2018,5 +2276,245 @@ describe("Namma Arogya Slice 4 — Longitudinal Clinical Records, Cross-Clinic I
     ).json()) as PatientPortalRecordsDTO;
     expect(patAmended.encounters[0]?.status).toBe("amended");
     expect(patAmended.encounters[0]?.addenda[0]?.correction_text).toContain("5 days");
+  });
+});
+
+describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Security & Soft-Retraction (DOC-05)", () => {
+  it("inspects magic bytes strictly (accepts real PDF/JPEG/PNG/WebP; rejects spoofed SVG/HTML/EXE/MIME mismatch)", () => {
+    expect(inspectReportMagicBytes(Buffer.from("%PDF-1.7\n1 0 obj"), "application/pdf").valid).toBe(
+      true,
+    );
+    expect(
+      inspectReportMagicBytes(
+        Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+        "image/png",
+      ).valid,
+    ).toBe(true);
+    expect(
+      inspectReportMagicBytes(
+        Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]),
+        "image/jpeg",
+      ).valid,
+    ).toBe(true);
+    expect(
+      inspectReportMagicBytes(Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 "), "image/webp").valid,
+    ).toBe(true);
+
+    // Spoofed SVG disguised as PNG
+    expect(
+      inspectReportMagicBytes(Buffer.from("<svg onload=alert(1)></svg>"), "image/png").valid,
+    ).toBe(false);
+    // Spoofed HTML disguised as PDF
+    expect(
+      inspectReportMagicBytes(Buffer.from("<!DOCTYPE html><script>x</script>"), "application/pdf")
+        .valid,
+    ).toBe(false);
+    // Windows PE EXE disguised as JPEG
+    expect(
+      inspectReportMagicBytes(
+        Uint8Array.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]),
+        "image/jpeg",
+      ).valid,
+    ).toBe(false);
+    // Real PNG disguised as declared PDF -> MIME mismatch rejected
+    expect(
+      inspectReportMagicBytes(
+        Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        "application/pdf",
+      ).valid,
+    ).toBe(false);
+  });
+
+  it("rejects spoofed SVG upload with 422 + deletes S3 object + alerts security_events, verifies real PDF for patient 60s download, and enforces soft-retraction", async () => {
+    const { baseUrl, auth, doctorRepo, reportRepo } = await startTestServer();
+
+    // Register synthetic patient
+    const reg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.77" },
+      body: JSON.stringify({
+        full_name: "Priya Slice5",
+        email: "priya.slice5@nammaarogya.example.com",
+        contact_number: "+91 98450 55443",
+        permanent_address: "55 Synthetic Avenue, Bengaluru 560001",
+        password: "SyntheticStrongPass!2026",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (reg.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const pat = ((await reg.json()) as { patient: PatientProfileDTO }).patient;
+
+    // Seed verified doctor
+    const clinicAId = randomUUID();
+    const docId = `doc_${randomUUID()}`;
+    auth.usersByEmail.set("dr.slice5@nammaarogya.example.com", {
+      id: docId,
+      email: "dr.slice5@nammaarogya.example.com",
+      password: "SyntheticDoctorPass!2026",
+      name: "Dr. Vikram Rao",
+    });
+    doctorRepo.seedDoctor(
+      {
+        user_id: docId,
+        full_name: "Dr. Vikram Rao",
+        registration_number: "KMC-SYNTH-2026-005",
+        discipline: "medical",
+        specialty: "General Medicine",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicAId,
+          clinic_slug: "indiranagar-general",
+          clinic_code: "NA-IND-01",
+          clinic_name: "Indiranagar General Clinic",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.slice5@nammaarogya.example.com",
+        password: "SyntheticDoctorPass!2026",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_slug: "indiranagar-general" }),
+    });
+    await fetch(`${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: pat.namma_arogya_id }),
+    });
+
+    const enc = (await (
+      await fetch(
+        `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/${pat.patient_id}/encounters`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: docCookie },
+          body: JSON.stringify({
+            discipline: "medical",
+            chief_complaint: "CBC Lab Review",
+            examination_analysis: "Routine hematology panel ordered.",
+            finalize_immediately: true,
+          }),
+        },
+      )
+    ).json()) as EncounterDTO;
+
+    // 1. Spoofed SVG uploaded with declared application/pdf -> 422 INVALID_FILE_SIGNATURE + object purged!
+    const badInit = (await (
+      await fetch(
+        `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/encounters/${enc.id}/reports/upload-url`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: docCookie },
+          body: JSON.stringify({
+            title: "Disguised Payload",
+            report_category: "lab",
+            filename: "fake.pdf",
+            content_type: "application/pdf",
+            size_bytes: 42,
+          }),
+        },
+      )
+    ).json()) as ReportUploadInitDTO;
+
+    const badStored = reportRepo.reports.find((r) => r.id === badInit.report.id)!;
+    reportRepo.objects.set(badStored.storage_key, Buffer.from("<svg onload=alert(1)></svg>"));
+
+    const badConfirm = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/reports/${badInit.report.id}/confirm`,
+      { method: "POST", headers: { cookie: docCookie } },
+    );
+    expect(badConfirm.status).toBe(422);
+    expect(((await badConfirm.json()) as { code: string }).code).toBe("INVALID_FILE_SIGNATURE");
+    expect(reportRepo.objects.has(badStored.storage_key)).toBe(false);
+    expect(
+      reportRepo.securityEvents.some((e) => e.eventType === "report_magic_byte_spoof_rejected"),
+    ).toBe(true);
+
+    // 2. Valid PDF upload -> confirmed & visible read-only to patient with 60s signed download!
+    const goodInit = (await (
+      await fetch(
+        `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/encounters/${enc.id}/reports/upload-url`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: docCookie },
+          body: JSON.stringify({
+            title: "Complete Blood Count",
+            report_category: "lab",
+            filename: "cbc-report.pdf",
+            content_type: "application/pdf",
+            size_bytes: 128,
+          }),
+        },
+      )
+    ).json()) as ReportUploadInitDTO;
+
+    const goodStored = reportRepo.reports.find((r) => r.id === goodInit.report.id)!;
+    reportRepo.objects.set(goodStored.storage_key, Buffer.from("%PDF-1.7\n%Synthetic CBC PDF\n"));
+
+    const goodConfirm = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/reports/${goodInit.report.id}/confirm`,
+      { method: "POST", headers: { cookie: docCookie } },
+    );
+    expect(goodConfirm.status).toBe(200);
+
+    // Patient Portal lists verified report & downloads via 60s signed URL
+    const patReports = (await (
+      await fetch(`${baseUrl}/api/v1/portal/reports`, { headers: { cookie: patCookie } })
+    ).json()) as { items: ClinicalReportDTO[] };
+    expect(patReports.items.length).toBe(1);
+
+    const patDl = await fetch(
+      `${baseUrl}/api/v1/portal/reports/${goodInit.report.id}/download-url`,
+      { method: "POST", headers: { cookie: patCookie } },
+    );
+    expect(patDl.status).toBe(200);
+    expect(((await patDl.json()) as ReportDownloadUrlDTO).expires_in_seconds).toBe(60);
+
+    // Patient attempting to upload/mutate reports is denied (403)
+    const patUpload = await fetch(`${baseUrl}/api/v1/portal/reports`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: patCookie },
+      body: JSON.stringify({ title: "Illegal patient upload" }),
+    });
+    expect(patUpload.status).toBe(403);
+
+    // 3. Doctor soft-retracts report -> immediately hidden from patient & download returns 404!
+    const retractResp = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/reports/${goodInit.report.id}/retract`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({ reason: "Uploaded wrong test file; corrected report pending." }),
+      },
+    );
+    expect(retractResp.status).toBe(200);
+
+    const patAfterRetract = (await (
+      await fetch(`${baseUrl}/api/v1/portal/reports`, { headers: { cookie: patCookie } })
+    ).json()) as { items: ClinicalReportDTO[] };
+    expect(patAfterRetract.items.length).toBe(0);
+
+    const dlAfterRetract = await fetch(
+      `${baseUrl}/api/v1/portal/reports/${goodInit.report.id}/download-url`,
+      { method: "POST", headers: { cookie: patCookie } },
+    );
+    expect(dlAfterRetract.status).toBe(404);
   });
 });

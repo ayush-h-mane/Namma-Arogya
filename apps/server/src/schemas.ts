@@ -339,6 +339,40 @@ export const CreateAppointmentSchema = z
     { message: "scheduled_end_at must be after scheduled_start_at." },
   );
 
+export const InitiateReportUploadSchema = z
+  .object({
+    title: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Report title", 2, ctx)),
+    report_category: z
+      .enum(["lab", "imaging", "dental_xray", "discharge_summary", "other"])
+      .default("lab"),
+    filename: z
+      .string()
+      .min(1)
+      .max(180)
+      .transform((v) => v.trim()),
+    content_type: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
+    size_bytes: z
+      .number()
+      .int()
+      .min(1, "File cannot be empty.")
+      .max(10 * 1024 * 1024, "Diagnostic reports cannot exceed 10 MB."),
+  })
+  .strict();
+
+export const RetractReportSchema = z
+  .object({
+    reason: z
+      .string()
+      .min(5)
+      .max(300)
+      .transform((v, ctx) => normalizeNonBlank(v, "Retraction reason", 5, ctx)),
+  })
+  .strict();
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

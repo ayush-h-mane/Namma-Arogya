@@ -34,6 +34,7 @@ import {
   FixedWindowRateLimiter,
   type RateLimitDecision,
 } from "./rateLimit.js";
+import type { ReportRepository } from "./reportRepository.js";
 import {
   DuplicatePatientError,
   PatientIdAllocationError,
@@ -47,9 +48,11 @@ import {
   CreatePrescriptionSchema,
   DoctorPatientLookupSchema,
   ForgotPasswordSchema,
+  InitiateReportUploadSchema,
   LoginSchema,
   PatientRegisterSchema,
   ResetPasswordSchema,
+  RetractReportSchema,
   StartDoctorClinicSessionSchema,
   UpdateDraftEncounterSchema,
   UpdatePatientProfileSchema,
@@ -68,14 +71,23 @@ const DOCTOR_FINALIZE_ENCOUNTER_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/encounters\/([^/]+)\/finalize$/;
 const DOCTOR_ENCOUNTER_RX_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/encounters\/([^/]+)\/prescriptions$/;
+const DOCTOR_REPORT_UPLOAD_INIT_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/encounters\/([^/]+)\/reports\/upload-url$/;
+const DOCTOR_REPORT_CONFIRM_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/reports\/([^/]+)\/confirm$/;
+const DOCTOR_REPORT_DOWNLOAD_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/reports\/([^/]+)\/download-url$/;
+const DOCTOR_REPORT_RETRACT_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/reports\/([^/]+)\/retract$/;
 const DOCTOR_HISTORY_ENTRY_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/history-entries$/;
 const DOCTOR_APPOINTMENT_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/appointments$/;
 const DOCTOR_ADDENDA_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/addenda$/;
 const PORTAL_REVOKE_GRANT_RE = /^\/api\/v1\/portal\/access-grants\/([^/]+)\/revoke$/;
+const PORTAL_REPORT_DOWNLOAD_RE = /^\/api\/v1\/portal\/reports\/([^/]+)\/download-url$/;
 const PORTAL_READONLY_CLINICAL_RE =
-  /^\/api\/v1\/portal\/(records|summary|encounters|history|prescriptions|appointments)(\/.*)?$/;
+  /^\/api\/v1\/portal\/(records|summary|encounters|history|prescriptions|reports|appointments)(\/.*)?$/;
 
 export interface ApiAppDependencies {
   readonly auth: AuthGateway;
@@ -83,6 +95,7 @@ export interface ApiAppDependencies {
   readonly doctorRepo: DoctorRepository;
   readonly longitudinalRepo: LongitudinalRepository;
   readonly clinicalRepo: ClinicalRepository;
+  readonly reportRepo: ReportRepository;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -871,11 +884,18 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           requestId,
           clientIp,
         });
-        const bundle = await deps.clinicalRepo.getBundleForDoctor({
-          doctorUserId: user.id,
-          clinicId: ws.activeSession.clinic_id,
-          patientId: patientIdParam,
-        });
+        const [bundle, reports] = await Promise.all([
+          deps.clinicalRepo.getBundleForDoctor({
+            doctorUserId: user.id,
+            clinicId: ws.activeSession.clinic_id,
+            patientId: patientIdParam,
+          }),
+          deps.reportRepo.listReportsForDoctor({
+            doctorUserId: user.id,
+            clinicId: ws.activeSession.clinic_id,
+            patientId: patientIdParam,
+          }),
+        ]);
         sendJson(
           res,
           200,
@@ -886,6 +906,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             surgeries: bundle.surgeries,
             encounters: bundle.encounters,
             prescriptions: bundle.prescriptions,
+            reports,
             appointments: bundle.appointments,
           },
           requestId,
@@ -1292,6 +1313,251 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/encounters/:encounterId/reports/upload-url (DOC-05 Phase 1)
+      const repInitMatch = method === "POST" ? pathname.match(DOCTOR_REPORT_UPLOAD_INIT_RE) : null;
+      if (repInitMatch?.[1] && repInitMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to upload diagnostic reports.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(repInitMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const encounterId = decodeURIComponent(repInitMatch[2]);
+        if (!UUID_RE.test(encounterId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "ENCOUNTER_NOT_FOUND",
+            title: "Not found",
+            detail: "Encounter not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = InitiateReportUploadSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const init = await deps.reportRepo.initiateUpload({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          encounterId,
+          title: parsed.data.title,
+          reportCategory: parsed.data.report_category,
+          filename: parsed.data.filename,
+          contentType: parsed.data.content_type,
+          sizeBytes: parsed.data.size_bytes,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, init, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/reports/:reportId/confirm (DOC-05 Phase 2 magic-byte check)
+      const repConfirmMatch = method === "POST" ? pathname.match(DOCTOR_REPORT_CONFIRM_RE) : null;
+      if (repConfirmMatch?.[1] && repConfirmMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to confirm diagnostic reports.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(repConfirmMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const reportId = decodeURIComponent(repConfirmMatch[2]);
+        if (!UUID_RE.test(reportId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "REPORT_NOT_FOUND",
+            title: "Not found",
+            detail: "Report not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const verified = await deps.reportRepo.confirmUpload({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          reportId,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, verified, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/reports/:reportId/download-url (audited 60s signed URL)
+      const repDocDlMatch = method === "POST" ? pathname.match(DOCTOR_REPORT_DOWNLOAD_RE) : null;
+      if (repDocDlMatch?.[1] && repDocDlMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to download diagnostic reports.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(repDocDlMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const reportId = decodeURIComponent(repDocDlMatch[2]);
+        if (!UUID_RE.test(reportId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "REPORT_NOT_FOUND",
+            title: "Not found",
+            detail: "Report not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const dl = await deps.reportRepo.createDoctorDownloadUrl({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          reportId,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, dl, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/reports/:reportId/retract (OD-08 audited soft-retraction)
+      const repRetractMatch = method === "POST" ? pathname.match(DOCTOR_REPORT_RETRACT_RE) : null;
+      if (repRetractMatch?.[1] && repRetractMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to retract diagnostic reports.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(repRetractMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const reportId = decodeURIComponent(repRetractMatch[2]);
+        if (!UUID_RE.test(reportId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "REPORT_NOT_FOUND",
+            title: "Not found",
+            detail: "Report not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = RetractReportSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const retracted = await deps.reportRepo.retractReport({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          reportId,
+          reason: parsed.data.reason,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, retracted, requestId);
+        return;
+      }
+
+      // POST /api/v1/portal/reports/:reportId/download-url (Patient audited 60s signed download URL)
+      const patRepDlMatch = method === "POST" ? pathname.match(PORTAL_REPORT_DOWNLOAD_RE) : null;
+      if (patRepDlMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to download your verified diagnostic reports.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const reportId = decodeURIComponent(patRepDlMatch[1]);
+        if (!UUID_RE.test(reportId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "REPORT_NOT_FOUND",
+            title: "Not found",
+            detail: "Report not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const dl = await deps.reportRepo.createPatientDownloadUrl({
+          patientUserId: user.id,
+          reportId,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, dl, requestId);
+        return;
+      }
+
       // Patient Portal Read-Only Clinical Records & Explicit 403 Mutation Denial (PAT-04/05/06)
       const portalClinicalMatch = pathname.match(PORTAL_READONLY_CLINICAL_RE);
       if (portalClinicalMatch) {
@@ -1335,6 +1601,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
+        const patientReports = await deps.reportRepo.listReportsForPatient({
+          patientId: portalRecords.patient_id,
+        });
         const section = portalClinicalMatch[1];
         if (section === "summary") {
           sendJson(res, 200, { summary: portalRecords.summary, clinical_records_read_only: true }, requestId);
@@ -1361,11 +1630,15 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           sendJson(res, 200, { items: portalRecords.prescriptions, clinical_records_read_only: true }, requestId);
           return;
         }
+        if (section === "reports") {
+          sendJson(res, 200, { items: patientReports, clinical_records_read_only: true }, requestId);
+          return;
+        }
         if (section === "appointments") {
           sendJson(res, 200, { items: portalRecords.appointments, clinical_records_read_only: true }, requestId);
           return;
         }
-        sendJson(res, 200, portalRecords, requestId);
+        sendJson(res, 200, { ...portalRecords, reports: patientReports }, requestId);
         return;
       }
 

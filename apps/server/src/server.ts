@@ -11,7 +11,9 @@ import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
+import { PostgresReportRepository } from "./reportRepository.js";
 import { PostgresPatientRepository } from "./repository.js";
+import { AwsS3ReportStorageGateway } from "./s3Storage.js";
 
 const backendUrl = (process.env.AMPLIFY_BACKEND_URL ?? "").replace(/\/+$/, "");
 const appUrl = (process.env.AMPLIFY_APP_URL ?? "https://namma-arogya.amplify.app").replace(
@@ -24,6 +26,8 @@ const repo = new PostgresPatientRepository();
 const doctorRepo = new PostgresDoctorRepository();
 const longitudinalRepo = new PostgresLongitudinalRepository();
 const clinicalRepo = new PostgresClinicalRepository();
+const reportStorage = new AwsS3ReportStorageGateway();
+const reportRepo = new PostgresReportRepository(reportStorage);
 const rateLimiter = new FixedWindowRateLimiter();
 
 async function checkBackendHealth(): Promise<boolean> {
@@ -42,6 +46,7 @@ const handler = createApiRequestHandler({
   doctorRepo,
   longitudinalRepo,
   clinicalRepo,
+  reportRepo,
   rateLimiter,
   backendHealthCheck: checkBackendHealth,
   appUrl,

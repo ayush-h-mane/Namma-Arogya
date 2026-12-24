@@ -18,6 +18,7 @@ type PatientTab =
   | "encounters"
   | "history"
   | "prescriptions"
+  | "reports"
   | "appointments"
   | "profile"
   | "access";
@@ -34,6 +35,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const [preferredLocale, setPreferredLocale] = useState<SupportedLocale>("en");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const profileQuery = useQuery({
@@ -127,6 +129,18 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     setSaveMessage(null);
     setSaveError(null);
     updateMutation.mutate();
+  }
+
+  async function handleDownloadPatientReport(reportId: string) {
+    setReportError(null);
+    try {
+      const dl = await portalApi.getReportDownloadUrl(reportId);
+      window.open(dl.download_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setReportError(
+        err instanceof ApiProblemError ? err.detail : "Unable to open signed report download.",
+      );
+    }
   }
 
   const profileError =
@@ -292,6 +306,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 onClick={() => setActiveTab("prescriptions")}
               >
                 Prescriptions ({records?.prescriptions.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "reports" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("reports")}
+              >
+                Reports ({records?.reports?.length ?? 0})
               </button>
               <button
                 type="button"
@@ -528,6 +549,51 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                             ))}
                           </tbody>
                         </table>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === "reports" && records && (
+              <section className="cs-card" data-testid="patient-reports-list">
+                <h2>Verified Diagnostic Reports (Read-Only)</h2>
+                <p className="cs-muted">
+                  Only magic-byte verified reports attached to finalized visits are visible here.
+                  Downloads use audited 60-second private S3 signed links.
+                </p>
+                {reportError && (
+                  <p className="cs-alert cs-alert-error" role="alert">
+                    {reportError}
+                  </p>
+                )}
+                {!(records.reports && records.reports.length) ? (
+                  <p className="cs-muted">No verified diagnostic reports available yet.</p>
+                ) : (
+                  <div className="cs-record-list">
+                    {records.reports.map((rep) => (
+                      <article key={rep.id} className="cs-record-item">
+                        <div className="cs-record-header">
+                          <div>
+                            <span className="cs-badge">
+                              {rep.report_category.replace("_", " ")} · VERIFIED
+                            </span>
+                            <h4 style={{ margin: "0.35rem 0 0.15rem" }}>{rep.title}</h4>
+                            <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                              {rep.original_filename} ({Math.max(1, Math.round(rep.size_bytes / 1024))} KB) ·{" "}
+                              {rep.authoring_doctor_name} · {rep.authoring_clinic_name},{" "}
+                              {rep.authoring_clinic_city}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-primary"
+                            onClick={() => void handleDownloadPatientReport(rep.id)}
+                          >
+                            Download Report
+                          </button>
+                        </div>
                       </article>
                     ))}
                   </div>

@@ -270,6 +270,53 @@ export interface LongitudinalSummary {
   recent_encounter_headlines: RecentEncounterHeadline[];
 }
 
+export type AllowedReportMime =
+  | "application/pdf"
+  | "image/jpeg"
+  | "image/png"
+  | "image/webp";
+
+export interface ClinicalReport {
+  id: string;
+  encounter_id: string;
+  patient_id: string;
+  authoring_clinic_id: string;
+  authoring_clinic_name: string;
+  authoring_clinic_city: string;
+  authoring_doctor_user_id: string;
+  authoring_doctor_name: string;
+  title: string;
+  report_category: "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other";
+  original_filename: string;
+  declared_mime: AllowedReportMime;
+  verified_mime: AllowedReportMime | null;
+  size_bytes: number;
+  sha256_hex: string | null;
+  upload_status: "pending" | "verified" | "rejected" | "retracted";
+  magic_bytes_verified: boolean;
+  verified_at: string | null;
+  retracted_at: string | null;
+  retraction_reason: string | null;
+  created_at: string;
+  retractable_by_current_doctor: boolean;
+}
+
+export interface ReportUploadInitResponse {
+  report: ClinicalReport;
+  upload_url: string;
+  upload_method: "PUT";
+  required_content_type: AllowedReportMime;
+  expires_in_seconds: number;
+}
+
+export interface ReportDownloadUrlResponse {
+  report_id: string;
+  filename: string;
+  content_type: AllowedReportMime;
+  download_url: string;
+  expires_in_seconds: number;
+}
+
 export interface DoctorLongitudinalRecord {
   patient: DoctorPatientHeader;
   viewing_clinic_id: string;
@@ -280,7 +327,7 @@ export interface DoctorLongitudinalRecord {
   surgeries: ClinicalHistoryEntry[];
   encounters: ClinicalEncounter[];
   prescriptions: ClinicalPrescription[];
-  reports: unknown[];
+  reports: ClinicalReport[];
   appointments: ClinicalAppointment[];
 }
 
@@ -293,6 +340,7 @@ export interface PatientPortalRecords {
   surgeries: ClinicalHistoryEntry[];
   encounters: ClinicalEncounter[];
   prescriptions: ClinicalPrescription[];
+  reports?: ClinicalReport[];
   appointments: ClinicalAppointment[];
 }
 
@@ -683,6 +731,12 @@ export const portalApi = {
       `/api/v1/portal/access-grants/${encodeURIComponent(grantId)}/revoke`,
       { method: "POST" },
     ),
+
+  getReportDownloadUrl: (reportId: string) =>
+    apiRequest<ReportDownloadUrlResponse>(
+      `/api/v1/portal/reports/${encodeURIComponent(reportId)}/download-url`,
+      { method: "POST" },
+    ),
 };
 
 export const doctorApi = {
@@ -803,5 +857,39 @@ export const doctorApi = {
     apiRequest<ClinicalAppointment>(
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/appointments`,
       { method: "POST", body: payload },
+    ),
+
+  initiateReportUpload: (
+    clinicSlugOrId: string,
+    encounterId: string,
+    payload: {
+      title: string;
+      report_category: "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other";
+      filename: string;
+      content_type: AllowedReportMime;
+      size_bytes: number;
+    },
+  ) =>
+    apiRequest<ReportUploadInitResponse>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/encounters/${encodeURIComponent(encounterId)}/reports/upload-url`,
+      { method: "POST", body: payload },
+    ),
+
+  confirmReportUpload: (clinicSlugOrId: string, reportId: string) =>
+    apiRequest<ClinicalReport>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/reports/${encodeURIComponent(reportId)}/confirm`,
+      { method: "POST" },
+    ),
+
+  getReportDownloadUrl: (clinicSlugOrId: string, reportId: string) =>
+    apiRequest<ReportDownloadUrlResponse>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/reports/${encodeURIComponent(reportId)}/download-url`,
+      { method: "POST" },
+    ),
+
+  retractReport: (clinicSlugOrId: string, reportId: string, reason: string) =>
+    apiRequest<ClinicalReport>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/reports/${encodeURIComponent(reportId)}/retract`,
+      { method: "POST", body: { reason } },
     ),
 };
