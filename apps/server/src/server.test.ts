@@ -22,6 +22,15 @@ import {
   type DoctorRepository,
 } from "./doctorRepository.js";
 import {
+  PatientAccessGrantRequiredError,
+  PatientLookupNotFoundError,
+  hashRequestedPatientIdPrefix,
+  type DoctorLongitudinalRecordDTO,
+  type DoctorPatientHeaderDTO,
+  type LongitudinalRepository,
+  type PatientAccessTransparencyDTO,
+} from "./longitudinalRepository.js";
+import {
   CROCKFORD_ALPHABET,
   NAMMA_AROGYA_ID_REGEX,
   generateNammaArogyaPatientId,
@@ -420,16 +429,280 @@ class InMemoryDoctorRepository implements DoctorRepository {
   }
 }
 
+class InMemoryLongitudinalRepository implements LongitudinalRepository {
+  grants: Array<{
+    grant_id: string;
+    patient_id: string;
+    clinic_id: string;
+    doctor_user_id: string;
+    grant_source: string;
+    granted_at: string;
+    expires_at: string;
+    revoked_at: string | null;
+  }> = [];
+  audits: Array<{
+    audit_id: string;
+    occurred_at: string;
+    action: string;
+    outcome: "success" | "denied";
+    doctor_user_id: string;
+    clinic_id: string;
+    patient_id: string | null;
+    metadata: Record<string, unknown>;
+  }> = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+  ) {}
+
+  async lookupPatientByNammaArogyaId(params: {
+    doctorUserId: string;
+    clinicId: string;
+    rawNammaArogyaId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<DoctorPatientHeaderDTO> {
+    const idHashPrefix = hashRequestedPatientIdPrefix(params.rawNammaArogyaId);
+    const normalized = normalizeNammaArogyaPatientId(params.rawNammaArogyaId);
+    const validFormat = Boolean(normalized && isValidNammaArogyaPatientId(normalized));
+    const matched = validFormat
+      ? Array.from(this.patientRepo.byUserId.values()).find(
+          (p) => p.namma_arogya_id === normalized && p.status === "active",
+        )
+      : undefined;
+
+    if (!matched) {
+      this.audits.push({
+        audit_id: randomUUID(),
+        occurred_at: new Date().toISOString(),
+        action: "doctor.patient.lookup",
+        outcome: "denied",
+        doctor_user_id: params.doctorUserId,
+        clinic_id: params.clinicId,
+        patient_id: null,
+        metadata: sanitizeAuditMetadata({
+          match: false,
+          valid_format: validFormat,
+          requested_id_sha256_prefix: idHashPrefix,
+        }),
+      });
+      throw new PatientLookupNotFoundError();
+    }
+
+    const now = new Date();
+    let grant = this.grants.find(
+      (g) =>
+        g.patient_id === matched.patient_id &&
+        g.clinic_id === params.clinicId &&
+        g.doctor_user_id === params.doctorUserId &&
+        g.revoked_at === null &&
+        new Date(g.expires_at).getTime() > now.getTime(),
+    );
+    if (!grant) {
+      grant = {
+        grant_id: randomUUID(),
+        patient_id: matched.patient_id,
+        clinic_id: params.clinicId,
+        doctor_user_id: params.doctorUserId,
+        grant_source: "exact_patient_id_lookup",
+        granted_at: now.toISOString(),
+        expires_at: new Date(now.getTime() + 24 * 3600_000).toISOString(),
+        revoked_at: null,
+      };
+      this.grants.push(grant);
+    }
+
+    this.audits.push({
+      audit_id: randomUUID(),
+      occurred_at: now.toISOString(),
+      action: "doctor.patient.lookup",
+      outcome: "success",
+      doctor_user_id: params.doctorUserId,
+      clinic_id: params.clinicId,
+      patient_id: matched.patient_id,
+      metadata: sanitizeAuditMetadata({ match: true, grant_id: grant.grant_id }),
+    });
+
+    return {
+      patient_id: matched.patient_id,
+      namma_arogya_id: matched.namma_arogya_id,
+      full_name: matched.full_name,
+      contact_number: matched.contact_number,
+      permanent_address: matched.permanent_address,
+      preferred_locale: matched.preferred_locale,
+      status: matched.status,
+      grant_id: grant.grant_id,
+      grant_source: grant.grant_source,
+      grant_expires_at: grant.expires_at,
+    };
+  }
+
+  async getLongitudinalRecordForDoctor(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<DoctorLongitudinalRecordDTO> {
+    const nowMs = Date.now();
+    const grant = this.grants.find(
+      (g) =>
+        g.patient_id === params.patientId &&
+        g.clinic_id === params.clinicId &&
+        g.doctor_user_id === params.doctorUserId &&
+        g.revoked_at === null &&
+        new Date(g.expires_at).getTime() > nowMs,
+    );
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.patient_id === params.patientId && p.status === "active",
+    );
+    if (!grant || !patient) {
+      this.audits.push({
+        audit_id: randomUUID(),
+        occurred_at: new Date().toISOString(),
+        action: "doctor.patient.longitudinal_read",
+        outcome: "denied",
+        doctor_user_id: params.doctorUserId,
+        clinic_id: params.clinicId,
+        patient_id: params.patientId,
+        metadata: { reason: "grant_missing_or_revoked" },
+      });
+      throw new PatientAccessGrantRequiredError();
+    }
+
+    this.audits.push({
+      audit_id: randomUUID(),
+      occurred_at: new Date().toISOString(),
+      action: "doctor.patient.longitudinal_read",
+      outcome: "success",
+      doctor_user_id: params.doctorUserId,
+      clinic_id: params.clinicId,
+      patient_id: patient.patient_id,
+      metadata: { grant_id: grant.grant_id },
+    });
+
+    return {
+      patient: {
+        patient_id: patient.patient_id,
+        namma_arogya_id: patient.namma_arogya_id,
+        full_name: patient.full_name,
+        contact_number: patient.contact_number,
+        permanent_address: patient.permanent_address,
+        preferred_locale: patient.preferred_locale,
+        status: patient.status,
+        grant_id: grant.grant_id,
+        grant_source: grant.grant_source,
+        grant_expires_at: grant.expires_at,
+      },
+      viewing_clinic_id: params.clinicId,
+      viewing_doctor_user_id: params.doctorUserId,
+      cross_provider_read_only_for_other_clinics: true,
+      summary: {
+        generated_mode: "deterministic_structured_rollup",
+        active_allergies: [],
+        ongoing_conditions: [],
+        recent_surgeries_count: 0,
+        active_prescriptions_count: 0,
+        total_finalized_encounters: 0,
+        last_encounter_at: null,
+      },
+      history_entries: [],
+      surgeries: [],
+      encounters: [],
+      prescriptions: [],
+      reports: [],
+      appointments: [],
+    };
+  }
+
+  async getPatientAccessTransparency(params: {
+    patientUserId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PatientAccessTransparencyDTO | null> {
+    const patient = this.patientRepo.byUserId.get(params.patientUserId);
+    if (!patient) return null;
+    const nowMs = Date.now();
+    return {
+      patient_id: patient.patient_id,
+      active_grants: this.grants
+        .filter(
+          (g) =>
+            g.patient_id === patient.patient_id &&
+            g.revoked_at === null &&
+            new Date(g.expires_at).getTime() > nowMs,
+        )
+        .map((g) => {
+          const doc = this.doctorRepo.profiles.get(g.doctor_user_id);
+          const mem = (this.doctorRepo.memberships.get(g.doctor_user_id) ?? []).find(
+            (m) => m.clinic_id === g.clinic_id,
+          );
+          return {
+            grant_id: g.grant_id,
+            clinic_id: g.clinic_id,
+            clinic_name: mem?.clinic_name ?? "Clinic",
+            clinic_city: mem?.city ?? "Bengaluru",
+            doctor_name: doc?.full_name ?? "Doctor",
+            doctor_registration_number: doc?.registration_number ?? "KMC",
+            doctor_specialty: doc?.specialty ?? "General Medicine",
+            grant_source: g.grant_source,
+            granted_at: g.granted_at,
+            expires_at: g.expires_at,
+            revoked_at: g.revoked_at,
+          };
+        }),
+      access_logs: this.audits
+        .filter((a) => a.patient_id === patient.patient_id && a.outcome === "success")
+        .map((a) => {
+          const doc = this.doctorRepo.profiles.get(a.doctor_user_id);
+          const mem = (this.doctorRepo.memberships.get(a.doctor_user_id) ?? []).find(
+            (m) => m.clinic_id === a.clinic_id,
+          );
+          return {
+            audit_id: a.audit_id,
+            occurred_at: a.occurred_at,
+            action: a.action,
+            outcome: a.outcome,
+            doctor_name: doc?.full_name ?? null,
+            doctor_registration_number: doc?.registration_number ?? null,
+            doctor_specialty: doc?.specialty ?? null,
+            clinic_name: mem?.clinic_name ?? null,
+            clinic_city: mem?.city ?? null,
+          };
+        }),
+    };
+  }
+
+  async revokePatientAccessGrant(params: {
+    patientUserId: string;
+    grantId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{ revoked: boolean; grant_id: string }> {
+    const patient = this.patientRepo.byUserId.get(params.patientUserId);
+    if (!patient) return { revoked: false, grant_id: params.grantId };
+    const target = this.grants.find(
+      (g) => g.grant_id === params.grantId && g.patient_id === patient.patient_id && g.revoked_at === null,
+    );
+    if (!target) return { revoked: false, grant_id: params.grantId };
+    target.revoked_at = new Date().toISOString();
+    return { revoked: true, grant_id: params.grantId };
+  }
+}
+
 async function startTestServer(options?: { requireEmailVerification?: boolean }) {
   const auth = new FakeAuthGateway();
   auth.requireEmailVerification = options?.requireEmailVerification ?? false;
   const repo = new InMemoryPatientRepository();
   const doctorRepo = new InMemoryDoctorRepository();
+  const longitudinalRepo = new InMemoryLongitudinalRepository(repo, doctorRepo);
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
     auth,
     repo,
     doctorRepo,
+    longitudinalRepo,
     rateLimiter,
     backendHealthCheck: async () => true,
     appUrl: "https://namma-arogya.amplify.app",
@@ -440,7 +713,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   servers.push(server);
   const { port } = server.address() as AddressInfo;
-  return { baseUrl: `http://127.0.0.1:${port}`, auth, repo, doctorRepo };
+  return { baseUrl: `http://127.0.0.1:${port}`, auth, repo, doctorRepo, longitudinalRepo };
 }
 
 afterEach(async () => {
@@ -827,5 +1100,179 @@ describe("Namma Arogya Slice 2 — Doctor-Only Single-Active-Clinic Login Denial
     expect(
       (await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: patCookie2 } })).status,
     ).toBe(200);
+  });
+});
+
+describe("Namma Arogya Slice 3 — Patient ID Lookup, Audited Access Grants & Rate Limits (DOC-02/DOC-03)", () => {
+  it("enforces exact Patient ID lookup, uniform 404, 403 without grant, patient revocation, and 429 anti-enumeration", async () => {
+    const { baseUrl, auth, doctorRepo, longitudinalRepo } = await startTestServer();
+
+    // Register synthetic patient
+    const regResp = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.51" },
+      body: JSON.stringify({
+        full_name: "Kavya Synthetic",
+        email: "kavya.slice3@nammaarogya.example.com",
+        contact_number: "+91 98450 77889",
+        permanent_address: "88 Synthetic Layout, Jayanagar, Bengaluru 560041",
+        password: "SyntheticStrongPass!2026",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    expect(regResp.status).toBe(201);
+    const patCookie = (regResp.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const regData = (await regResp.json()) as { patient: PatientProfileDTO };
+    const { patient_id: patientId, namma_arogya_id: patientCode } = regData.patient;
+
+    // Seed verified doctor with Clinic A
+    const clinicAId = randomUUID();
+    const docUserId = `doc_${randomUUID()}`;
+    auth.usersByEmail.set("dr.slice3@nammaarogya.example.com", {
+      id: docUserId,
+      email: "dr.slice3@nammaarogya.example.com",
+      password: "SyntheticDoctorPass!2026",
+      name: "Dr. Meera Nair",
+    });
+    doctorRepo.seedDoctor(
+      {
+        user_id: docUserId,
+        full_name: "Dr. Meera Nair",
+        registration_number: "KMC-SYNTH-2026-002",
+        discipline: "dental",
+        specialty: "Endodontics",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicAId,
+          clinic_slug: "jayanagar-dental",
+          clinic_code: "NA-JAY-02",
+          clinic_name: "Jayanagar Dental Studio",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.slice3@nammaarogya.example.com",
+        password: "SyntheticDoctorPass!2026",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    // Doctor cannot look up patient before activating a clinic session (403)
+    const noShift = await fetch(`${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: patientCode }),
+    });
+    expect(noShift.status).toBe(403);
+
+    // Activate clinic shift
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: docCookie },
+          body: JSON.stringify({ clinic_slug: "jayanagar-dental" }),
+        })
+      ).status,
+    ).toBe(200);
+
+    // Direct longitudinal read by raw patient UUID WITHOUT lookup grant -> DENIED 403!
+    const noGrantRead = await fetch(
+      `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/${patientId}/longitudinal-record`,
+      { headers: { cookie: docCookie } },
+    );
+    expect(noGrantRead.status).toBe(403);
+    expect(((await noGrantRead.json()) as { code: string }).code).toBe(
+      "PATIENT_ACCESS_GRANT_REQUIRED",
+    );
+
+    // Bad checksum and nonexistent valid-format ID BOTH return uniform 404 + zero raw ID in audit
+    const badChecksum = await fetch(
+      `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/lookup`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({ namma_arogya_id: "NA-0000-0000-Z" }),
+      },
+    );
+    expect(badChecksum.status).toBe(404);
+    expect(((await badChecksum.json()) as { code: string }).code).toBe("PATIENT_NOT_FOUND");
+    expect(JSON.stringify(longitudinalRepo.audits.at(-1)?.metadata)).not.toContain("NA-0000");
+
+    // Exact match (case-insensitive / space-tolerant) succeeds + creates 24h grant
+    const hit = await fetch(`${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: patientCode.toLowerCase() }),
+    });
+    expect(hit.status).toBe(200);
+    const hitBody = (await hit.json()) as DoctorPatientHeaderDTO;
+    expect(hitBody.patient_id).toBe(patientId);
+    expect(hitBody.grant_id).toBeTruthy();
+
+    // Longitudinal read now succeeds (200) and logs audit
+    const longRead = await fetch(
+      `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/${patientId}/longitudinal-record`,
+      { headers: { cookie: docCookie } },
+    );
+    expect(longRead.status).toBe(200);
+    const longBody = (await longRead.json()) as DoctorLongitudinalRecordDTO;
+    expect(longBody.cross_provider_read_only_for_other_clinics).toBe(true);
+
+    // Patient Portal transparency shows active grant + audit entries, and patient can REVOKE grant!
+    const logsResp = await fetch(`${baseUrl}/api/v1/portal/access-logs`, {
+      headers: { cookie: patCookie },
+    });
+    expect(logsResp.status).toBe(200);
+    const logs = (await logsResp.json()) as PatientAccessTransparencyDTO;
+    expect(logs.active_grants.length).toBe(1);
+    expect(logs.active_grants[0]?.doctor_name).toBe("Dr. Meera Nair");
+    expect(logs.access_logs.length).toBeGreaterThanOrEqual(2);
+
+    const revokeResp = await fetch(
+      `${baseUrl}/api/v1/portal/access-grants/${hitBody.grant_id}/revoke`,
+      { method: "POST", headers: { cookie: patCookie } },
+    );
+    expect(revokeResp.status).toBe(200);
+    expect(((await revokeResp.json()) as { revoked: boolean }).revoked).toBe(true);
+
+    // Immediately after patient revokes grant, doctor's longitudinal read is blocked with 403!
+    const afterRevoke = await fetch(
+      `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/${patientId}/longitudinal-record`,
+      { headers: { cookie: docCookie } },
+    );
+    expect(afterRevoke.status).toBe(403);
+
+    // Anti-enumeration rate limit triggers 429 on 11th lookup attempt within 60s
+    // (we already executed 2 lookups above; execute 8 more -> 10 total, then 11th -> 429)
+    for (let i = 0; i < 8; i += 1) {
+      await fetch(`${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/lookup`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({ namma_arogya_id: generateNammaArogyaPatientId() }),
+      });
+    }
+    const eleventh = await fetch(
+      `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/lookup`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({ namma_arogya_id: generateNammaArogyaPatientId() }),
+      },
+    );
+    expect(eleventh.status).toBe(429);
+    expect(Number(eleventh.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
   });
 });

@@ -8,6 +8,7 @@ import http from "node:http";
 import { AmplifyAuthGateway } from "./amplifyAuth.js";
 import { createApiRequestHandler } from "./app.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
+import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
 import { PostgresPatientRepository } from "./repository.js";
 
@@ -20,6 +21,7 @@ const appUrl = (process.env.AMPLIFY_APP_URL ?? "https://namma-arogya.amplify.app
 const auth = new AmplifyAuthGateway();
 const repo = new PostgresPatientRepository();
 const doctorRepo = new PostgresDoctorRepository();
+const longitudinalRepo = new PostgresLongitudinalRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 
 async function checkBackendHealth(): Promise<boolean> {
@@ -36,6 +38,7 @@ const handler = createApiRequestHandler({
   auth,
   repo,
   doctorRepo,
+  longitudinalRepo,
   rateLimiter,
   backendHealthCheck: checkBackendHealth,
   appUrl,

@@ -171,6 +171,16 @@ export const StartDoctorClinicSessionSchema = z
     message: "Provide either clinic_id or clinic_slug.",
   });
 
+export const DoctorPatientLookupSchema = z
+  .object({
+    namma_arogya_id: z
+      .string()
+      .trim()
+      .min(5, "Enter a Namma Arogya Patient ID (e.g., NA-XXXX-XXXX-C).")
+      .max(32, "Patient ID exceeds maximum length."),
+  })
+  .strict();
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",
@@ -192,6 +202,9 @@ const FORBIDDEN_METADATA_KEYS = new Set([
   "examination_analysis",
   "diagnosis",
   "prescription",
+  "patient_name",
+  "requested_id",
+  "raw_patient_id",
 ]);
 
 export function sanitizeAuditMetadata(

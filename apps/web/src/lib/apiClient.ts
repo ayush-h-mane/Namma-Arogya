@@ -129,6 +129,75 @@ export interface DoctorWorkspaceResponse {
   single_active_clinic_enforced: boolean;
 }
 
+export interface DoctorPatientHeader {
+  patient_id: string;
+  namma_arogya_id: string;
+  full_name: string;
+  contact_number: string;
+  permanent_address: string;
+  preferred_locale: "en" | "kn";
+  status: string;
+  grant_id: string;
+  grant_source: string;
+  grant_expires_at: string;
+}
+
+export interface LongitudinalSummary {
+  generated_mode: "deterministic_structured_rollup";
+  active_allergies: string[];
+  ongoing_conditions: string[];
+  recent_surgeries_count: number;
+  active_prescriptions_count: number;
+  total_finalized_encounters: number;
+  last_encounter_at: string | null;
+}
+
+export interface DoctorLongitudinalRecord {
+  patient: DoctorPatientHeader;
+  viewing_clinic_id: string;
+  viewing_doctor_user_id: string;
+  cross_provider_read_only_for_other_clinics: boolean;
+  summary: LongitudinalSummary;
+  history_entries: unknown[];
+  surgeries: unknown[];
+  encounters: unknown[];
+  prescriptions: unknown[];
+  reports: unknown[];
+  appointments: unknown[];
+}
+
+export interface PatientAccessLogEntry {
+  audit_id: string;
+  occurred_at: string;
+  action: string;
+  outcome: string;
+  doctor_name: string | null;
+  doctor_registration_number: string | null;
+  doctor_specialty: string | null;
+  clinic_name: string | null;
+  clinic_city: string | null;
+}
+
+export interface PatientActiveGrant {
+  grant_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_city: string;
+  doctor_name: string;
+  doctor_registration_number: string;
+  doctor_specialty: string;
+  grant_source: string;
+  granted_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+}
+
+export interface PatientAccessTransparency {
+  patient_id: string;
+  active_grants: PatientActiveGrant[];
+  access_logs: PatientAccessLogEntry[];
+}
+
 export interface AuthMeResponse {
   user_id: string;
   email: string;
@@ -472,6 +541,15 @@ export const portalApi = {
       method: "PATCH",
       body: payload,
     }),
+
+  getAccessLogs: (signal?: AbortSignal) =>
+    apiRequest<PatientAccessTransparency>("/api/v1/portal/access-logs", { signal }),
+
+  revokeAccessGrant: (grantId: string) =>
+    apiRequest<{ revoked: boolean; grant_id: string }>(
+      `/api/v1/portal/access-grants/${encodeURIComponent(grantId)}/revoke`,
+      { method: "POST" },
+    ),
 };
 
 export const doctorApi = {
@@ -492,6 +570,18 @@ export const doctorApi = {
   getWorkspace: (clinicSlugOrId: string, signal?: AbortSignal) =>
     apiRequest<DoctorWorkspaceResponse>(
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/workspace`,
+      { signal },
+    ),
+
+  lookupPatient: (clinicSlugOrId: string, nammaArogyaId: string) =>
+    apiRequest<DoctorPatientHeader>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/lookup`,
+      { method: "POST", body: { namma_arogya_id: nammaArogyaId } },
+    ),
+
+  getLongitudinalRecord: (clinicSlugOrId: string, patientId: string, signal?: AbortSignal) =>
+    apiRequest<DoctorLongitudinalRecord>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/longitudinal-record`,
       { signal },
     ),
 };

@@ -123,20 +123,58 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
       permanent_address: "42 Synthetic Residency, Jayanagar, Bengaluru 560041",
     };
 
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(SYNTHETIC_PROFILE), {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/portal/profile") && init?.method === "PATCH") {
+        return new Response(JSON.stringify(updatedProfile), {
           status: 200,
           headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(updatedProfile), {
+        });
+      }
+      if (url.endsWith("/api/v1/portal/profile")) {
+        return new Response(JSON.stringify(SYNTHETIC_PROFILE), {
           status: 200,
           headers: { "Content-Type": "application/json" },
-        }),
-      );
+        });
+      }
+      if (url.endsWith("/api/v1/portal/access-logs")) {
+        return new Response(
+          JSON.stringify({
+            patient_id: SYNTHETIC_PROFILE.patient_id,
+            active_grants: [
+              {
+                grant_id: "44444444-4444-4444-8444-444444444444",
+                clinic_id: "11111111-1111-4111-8111-111111111111",
+                clinic_name: "Indiranagar General Clinic",
+                clinic_city: "Bengaluru",
+                doctor_name: "Dr. Vikram Rao",
+                doctor_registration_number: "KMC-SYNTH-2026-001",
+                doctor_specialty: "General Medicine",
+                grant_source: "exact_patient_id_lookup",
+                granted_at: "2026-12-24T18:00:00Z",
+                expires_at: "2026-12-25T18:00:00Z",
+                revoked_at: null,
+              },
+            ],
+            access_logs: [
+              {
+                audit_id: "55555555-5555-4555-8555-555555555555",
+                occurred_at: "2026-12-24T18:01:00Z",
+                action: "doctor.patient.lookup",
+                outcome: "success",
+                doctor_name: "Dr. Vikram Rao",
+                doctor_registration_number: "KMC-SYNTH-2026-001",
+                doctor_specialty: "General Medicine",
+                clinic_name: "Indiranagar General Clinic",
+                clinic_city: "Bengaluru",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
 
     const qc = createClinicSphereQueryClient();
     const channel = createSecurityChannelController(qc);
@@ -177,11 +215,16 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
       expect(screen.getByText(/profile updated and audited successfully/i)).toBeInTheDocument();
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const patchCall = fetchMock.mock.calls[1];
+    await waitFor(() => {
+      expect(screen.getByTestId("patient-access-transparency")).toHaveTextContent(
+        "Dr. Vikram Rao",
+      );
+    });
+
+    const patchCall = fetchMock.mock.calls.find(
+      (c) => String(c[0]).includes("/api/v1/portal/profile") && c[1]?.method === "PATCH",
+    );
     expect(patchCall).toBeDefined();
-    expect(String(patchCall?.[0])).toContain("/api/v1/portal/profile");
-    expect(patchCall?.[1]?.method).toBe("PATCH");
 
     channel.destroy();
   });

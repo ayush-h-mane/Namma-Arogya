@@ -155,17 +155,75 @@ describe("Namma Arogya V1 Slice 2 — Doctor Clinic Session & Conflict UI", () =
     channel.destroy();
   });
 
-  it("renders DoctorPortalPage with active clinic shift and NMC registration", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          doctor: DOCTOR_ME_RESPONSE.doctor_profile,
-          active_session: DOCTOR_ME_RESPONSE.doctor_active_session,
-          single_active_clinic_enforced: true,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+  it("renders DoctorPortalPage, performs audited Patient ID lookup, and displays cross-provider longitudinal summary", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/doctor/workspace")) {
+        return new Response(
+          JSON.stringify({
+            doctor: DOCTOR_ME_RESPONSE.doctor_profile,
+            active_session: DOCTOR_ME_RESPONSE.doctor_active_session,
+            single_active_clinic_enforced: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/doctor/patients/lookup")) {
+        return new Response(
+          JSON.stringify({
+            patient_id: "33333333-3333-4333-8333-333333333333",
+            namma_arogya_id: "NA-7K4M-9P2X-Q",
+            full_name: "Ananya Synthetic",
+            contact_number: "+919876543210",
+            permanent_address: "14 Synthetic Cross, Indiranagar, Bengaluru",
+            preferred_locale: "en",
+            status: "active",
+            grant_id: "44444444-4444-4444-8444-444444444444",
+            grant_source: "exact_patient_id_lookup",
+            grant_expires_at: "2026-12-25T18:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/longitudinal-record")) {
+        return new Response(
+          JSON.stringify({
+            patient: {
+              patient_id: "33333333-3333-4333-8333-333333333333",
+              namma_arogya_id: "NA-7K4M-9P2X-Q",
+              full_name: "Ananya Synthetic",
+              contact_number: "+919876543210",
+              permanent_address: "14 Synthetic Cross, Indiranagar, Bengaluru",
+              preferred_locale: "en",
+              status: "active",
+              grant_id: "44444444-4444-4444-8444-444444444444",
+              grant_source: "exact_patient_id_lookup",
+              grant_expires_at: "2026-12-25T18:00:00Z",
+            },
+            viewing_clinic_id: "11111111-1111-4111-8111-111111111111",
+            viewing_doctor_user_id: "doc_1",
+            cross_provider_read_only_for_other_clinics: true,
+            summary: {
+              generated_mode: "deterministic_structured_rollup",
+              active_allergies: [],
+              ongoing_conditions: [],
+              recent_surgeries_count: 0,
+              active_prescriptions_count: 0,
+              total_finalized_encounters: 0,
+              last_encounter_at: null,
+            },
+            history_entries: [],
+            surgeries: [],
+            encounters: [],
+            prescriptions: [],
+            reports: [],
+            appointments: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
 
     const qc = createClinicSphereQueryClient();
     const channel = createSecurityChannelController(qc);
@@ -189,6 +247,18 @@ describe("Namma Arogya V1 Slice 2 — Doctor Clinic Session & Conflict UI", () =
       );
     });
     expect(screen.getByText("KMC-SYNTH-2026-001")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Namma Arogya Patient ID"), {
+      target: { value: "NA-7K4M-9P2X-Q" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /look up patient/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("doctor-patient-chart")).toHaveTextContent("Ananya Synthetic");
+      expect(screen.getByTestId("doctor-longitudinal-summary")).toHaveTextContent(
+        "Read-Only Enforced",
+      );
+    });
 
     channel.destroy();
   });

@@ -23,10 +23,13 @@ export const queryKeys = {
   portal: {
     all: () => ["portal"] as const,
     profile: () => ["portal", "profile"] as const,
+    accessLogs: () => ["portal", "access-logs"] as const,
   },
   doctor: {
     all: () => ["doctor"] as const,
     workspace: (clinicSlug: string) => ["doctor", "workspace", clinicSlug] as const,
+    longitudinalRecord: (clinicSlug: string, patientId: string) =>
+      ["doctor", "workspace", clinicSlug, "patient", patientId, "longitudinal"] as const,
   },
   platform: {
     all: () => ["platform"] as const,

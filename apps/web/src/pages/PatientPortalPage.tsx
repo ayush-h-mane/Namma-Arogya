@@ -32,6 +32,20 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     retry: false,
   });
 
+  const accessLogsQuery = useQuery({
+    queryKey: queryKeys.portal.accessLogs(),
+    queryFn: ({ signal }) => portalApi.getAccessLogs(signal),
+    enabled: Boolean(profileQuery.data?.patient_id),
+    retry: false,
+  });
+
+  const revokeGrantMutation = useMutation({
+    mutationFn: (grantId: string) => portalApi.revokeAccessGrant(grantId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portal.accessLogs() });
+    },
+  });
+
   useEffect(() => {
     const profile = profileQuery.data;
     if (!profile) return;
@@ -284,6 +298,67 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               <span className="cs-badge cs-badge-warn">Read-Only Policy</span>
               <h2>{t("portal.readOnlyClinicalTitle")}</h2>
               <p className="cs-muted">{t("portal.readOnlyClinicalBody")}</p>
+            </section>
+
+            {/* Slice 3: Audited Patient Access Transparency & Grant Revocation */}
+            <section className="cs-card" data-testid="patient-access-transparency">
+              <h2>{t("portal.accessLogsTitle")}</h2>
+              <p className="cs-muted">{t("portal.accessLogsSubtitle")}</p>
+
+              <h3 style={{ marginBottom: "0.5rem" }}>{t("portal.activeGrantsTitle")}</h3>
+              {accessLogsQuery.data?.active_grants.length ? (
+                <ul className="cs-member-list">
+                  {accessLogsQuery.data.active_grants.map((g) => (
+                    <li key={g.grant_id} className="cs-member-row">
+                      <div>
+                        <strong>{g.doctor_name}</strong> ({g.doctor_specialty} —{" "}
+                        {g.doctor_registration_number})
+                        <div className="cs-muted" style={{ fontSize: "0.85rem" }}>
+                          {g.clinic_name}, {g.clinic_city} · Expires{" "}
+                          {new Date(g.expires_at).toLocaleString()}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="cs-btn cs-btn-danger"
+                        disabled={revokeGrantMutation.isPending}
+                        onClick={() => revokeGrantMutation.mutate(g.grant_id)}
+                      >
+                        {revokeGrantMutation.isPending
+                          ? t("portal.revokingGrant")
+                          : t("portal.revokeGrant")}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="cs-muted">{t("portal.noActiveGrants")}</p>
+              )}
+
+              <h3 style={{ marginBottom: "0.5rem", marginTop: "1rem" }}>
+                {t("portal.recentAccessTitle")}
+              </h3>
+              {accessLogsQuery.data?.access_logs.length ? (
+                <ul className="cs-member-list">
+                  {accessLogsQuery.data.access_logs.map((entry) => (
+                    <li key={entry.audit_id} className="cs-member-row">
+                      <div>
+                        <strong>{entry.doctor_name ?? "Verified Clinician"}</strong>{" "}
+                        <span className="cs-contour-pill">{entry.action}</span>
+                        <div className="cs-muted" style={{ fontSize: "0.85rem" }}>
+                          {entry.clinic_name ?? "Participating Clinic"}
+                          {entry.clinic_city ? `, ${entry.clinic_city}` : ""}
+                        </div>
+                      </div>
+                      <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
+                        {new Date(entry.occurred_at).toLocaleString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="cs-muted">{t("portal.noAccessLogs")}</p>
+              )}
             </section>
 
             <section className="cs-card">

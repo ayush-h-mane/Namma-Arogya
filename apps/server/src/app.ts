@@ -21,9 +21,15 @@ import {
   type DoctorRepository,
 } from "./doctorRepository.js";
 import {
+  PatientAccessGrantRequiredError,
+  PatientLookupNotFoundError,
+  type LongitudinalRepository,
+} from "./longitudinalRepository.js";
+import {
   AUTH_FORGOT_RULES,
   AUTH_LOGIN_RULES,
   AUTH_REGISTER_RULES,
+  DOCTOR_PATIENT_LOOKUP_RULES,
   FixedWindowRateLimiter,
   type RateLimitDecision,
 } from "./rateLimit.js";
@@ -33,6 +39,7 @@ import {
   type PatientRepository,
 } from "./repository.js";
 import {
+  DoctorPatientLookupSchema,
   ForgotPasswordSchema,
   LoginSchema,
   PatientRegisterSchema,
@@ -44,11 +51,16 @@ import {
 const MAX_BODY_BYTES = 16 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOCTOR_WORKSPACE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/workspace$/;
+const DOCTOR_PATIENT_LOOKUP_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/lookup$/;
+const DOCTOR_LONGITUDINAL_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/longitudinal-record$/;
+const PORTAL_REVOKE_GRANT_RE = /^\/api\/v1\/portal\/access-grants\/([^/]+)\/revoke$/;
 
 export interface ApiAppDependencies {
   readonly auth: AuthGateway;
   readonly repo: PatientRepository;
   readonly doctorRepo: DoctorRepository;
+  readonly longitudinalRepo: LongitudinalRepository;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -712,6 +724,206 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/patients/lookup (DOC-02: exact ID, audited, rate-limited, uniform 404)
+      const docLookupMatch = method === "POST" ? pathname.match(DOCTOR_PATIENT_LOOKUP_RE) : null;
+      if (docLookupMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to look up a patient.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docLookupMatch[1]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+
+        // Strict per-doctor AND per-IP lookup rate limits (10/min, 30/hr)
+        const rlDoc = deps.rateLimiter.checkAndIncrement(
+          `doctor:${user.id}:patient_lookup`,
+          DOCTOR_PATIENT_LOOKUP_RULES,
+        );
+        applyRateLimitHeaders(res, rlDoc);
+        if (!rlDoc.allowed) {
+          sendProblem(res, {
+            status: rlDoc.statusCode,
+            code: rlDoc.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many patient lookup attempts",
+            detail: "Patient ID lookup rate limit exceeded. Wait before retrying.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const rlIp = deps.rateLimiter.checkAndIncrement(
+          `ip:${clientIp}:patient_lookup`,
+          DOCTOR_PATIENT_LOOKUP_RULES,
+        );
+        if (!rlIp.allowed) {
+          applyRateLimitHeaders(res, rlIp);
+          sendProblem(res, {
+            status: rlIp.statusCode,
+            code: rlIp.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many patient lookup attempts",
+            detail: "Patient ID lookup rate limit exceeded. Wait before retrying.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        const raw = await readJsonBody(req);
+        const parsed = DoctorPatientLookupSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        const patientHeader = await deps.longitudinalRepo.lookupPatientByNammaArogyaId({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          rawNammaArogyaId: parsed.data.namma_arogya_id,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, patientHeader, requestId);
+        return;
+      }
+
+      // GET /api/v1/clinics/:clinicIdOrSlug/doctor/patients/:patientId/longitudinal-record (DOC-03 read boundary)
+      const docLongMatch = method === "GET" ? pathname.match(DOCTOR_LONGITUDINAL_RE) : null;
+      if (docLongMatch?.[1] && docLongMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to view longitudinal patient records.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docLongMatch[1]);
+        const patientIdParam = decodeURIComponent(docLongMatch[2]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Patient not found",
+            detail: "No active Namma Arogya patient matched the supplied identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        const record = await deps.longitudinalRepo.getLongitudinalRecordForDoctor({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, record, requestId);
+        return;
+      }
+
+      // GET /api/v1/portal/access-logs (Patient access transparency + active clinic grants)
+      if (pathname === "/api/v1/portal/access-logs" && method === "GET") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to view who accessed your Namma Arogya record.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const transparency = await deps.longitudinalRepo.getPatientAccessTransparency({
+          patientUserId: user.id,
+          requestId,
+          clientIp,
+        });
+        if (!transparency) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_PROFILE_NOT_FOUND",
+            title: "Patient profile not found",
+            detail: "No Namma Arogya patient profile exists for this account.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        sendJson(res, 200, transparency, requestId);
+        return;
+      }
+
+      // POST /api/v1/portal/access-grants/:grantId/revoke (Patient revokes a doctor's clinic grant)
+      const revokeGrantMatch = method === "POST" ? pathname.match(PORTAL_REVOKE_GRANT_RE) : null;
+      if (revokeGrantMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to revoke access grants.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const grantId = decodeURIComponent(revokeGrantMatch[1]);
+        if (!UUID_RE.test(grantId)) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Invalid grant ID",
+            detail: "Provide a valid access grant UUID.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const outcome = await deps.longitudinalRepo.revokePatientAccessGrant({
+          patientUserId: user.id,
+          grantId,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, outcome, requestId);
+        return;
+      }
+
       // GET /api/v1/portal/profile (Patients only — unaffected by doctor single-clinic locks!)
       if (pathname === "/api/v1/portal/profile" && method === "GET") {
         const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
@@ -830,6 +1042,28 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             active_clinic_name: err.activeClinicName,
             expires_at: err.expiresAt,
           },
+        });
+        return;
+      }
+      if (err instanceof PatientLookupNotFoundError) {
+        sendProblem(res, {
+          status: 404,
+          code: "PATIENT_NOT_FOUND",
+          title: "Patient not found",
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof PatientAccessGrantRequiredError) {
+        sendProblem(res, {
+          status: 403,
+          code: "PATIENT_ACCESS_GRANT_REQUIRED",
+          title: "Audited patient access grant required",
+          detail: err.message,
+          instance: pathname,
+          requestId,
         });
         return;
       }
