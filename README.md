@@ -1,4 +1,4 @@
-# ClinicSphere — Phase 1 Foundation
+# Namma Arogya — Phase 1 Foundation
 
 > **Status:** Early Phase 1 Foundation Only — **NOT staging-ready or production-ready.** Local development uses strictly synthetic non-PHI data. External infrastructure (Supabase, Cloudflare, VPS, DNS) is not provisioned by this repository.
 
