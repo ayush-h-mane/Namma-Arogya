@@ -1,18 +1,25 @@
 /**
- * Namma Arogya V1 Slice 1 HTTP API handler for AWS Amplify Gen 3 (`@aws-amplifygen3/adapter-nodejs`).
+ * Namma Arogya V1 (Slices 1 + 2) HTTP API handler for AWS Amplify Gen 3 (`@aws-amplifygen3/adapter-nodejs`).
  *
  * Security invariants:
- * - Zero PHI in response logs or audit metadata.
+ * - Zero PHI in logs or audit metadata.
  * - RFC 7807 `application/problem+json` error responses with `X-Request-Id`.
  * - Strict security headers (`Cache-Control: no-store, private`, `X-Frame-Options: DENY`, etc.).
  * - Strict JSON size cap (16 KB) & Zod `.strict()` zero-Aadhaar / immutability enforcement.
+ * - Doctor-only single-active-clinic login denial (`409 ACTIVE_CLINIC_SESSION_EXISTS`) without
+ *   altering multi-device session behavior for patients or non-doctor staff.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import { AuthGatewayError, type AuthGateway } from "./amplifyAuth.js";
+import {
+  DoctorAccessError,
+  DoctorSessionConflictError,
+  type DoctorRepository,
+} from "./doctorRepository.js";
 import {
   AUTH_FORGOT_RULES,
   AUTH_LOGIN_RULES,
@@ -30,15 +37,18 @@ import {
   LoginSchema,
   PatientRegisterSchema,
   ResetPasswordSchema,
+  StartDoctorClinicSessionSchema,
   UpdatePatientProfileSchema,
 } from "./schemas.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DOCTOR_WORKSPACE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/workspace$/;
 
 export interface ApiAppDependencies {
   readonly auth: AuthGateway;
   readonly repo: PatientRepository;
+  readonly doctorRepo: DoctorRepository;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -60,6 +70,12 @@ function resolveClientIp(req: IncomingMessage): string {
   const first = xff.split(",")[0]?.trim();
   if (first) return first.slice(0, 64);
   return (req.socket.remoteAddress ?? "unknown").slice(0, 64);
+}
+
+function hashSessionCookieToken(cookieHeader: string): string {
+  const match = cookieHeader.match(/amplifygen3\.session_token=([^;\s]+)/);
+  const raw = match?.[1] ?? "anonymous";
+  return createHash("sha256").update(raw).digest("hex");
 }
 
 function applySecurityHeaders(res: ServerResponse, requestId: string): void {
@@ -96,6 +112,7 @@ function sendProblem(
     detail: string;
     instance: string;
     requestId: string;
+    extra?: Record<string, unknown>;
   },
 ): void {
   applySecurityHeaders(res, params.requestId);
@@ -110,6 +127,7 @@ function sendProblem(
       detail: params.detail,
       instance: params.instance,
       request_id: params.requestId,
+      ...(params.extra ?? {}),
     }),
   );
 }
@@ -244,7 +262,6 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             clientIp,
           });
         } catch (err) {
-          // Clean up orphan auth user if DB transaction failed
           await deps.auth.deleteUserBestEffort(signup.user.id);
           if (err instanceof DuplicatePatientError) {
             sendProblem(res, {
@@ -332,6 +349,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           email: parsed.data.email,
           password: parsed.data.password,
         });
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(result.user.id);
         res.setHeader("Set-Cookie", result.setCookieHeader);
         sendJson(
           res,
@@ -344,28 +362,48 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             expires_in: 900,
             aal: "aal1",
             mfa_required: false,
-            active_clinic_id: null,
-            active_clinic_session_version: 0,
+            active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
+            active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
           },
           requestId,
         );
         return;
       }
 
-      // POST /api/v1/auth/logout
+      // POST /api/v1/auth/logout (releases doctor's clinic session ONLY if this session holds it)
       if (method === "POST" && pathname === "/api/v1/auth/logout") {
-        const cookiesToClear = await deps.auth.signOutSession(getHeader(req, "cookie"));
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (user) {
+          await deps.doctorRepo.endClinicSession({
+            userId: user.id,
+            onlyIfTokenHash: hashSessionCookieToken(cookieHeader),
+            requestId,
+            clientIp,
+            reason: "logout",
+          });
+        }
+        const cookiesToClear = await deps.auth.signOutSession(cookieHeader);
         res.setHeader("Set-Cookie", cookiesToClear);
         sendJson(res, 200, { status: "ok", message: "Signed out." }, requestId);
         return;
       }
 
-      // POST /api/v1/auth/logout-all
+      // POST /api/v1/auth/logout-all (unconditionally releases any doctor clinic session + revokes all devices)
       if (method === "POST" && pathname === "/api/v1/auth/logout-all") {
-        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (user) {
+          await deps.doctorRepo.endClinicSession({
+            userId: user.id,
+            requestId,
+            clientIp,
+            reason: "logout_all",
+          });
+        }
         const cookiesToClear = user
           ? await deps.auth.revokeAllUserSessions(user.id)
-          : await deps.auth.signOutSession(getHeader(req, "cookie"));
+          : await deps.auth.signOutSession(cookieHeader);
         res.setHeader("Set-Cookie", cookiesToClear);
         sendJson(
           res,
@@ -451,7 +489,133 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
-      // Authenticated routes below
+      // Block /api/v1/auth/active-clinic bypass for doctors (DOC-01 guard!)
+      if (method === "POST" && pathname === "/api/v1/auth/active-clinic") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Please sign in to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
+        if (doctorCtx.profile) {
+          sendProblem(res, {
+            status: 409,
+            code: "DOCTOR_DIRECT_SWITCH_FORBIDDEN",
+            title: "Direct clinic switch disabled for doctors",
+            detail:
+              "Doctors must end their active clinic session via /api/v1/auth/doctor/clinic-session/end before starting a session in another clinic.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        sendProblem(res, {
+          status: 403,
+          code: "CLINIC_MEMBERSHIP_REQUIRED",
+          title: "Clinic access denied",
+          detail: "No clinic staff membership is configured for direct clinic switching.",
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+
+      // POST /api/v1/auth/doctor/clinic-session/start (DOC-01 atomic single-active-clinic lock!)
+      if (method === "POST" && pathname === "/api/v1/auth/doctor/clinic-session/start") {
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor before starting a clinic session.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        const raw = await readJsonBody(req);
+        const parsed = StartDoctorClinicSessionSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        const activeSession = await deps.doctorRepo.startClinicSession({
+          userId: user.id,
+          targetClinicId: parsed.data.clinic_id,
+          targetClinicSlug: parsed.data.clinic_slug,
+          sessionTokenHash: hashSessionCookieToken(cookieHeader),
+          requestId,
+          clientIp,
+        });
+        sendJson(
+          res,
+          200,
+          {
+            status: "active",
+            active_session: activeSession,
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // POST /api/v1/auth/doctor/clinic-session/end (explicit release for shift handoff / crash recovery)
+      if (method === "POST" && pathname === "/api/v1/auth/doctor/clinic-session/end") {
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to manage your active clinic session.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        const outcome = await deps.doctorRepo.endClinicSession({
+          userId: user.id,
+          requestId,
+          clientIp,
+          reason: "explicit_end_session",
+        });
+        sendJson(
+          res,
+          200,
+          {
+            status: "released",
+            released: outcome.released,
+            released_clinic_id: outcome.clinic_id,
+            message: outcome.released
+              ? "Active clinic session ended. You may now sign into another clinic."
+              : "No active clinic session was open.",
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // GET /api/v1/auth/me (patient + verified doctor portal context)
       if (pathname === "/api/v1/auth/me" && method === "GET") {
         const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
         if (!user) {
@@ -465,6 +629,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
+
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
+        const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
         sendJson(
           res,
           200,
@@ -476,26 +643,76 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             aal: "aal1",
             mfa_enforced_by_role: false,
             mfa_required: false,
-            idle_timeout_minutes: 20,
+            idle_timeout_minutes: 30,
             profile: {
-              full_name: user.name ?? "",
+              full_name: doctorCtx.profile?.full_name ?? user.name ?? "",
               preferred_locale: "en",
               timezone: "Asia/Kolkata",
               avatar_storage_path: null,
             },
             clinic_context: {
-              active_clinic_id: null,
-              active_clinic_session_version: 0,
-              active_clinic_switched_at: null,
+              active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
+              active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
+              active_clinic_switched_at: doctorCtx.activeSession?.acquired_at ?? null,
             },
-            memberships: [],
+            memberships: doctorCtx.memberships.map((m) => ({
+              membership_id: m.membership_id,
+              clinic_id: m.clinic_id,
+              clinic_slug: m.clinic_slug,
+              clinic_code: m.clinic_code,
+              clinic_name: m.clinic_name,
+              clinic_status: m.clinic_status,
+              membership_status: m.membership_status,
+              auth_version: 1,
+              roles: [m.role_code],
+              permissions: [],
+            })),
+            is_verified_doctor: isVerifiedDoctor,
+            doctor_profile: doctorCtx.profile,
+            doctor_memberships: doctorCtx.memberships,
+            doctor_active_session: doctorCtx.activeSession,
           },
           requestId,
         );
         return;
       }
 
-      // GET /api/v1/portal/profile
+      // GET /api/v1/clinics/:clinicIdOrSlug/doctor/workspace (protected by DOC-01 active clinic lease)
+      const docWsMatch = method === "GET" ? pathname.match(DOCTOR_WORKSPACE_RE) : null;
+      if (docWsMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to access the Doctor Portal.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docWsMatch[1]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+        sendJson(
+          res,
+          200,
+          {
+            doctor: ws.doctor,
+            active_session: ws.activeSession,
+            single_active_clinic_enforced: true,
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // GET /api/v1/portal/profile (Patients only — unaffected by doctor single-clinic locks!)
       if (pathname === "/api/v1/portal/profile" && method === "GET") {
         const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
         if (!user) {
@@ -599,6 +816,34 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         requestId,
       });
     } catch (err) {
+      if (err instanceof DoctorSessionConflictError) {
+        sendProblem(res, {
+          status: 409,
+          code: "ACTIVE_CLINIC_SESSION_EXISTS",
+          title: "Another clinic session is already active",
+          detail: err.message,
+          instance: pathname,
+          requestId,
+          extra: {
+            active_clinic_id: err.activeClinicId,
+            active_clinic_slug: err.activeClinicSlug,
+            active_clinic_name: err.activeClinicName,
+            expires_at: err.expiresAt,
+          },
+        });
+        return;
+      }
+      if (err instanceof DoctorAccessError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
       if (err instanceof AuthGatewayError) {
         sendProblem(res, {
           status: err.statusCode,
@@ -610,7 +855,6 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         });
         return;
       }
-      // Log strictly non-PHI operational metadata
       console.error(
         JSON.stringify({
           level: "error",

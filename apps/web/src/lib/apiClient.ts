@@ -18,6 +18,10 @@ export interface ProblemDetails {
   detail: string;
   instance?: string;
   request_id?: string | null;
+  active_clinic_id?: string;
+  active_clinic_slug?: string;
+  active_clinic_name?: string;
+  expires_at?: string;
 }
 
 export class ApiProblemError extends Error {
@@ -26,6 +30,10 @@ export class ApiProblemError extends Error {
   readonly title: string;
   readonly detail: string;
   readonly requestId: string | null;
+  readonly activeClinicId?: string;
+  readonly activeClinicSlug?: string;
+  readonly activeClinicName?: string;
+  readonly expiresAt?: string;
 
   constructor(problem: ProblemDetails) {
     super(problem.detail || problem.title);
@@ -35,6 +43,10 @@ export class ApiProblemError extends Error {
     this.title = problem.title;
     this.detail = problem.detail;
     this.requestId = problem.request_id ?? null;
+    this.activeClinicId = problem.active_clinic_id;
+    this.activeClinicSlug = problem.active_clinic_slug;
+    this.activeClinicName = problem.active_clinic_name;
+    this.expiresAt = problem.expires_at;
   }
 }
 
@@ -76,6 +88,47 @@ export interface UserClinicMembership {
   permissions: string[];
 }
 
+export interface DoctorProfile {
+  user_id: string;
+  full_name: string;
+  registration_number: string;
+  discipline: "medical" | "dental";
+  specialty: string;
+  verification_status: "pending" | "verified" | "suspended";
+}
+
+export interface DoctorClinicMembership {
+  membership_id: string;
+  clinic_id: string;
+  clinic_slug: string;
+  clinic_code: string;
+  clinic_name: string;
+  city: string;
+  state: string;
+  clinic_status: string;
+  membership_status: string;
+  role_code: string;
+}
+
+export interface DoctorActiveClinicSession {
+  clinic_id: string;
+  clinic_slug: string;
+  clinic_code: string;
+  clinic_name: string;
+  city: string;
+  state: string;
+  session_version: number;
+  acquired_at: string;
+  last_seen_at: string;
+  expires_at: string;
+}
+
+export interface DoctorWorkspaceResponse {
+  doctor: DoctorProfile;
+  active_session: DoctorActiveClinicSession;
+  single_active_clinic_enforced: boolean;
+}
+
 export interface AuthMeResponse {
   user_id: string;
   email: string;
@@ -97,6 +150,10 @@ export interface AuthMeResponse {
     active_clinic_switched_at: string | null;
   };
   memberships: UserClinicMembership[];
+  is_verified_doctor?: boolean;
+  doctor_profile?: DoctorProfile | null;
+  doctor_memberships?: DoctorClinicMembership[];
+  doctor_active_session?: DoctorActiveClinicSession | null;
 }
 
 export interface ClinicProfileResponse {
@@ -270,6 +327,10 @@ export async function apiRequest<T>(
         status: json.status || resp.status,
         detail: json.detail || parsed.detail,
         request_id: json.request_id ?? resp.headers.get("X-Request-Id"),
+        active_clinic_id: json.active_clinic_id,
+        active_clinic_slug: json.active_clinic_slug,
+        active_clinic_name: json.active_clinic_name,
+        expires_at: json.expires_at,
       };
     } catch {
       // Non-JSON upstream error fallback
@@ -411,4 +472,26 @@ export const portalApi = {
       method: "PATCH",
       body: payload,
     }),
+};
+
+export const doctorApi = {
+  startClinicSession: (payload: { clinic_id?: string; clinic_slug?: string }) =>
+    apiRequest<{ status: string; active_session: DoctorActiveClinicSession }>(
+      "/api/v1/auth/doctor/clinic-session/start",
+      { method: "POST", body: payload },
+    ),
+
+  endClinicSession: () =>
+    apiRequest<{
+      status: string;
+      released: boolean;
+      released_clinic_id: string | null;
+      message: string;
+    }>("/api/v1/auth/doctor/clinic-session/end", { method: "POST" }),
+
+  getWorkspace: (clinicSlugOrId: string, signal?: AbortSignal) =>
+    apiRequest<DoctorWorkspaceResponse>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/workspace`,
+      { signal },
+    ),
 };

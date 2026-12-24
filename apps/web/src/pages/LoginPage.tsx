@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
-import { ApiProblemError, authApi } from "../lib/apiClient";
+import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
 import { setAuthSessionState } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 
@@ -34,8 +34,37 @@ export function LoginPage() {
       });
       if (tokens.mfa_required) {
         navigate("/auth/mfa", { replace: true });
-      } else if (tokens.active_clinic_id) {
-        navigate(`/c/${tokens.active_clinic_id}/workspace`, { replace: true });
+        return;
+      }
+
+      // Inspect portal identity so verified doctors enter clinic-shift selection / enforcement
+      // while patients continue directly to /portal/profile (unaffected by doctor clinic lock).
+      try {
+        const me = await authApi.me();
+        if (me.is_verified_doctor) {
+          if (me.doctor_active_session) {
+            navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`, { replace: true });
+            return;
+          }
+          const activeMemberships = (me.doctor_memberships ?? []).filter(
+            (m) => m.membership_status === "active" && m.clinic_status === "active",
+          );
+          if (activeMemberships.length === 1 && activeMemberships[0]) {
+            const started = await doctorApi.startClinicSession({
+              clinic_id: activeMemberships[0].clinic_id,
+            });
+            navigate(`/c/${started.active_session.clinic_slug}/doctor`, { replace: true });
+            return;
+          }
+          navigate("/doctor/select-clinic", { replace: true });
+          return;
+        }
+      } catch {
+        // Fallback to standard portal route if /me inspection fails
+      }
+
+      if (tokens.active_clinic_id) {
+        navigate(`/c/${tokens.active_clinic_id}/doctor`, { replace: true });
       } else {
         navigate("/portal/profile", { replace: true });
       }

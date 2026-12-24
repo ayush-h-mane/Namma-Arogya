@@ -13,6 +13,15 @@ import {
 } from "./amplifyAuth.js";
 import { createApiRequestHandler } from "./app.js";
 import {
+  DoctorAccessError,
+  DoctorSessionConflictError,
+  type DoctorAccountContext,
+  type DoctorActiveClinicSessionDTO,
+  type DoctorClinicMembershipDTO,
+  type DoctorProfileDTO,
+  type DoctorRepository,
+} from "./doctorRepository.js";
+import {
   CROCKFORD_ALPHABET,
   NAMMA_AROGYA_ID_REGEX,
   generateNammaArogyaPatientId,
@@ -222,14 +231,205 @@ class InMemoryPatientRepository implements PatientRepository {
 
 const servers: http.Server[] = [];
 
+class InMemoryDoctorRepository implements DoctorRepository {
+  profiles = new Map<string, DoctorProfileDTO>();
+  memberships = new Map<string, DoctorClinicMembershipDTO[]>();
+  sessions = new Map<
+    string,
+    DoctorActiveClinicSessionDTO & { tokenHash: string; releasedAt: string | null }
+  >();
+  nowMs = () => Date.now();
+  audits: Array<{ action: string; outcome: string; clinicId: string | null }> = [];
+
+  seedDoctor(profile: DoctorProfileDTO, memberships: DoctorClinicMembershipDTO[]): void {
+    this.profiles.set(profile.user_id, profile);
+    this.memberships.set(profile.user_id, memberships);
+  }
+
+  private getLiveSession(userId: string) {
+    const sess = this.sessions.get(userId);
+    if (!sess || sess.releasedAt !== null) return null;
+    if (new Date(sess.expires_at).getTime() <= this.nowMs()) return null;
+    return sess;
+  }
+
+  async getDoctorContext(userId: string): Promise<DoctorAccountContext> {
+    const profile = this.profiles.get(userId) ?? null;
+    if (!profile) return { profile: null, memberships: [], activeSession: null };
+    const live = this.getLiveSession(userId);
+    return {
+      profile,
+      memberships: this.memberships.get(userId) ?? [],
+      activeSession: live
+        ? {
+            clinic_id: live.clinic_id,
+            clinic_slug: live.clinic_slug,
+            clinic_code: live.clinic_code,
+            clinic_name: live.clinic_name,
+            city: live.city,
+            state: live.state,
+            session_version: live.session_version,
+            acquired_at: live.acquired_at,
+            last_seen_at: live.last_seen_at,
+            expires_at: live.expires_at,
+          }
+        : null,
+    };
+  }
+
+  async startClinicSession(params: {
+    userId: string;
+    targetClinicId?: string;
+    targetClinicSlug?: string;
+    sessionTokenHash: string;
+    requestId: string;
+    clientIp: string | null;
+    leaseMinutes?: number;
+  }): Promise<DoctorActiveClinicSessionDTO> {
+    const profile = this.profiles.get(params.userId);
+    if (!profile || profile.verification_status !== "verified") {
+      throw new DoctorAccessError(
+        403,
+        "DOCTOR_NOT_VERIFIED",
+        "Verified doctor required",
+        "Only verified doctors can start a clinic session.",
+      );
+    }
+    const list = this.memberships.get(params.userId) ?? [];
+    const target = list.find(
+      (m) =>
+        m.membership_status === "active" &&
+        m.clinic_status === "active" &&
+        (params.targetClinicId
+          ? m.clinic_id === params.targetClinicId
+          : m.clinic_slug === params.targetClinicSlug),
+    );
+    if (!target) {
+      throw new DoctorAccessError(
+        403,
+        "CLINIC_MEMBERSHIP_REQUIRED",
+        "Active clinic affiliation required",
+        "No active doctor membership for that clinic.",
+      );
+    }
+
+    const live = this.getLiveSession(params.userId);
+    if (live && live.clinic_id !== target.clinic_id) {
+      this.audits.push({
+        action: "doctor.clinic_session.denied",
+        outcome: "denied",
+        clinicId: target.clinic_id,
+      });
+      throw new DoctorSessionConflictError(
+        live.clinic_id,
+        live.clinic_slug,
+        live.clinic_name,
+        live.expires_at,
+      );
+    }
+
+    const now = new Date(this.nowMs());
+    const expiresAt = new Date(this.nowMs() + (params.leaseMinutes ?? 30) * 60_000).toISOString();
+    const prev = this.sessions.get(params.userId);
+    const sameActive = Boolean(live && live.clinic_id === target.clinic_id);
+    const next = {
+      clinic_id: target.clinic_id,
+      clinic_slug: target.clinic_slug,
+      clinic_code: target.clinic_code,
+      clinic_name: target.clinic_name,
+      city: target.city,
+      state: target.state,
+      session_version: sameActive ? live!.session_version : (prev?.session_version ?? 0) + 1,
+      acquired_at: sameActive ? live!.acquired_at : now.toISOString(),
+      last_seen_at: now.toISOString(),
+      expires_at: expiresAt,
+      tokenHash: params.sessionTokenHash,
+      releasedAt: null,
+    };
+    this.sessions.set(params.userId, next);
+    this.audits.push({
+      action: "doctor.clinic_session.start",
+      outcome: "success",
+      clinicId: target.clinic_id,
+    });
+    return {
+      clinic_id: next.clinic_id,
+      clinic_slug: next.clinic_slug,
+      clinic_code: next.clinic_code,
+      clinic_name: next.clinic_name,
+      city: next.city,
+      state: next.state,
+      session_version: next.session_version,
+      acquired_at: next.acquired_at,
+      last_seen_at: next.last_seen_at,
+      expires_at: next.expires_at,
+    };
+  }
+
+  async endClinicSession(params: {
+    userId: string;
+    onlyIfTokenHash?: string;
+    requestId: string;
+    clientIp: string | null;
+    reason: string;
+  }): Promise<{ released: boolean; clinic_id: string | null }> {
+    const live = this.getLiveSession(params.userId);
+    if (!live) return { released: false, clinic_id: null };
+    if (params.onlyIfTokenHash && live.tokenHash !== params.onlyIfTokenHash) {
+      return { released: false, clinic_id: null };
+    }
+    live.releasedAt = new Date(this.nowMs()).toISOString();
+    this.audits.push({
+      action: "doctor.clinic_session.end",
+      outcome: "success",
+      clinicId: live.clinic_id,
+    });
+    return { released: true, clinic_id: live.clinic_id };
+  }
+
+  async requireActiveClinicWorkspace(params: {
+    userId: string;
+    clinicIdOrSlug: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{ doctor: DoctorProfileDTO; activeSession: DoctorActiveClinicSessionDTO }> {
+    const ctx = await this.getDoctorContext(params.userId);
+    if (!ctx.profile || ctx.profile.verification_status !== "verified") {
+      throw new DoctorAccessError(403, "DOCTOR_NOT_VERIFIED", "Verified doctor required", "Denied.");
+    }
+    if (!ctx.activeSession) {
+      throw new DoctorAccessError(
+        403,
+        "ACTIVE_CLINIC_SESSION_REQUIRED",
+        "Active clinic session required",
+        "Start a clinic session first.",
+      );
+    }
+    if (
+      ctx.activeSession.clinic_id !== params.clinicIdOrSlug &&
+      ctx.activeSession.clinic_slug !== params.clinicIdOrSlug
+    ) {
+      throw new DoctorAccessError(
+        403,
+        "ACTIVE_CLINIC_MISMATCH",
+        "Different clinic active",
+        "End your active clinic session before switching.",
+      );
+    }
+    return { doctor: ctx.profile, activeSession: ctx.activeSession };
+  }
+}
+
 async function startTestServer(options?: { requireEmailVerification?: boolean }) {
   const auth = new FakeAuthGateway();
   auth.requireEmailVerification = options?.requireEmailVerification ?? false;
   const repo = new InMemoryPatientRepository();
+  const doctorRepo = new InMemoryDoctorRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
     auth,
     repo,
+    doctorRepo,
     rateLimiter,
     backendHealthCheck: async () => true,
     appUrl: "https://namma-arogya.amplify.app",
@@ -240,7 +440,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   servers.push(server);
   const { port } = server.address() as AddressInfo;
-  return { baseUrl: `http://127.0.0.1:${port}`, auth, repo };
+  return { baseUrl: `http://127.0.0.1:${port}`, auth, repo, doctorRepo };
 }
 
 afterEach(async () => {
@@ -452,5 +652,180 @@ describe("Namma Arogya Amplify Gen 3 Server — Slice 1", () => {
       consent_version: "v1.0-synthetic",
       updated_fields: ["full_name"],
     });
+  });
+});
+
+describe("Namma Arogya Slice 2 — Doctor-Only Single-Active-Clinic Login Denial (DOC-01)", () => {
+  it("denies second-clinic login with 409 while Clinic A is active, allows Clinic B after release/expiry, and leaves patients unaffected", async () => {
+    const { baseUrl, auth, doctorRepo } = await startTestServer();
+    const clinicAId = randomUUID();
+    const clinicBId = randomUUID();
+    const doctorUserId = `doc_${randomUUID()}`;
+    const docEmail = "dr.vikram.synthetic@nammaarogya.example.com";
+    const docPass = "SyntheticDoctorPass!2026";
+
+    auth.usersByEmail.set(docEmail, {
+      id: doctorUserId,
+      email: docEmail,
+      password: docPass,
+      name: "Dr. Vikram Rao",
+    });
+    doctorRepo.seedDoctor(
+      {
+        user_id: doctorUserId,
+        full_name: "Dr. Vikram Rao",
+        registration_number: "KMC-SYNTH-2026-001",
+        discipline: "medical",
+        specialty: "General Medicine",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicAId,
+          clinic_slug: "indiranagar-general",
+          clinic_code: "NA-IND-01",
+          clinic_name: "Indiranagar General Clinic",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicBId,
+          clinic_slug: "jayanagar-dental",
+          clinic_code: "NA-JAY-02",
+          clinic_name: "Jayanagar Dental Studio",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    // Doctor signs in on Browser 1 and starts Clinic A session
+    const login1 = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: docEmail, password: docPass }),
+    });
+    expect(login1.status).toBe(200);
+    const docCookie1 = (login1.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    const startA = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie1 },
+      body: JSON.stringify({ clinic_id: clinicAId }),
+    });
+    expect(startA.status).toBe(200);
+
+    // Clinic A workspace succeeds; Clinic B workspace is rejected with 403 ACTIVE_CLINIC_MISMATCH
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/clinics/indiranagar-general/doctor/workspace`, {
+          headers: { cookie: docCookie1 },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/workspace`, {
+          headers: { cookie: docCookie1 },
+        })
+      ).status,
+    ).toBe(403);
+
+    // Second browser signs in as same doctor and attempts to start Clinic B -> DENIED 409!
+    const login2 = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: docEmail, password: docPass }),
+    });
+    const docCookie2 = (login2.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    const denyB = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie2 },
+      body: JSON.stringify({ clinic_id: clinicBId }),
+    });
+    expect(denyB.status).toBe(409);
+    const denyBody = (await denyB.json()) as { code: string; active_clinic_slug: string };
+    expect(denyBody.code).toBe("ACTIVE_CLINIC_SESSION_EXISTS");
+    expect(denyBody.active_clinic_slug).toBe("indiranagar-general");
+    expect(doctorRepo.audits.some((a) => a.action === "doctor.clinic_session.denied")).toBe(true);
+
+    // Doctors cannot bypass the rule via /api/v1/auth/active-clinic
+    const bypass = await fetch(`${baseUrl}/api/v1/auth/active-clinic`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie2 },
+      body: JSON.stringify({ clinic_id: clinicBId }),
+    });
+    expect(bypass.status).toBe(409);
+
+    // Browser 1 signs out -> releases Clinic A lease -> Browser 2 can now start Clinic B!
+    const lo1 = await fetch(`${baseUrl}/api/v1/auth/logout`, {
+      method: "POST",
+      headers: { cookie: docCookie1 },
+    });
+    expect(lo1.status).toBe(200);
+
+    const startB = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie2 },
+      body: JSON.stringify({ clinic_id: clinicBId }),
+    });
+    expect(startB.status).toBe(200);
+
+    // Advance clock past 30-min sliding lease -> abandoned Clinic B auto-releases so Clinic A works!
+    const futureMs = Date.now() + 31 * 60_000;
+    doctorRepo.nowMs = () => futureMs;
+    const startAAgain = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie2 },
+      body: JSON.stringify({ clinic_id: clinicAId }),
+    });
+    expect(startAAgain.status).toBe(200);
+
+    // Explicit end-session releases Clinic A cleanly
+    const endResp = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/end`, {
+      method: "POST",
+      headers: { cookie: docCookie2 },
+    });
+    expect(endResp.status).toBe(200);
+
+    // Regression: Patients remain 100% unaffected (multi-device patient sessions both work!)
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.99" },
+      body: JSON.stringify({
+        full_name: "Patient MultiDevice",
+        email: "pat.multi@nammaarogya.example.com",
+        contact_number: "+91 98450 22334",
+        permanent_address: "20 Synthetic Ave, Bengaluru",
+        password: "SyntheticStrongPass!2026",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    expect(patReg.status).toBe(201);
+    const patCookie1 = (patReg.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const patLogin2 = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "pat.multi@nammaarogya.example.com",
+        password: "SyntheticStrongPass!2026",
+      }),
+    });
+    const patCookie2 = (patLogin2.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(
+      (await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: patCookie1 } })).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: patCookie2 } })).status,
+    ).toBe(200);
   });
 });

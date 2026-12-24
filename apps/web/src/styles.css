@@ -286,6 +286,11 @@ select {
   border-left: 4px solid var(--cs-primary);
 }
 
+.cs-conflict-card {
+  border-left: 4px solid var(--cs-danger);
+  background: #fff8f7;
+}
+
 .cs-patient-id-header {
   display: flex;
   justify-content: space-between;

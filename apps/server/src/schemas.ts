@@ -156,6 +156,21 @@ export const ResetPasswordSchema = z
   })
   .strict();
 
+export const StartDoctorClinicSessionSchema = z
+  .object({
+    clinic_id: z.string().uuid("Provide a valid clinic UUID.").optional(),
+    clinic_slug: z
+      .string()
+      .min(2)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Invalid clinic slug format.")
+      .optional(),
+  })
+  .strict()
+  .refine((data) => Boolean(data.clinic_id) !== Boolean(data.clinic_slug), {
+    message: "Provide either clinic_id or clinic_slug.",
+  });
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

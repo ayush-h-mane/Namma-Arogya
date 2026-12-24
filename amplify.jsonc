@@ -12,6 +12,8 @@
     "/auth/*": { "to": "/index.html" },
     "/portal": { "to": "/index.html" },
     "/portal/*": { "to": "/index.html" },
+    "/doctor": { "to": "/index.html" },
+    "/doctor/*": { "to": "/index.html" },
     "/c/*": { "to": "/index.html" },
     "/platform": { "to": "/index.html" },
     "/platform/*": { "to": "/index.html" }

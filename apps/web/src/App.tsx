@@ -8,6 +8,8 @@ import { createClinicSphereQueryClient } from "./lib/queryClient";
 import { queryKeys } from "./lib/queryKeys";
 import { createReconnectManager } from "./lib/reconnectManager";
 import { createSecurityChannelController } from "./lib/securityChannel";
+import { DoctorClinicSelectPage } from "./pages/DoctorClinicSelectPage";
+import { DoctorPortalPage } from "./pages/DoctorPortalPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MfaChallengePage } from "./pages/MfaChallengePage";
 import { PatientPortalPage } from "./pages/PatientPortalPage";
@@ -56,10 +58,14 @@ function AppRoutes() {
           <Route path="/register" element={<PatientRegisterPage />} />
           <Route path="/auth/mfa" element={<MfaChallengePage />} />
           <Route path="/auth/reset-callback" element={<ResetPasswordPage />} />
-          {/* ADR-09 Path-based multi-clinic routes */}
+          {/* Doctor Portal V1 clinic-shift selection & active-clinic workspace (DOC-01) */}
+          <Route
+            path="/doctor/select-clinic"
+            element={<DoctorClinicSelectPage securityChannel={securityChannel} />}
+          />
           <Route
             path="/c/:clinicSlug/*"
-            element={<WorkspaceShellPage contour="clinic" securityChannel={securityChannel} />}
+            element={<DoctorPortalPage securityChannel={securityChannel} />}
           />
           <Route
             path="/portal/*"
