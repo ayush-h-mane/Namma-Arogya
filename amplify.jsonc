@@ -1,0 +1,33 @@
+{
+  "name": "namma-arogya",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint apps/server/dist/server.js --route /api --static-dir apps/web/dist",
+    "output_directory": ".amplify"
+  },
+  "spa_fallback": "/index.html",
+  "routes": {
+    "/login": { "to": "/index.html" },
+    "/register": { "to": "/index.html" },
+    "/auth/*": { "to": "/index.html" },
+    "/portal": { "to": "/index.html" },
+    "/portal/*": { "to": "/index.html" },
+    "/c/*": { "to": "/index.html" },
+    "/platform": { "to": "/index.html" },
+    "/platform/*": { "to": "/index.html" }
+  },
+  "backend": {
+    "auth": {
+      "appName": "Namma Arogya",
+      "emailAndPassword": {
+        "enabled": true,
+        "minPasswordLength": 12,
+        "maxPasswordLength": 128
+      }
+    }
+  },
+  "env": {
+    "preview": {},
+    "production": {}
+  }
+}

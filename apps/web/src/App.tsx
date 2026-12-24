@@ -10,6 +10,8 @@ import { createReconnectManager } from "./lib/reconnectManager";
 import { createSecurityChannelController } from "./lib/securityChannel";
 import { LoginPage } from "./pages/LoginPage";
 import { MfaChallengePage } from "./pages/MfaChallengePage";
+import { PatientPortalPage } from "./pages/PatientPortalPage";
+import { PatientRegisterPage } from "./pages/PatientRegisterPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { WorkspaceShellPage } from "./pages/WorkspaceShellPage";
 
@@ -51,6 +53,7 @@ function AppRoutes() {
       >
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<PatientRegisterPage />} />
           <Route path="/auth/mfa" element={<MfaChallengePage />} />
           <Route path="/auth/reset-callback" element={<ResetPasswordPage />} />
           {/* ADR-09 Path-based multi-clinic routes */}
@@ -60,7 +63,7 @@ function AppRoutes() {
           />
           <Route
             path="/portal/*"
-            element={<WorkspaceShellPage contour="portal" securityChannel={securityChannel} />}
+            element={<PatientPortalPage securityChannel={securityChannel} />}
           />
           <Route
             path="/platform/*"

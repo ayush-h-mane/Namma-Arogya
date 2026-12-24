@@ -39,10 +39,11 @@ export class ApiProblemError extends Error {
 }
 
 export interface AuthTokenResponse {
-  access_token: string;
-  session_binding_token: string;
+  session_active?: boolean;
+  access_token: string | null;
+  session_binding_token: string | null;
   token_type: string;
-  expires_in: number;
+  expires_in: number | null;
   aal: "aal1" | "aal2";
   mfa_required: boolean;
   active_clinic_id: string | null;
@@ -141,6 +142,61 @@ export interface HealthReadyResponse {
   };
 }
 
+export interface PatientConsentSummary {
+  consent_type: string;
+  consent_version: string;
+  accepted: boolean;
+  accepted_at: string;
+}
+
+export interface PatientProfileResponse {
+  patient_id: string;
+  user_id: string;
+  namma_arogya_id: string;
+  full_name: string;
+  email: string;
+  contact_number: string;
+  permanent_address: string;
+  preferred_locale: "en" | "kn";
+  status: string;
+  created_at: string;
+  updated_at: string;
+  clinical_records_read_only: boolean;
+  consents: PatientConsentSummary[];
+}
+
+export interface PatientRegisterPayload {
+  full_name: string;
+  email: string;
+  contact_number: string;
+  permanent_address: string;
+  password: string;
+  preferred_locale: "en" | "kn";
+  dpdp_consent_accepted: true;
+  consent_version?: string;
+}
+
+export interface PatientRegisterResponse {
+  session_active: boolean;
+  email_verification_required: boolean;
+  access_token: string | null;
+  session_binding_token: string | null;
+  token_type: string;
+  expires_in: number | null;
+  aal: "aal1" | "aal2" | null;
+  active_clinic_id: string | null;
+  active_clinic_session_version: number;
+  patient: PatientProfileResponse;
+  message: string;
+}
+
+export interface UpdatePatientProfilePayload {
+  full_name?: string;
+  contact_number?: string;
+  permanent_address?: string;
+  preferred_locale?: "en" | "kn";
+}
+
 let onSecurityTrigger: ((event: SecurityEventType) => void) | null = null;
 
 export function registerApiSecurityHook(
@@ -151,7 +207,7 @@ export function registerApiSecurityHook(
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
-  return (configured || "http://localhost:8000").replace(/\/+$/, "");
+  return (configured ?? "").replace(/\/+$/, "");
 }
 
 function makeRequestId(): string {
@@ -247,7 +303,7 @@ export async function apiRequest<T>(
 
 export const authApi = {
   healthReady: (signal?: AbortSignal) =>
-    apiRequest<HealthReadyResponse>("/health/ready", { signal, skipAuthHeader: true }),
+    apiRequest<HealthReadyResponse>("/api/v1/health/ready", { signal, skipAuthHeader: true }),
 
   login: (email: string, password: string) =>
     apiRequest<AuthTokenResponse>("/api/v1/auth/login", {
@@ -335,4 +391,24 @@ export const clinicApi = {
       `/api/v1/clinics/${clinicId}/members/${membershipId}`,
       { method: "PATCH", body: payload },
     ),
+};
+
+export const patientApi = {
+  register: (payload: PatientRegisterPayload) =>
+    apiRequest<PatientRegisterResponse>("/api/v1/auth/patient/register", {
+      method: "POST",
+      body: payload,
+      skipAuthHeader: true,
+    }),
+};
+
+export const portalApi = {
+  getProfile: (signal?: AbortSignal) =>
+    apiRequest<PatientProfileResponse>("/api/v1/portal/profile", { signal }),
+
+  updateProfile: (payload: UpdatePatientProfilePayload) =>
+    apiRequest<PatientProfileResponse>("/api/v1/portal/profile", {
+      method: "PATCH",
+      body: payload,
+    }),
 };

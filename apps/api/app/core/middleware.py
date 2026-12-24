@@ -16,6 +16,7 @@ from app.core.ratelimit.backend import (
     AUTH_LOGIN_IP_RULES,
     AUTH_MFA_IP_RULES,
     AUTH_REFRESH_RULES,
+    AUTH_REGISTER_IP_RULES,
     ESSENTIAL_OPD_USER_RULES,
     PUBLIC_INTAKE_RULES,
     RateLimiterBackend,
@@ -51,6 +52,8 @@ def classify_route_rate_limit(
         return RouteCategory.HEALTH, (), "health"
     if path == "/api/v1/auth/login" and method == "POST":
         return RouteCategory.AUTH, AUTH_LOGIN_IP_RULES, "auth_login_ip"
+    if path == "/api/v1/auth/patient/register" and method == "POST":
+        return RouteCategory.AUTH, AUTH_REGISTER_IP_RULES, "auth_register_ip"
     if path in {"/api/v1/auth/password/forgot", "/api/v1/auth/password/reset"} and method == "POST":
         return RouteCategory.AUTH, AUTH_FORGOT_RULES, "auth_forgot_ip"
     if path.startswith("/api/v1/auth/mfa/") and method in {"POST", "DELETE"}:

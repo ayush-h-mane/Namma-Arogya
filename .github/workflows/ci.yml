@@ -83,7 +83,7 @@ jobs:
         run: pytest -v
 
   frontend-ci:
-    name: Frontend Security Scan, Typecheck, Vitest & Build
+    name: Web & Amplify Gen 3 Server Security Scan, Typecheck, Tests & Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,22 +93,17 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install frontend dependencies
-        working-directory: apps/web
-        run: npm install
+      - name: Install workspace dependencies
+        run: npm ci
 
       - name: Run static service_role & browser-token persistence scan
-        working-directory: apps/web
         run: npm run security-check
 
-      - name: TypeScript strict type-check
-        working-directory: apps/web
+      - name: TypeScript strict type-check (apps/web + apps/server)
         run: npm run typecheck
 
-      - name: Run Vitest unit & security tests
-        working-directory: apps/web
+      - name: Run Vitest unit & security tests (apps/web + apps/server)
         run: npm test
 
-      - name: Verify production Vite build
-        working-directory: apps/web
-        run: npm run build
+      - name: Verify Amplify Gen 3 full-stack production build
+        run: npm run build:amplify

@@ -1,0 +1,27 @@
+{
+  "name": "namma-arogya",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Namma Arogya V1 — Patient & Doctor Health Portal on AWS Amplify Gen 3",
+  "workspaces": [
+    "apps/web",
+    "apps/server"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build:web": "npm run build --workspace=apps/web",
+    "build:server": "npm run build --workspace=apps/server",
+    "build": "npm run build:web && npm run build:server",
+    "build:amplify": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint apps/server/dist/server.js --route /api --static-dir apps/web/dist",
+    "typecheck": "npm run typecheck --workspace=apps/web && npm run typecheck --workspace=apps/server",
+    "test": "npm run test --workspace=apps/web && npm run test --workspace=apps/server",
+    "security-check": "npm run security-check --workspace=apps/web"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nodejs": "^1.0.1",
+    "jsdom": "^31.3.0"
+  }
+}

@@ -1,0 +1,216 @@
+import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router-dom";
+
+import {
+  ApiProblemError,
+  patientApi,
+  type PatientRegisterResponse,
+} from "../lib/apiClient";
+import { setAuthSessionState } from "../lib/authMemory";
+import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+
+export function PatientRegisterPage() {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [contactNumber, setContactNumber] = useState("");
+  const [permanentAddress, setPermanentAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [dpdpConsent, setDpdpConsent] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<PatientRegisterResponse | null>(null);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!dpdpConsent) {
+      setError("Please confirm consent to continue registration.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const locale: SupportedLocale = i18n.language === "kn" ? "kn" : "en";
+      const result = await patientApi.register({
+        full_name: fullName.trim(),
+        email: email.trim(),
+        contact_number: contactNumber.trim(),
+        permanent_address: permanentAddress.trim(),
+        password,
+        preferred_locale: locale,
+        dpdp_consent_accepted: true,
+      });
+
+      if (result.session_active) {
+        setAuthSessionState({
+          accessToken: result.access_token,
+          sessionBindingToken: result.session_binding_token,
+          aal: result.aal ?? "aal1",
+          mfaRequired: false,
+          activeClinicId: null,
+          activeClinicSessionVersion: result.active_clinic_session_version,
+        });
+        navigate("/portal/profile", { replace: true });
+      } else {
+        setPendingConfirmation(result);
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiProblemError ? err.detail : "Unable to complete patient registration.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="cs-auth-layout">
+      <section className="cs-card cs-register-card">
+        <header className="cs-auth-header">
+          <div>
+            <span className="cs-badge">{t("register.badge")}</span>
+            <h1>{t("app.name")}</h1>
+            <p className="cs-muted">{t("register.subtitle")}</p>
+          </div>
+          <label className="cs-lang-picker">
+            <span>{t("app.languageLabel")}</span>
+            <select
+              value={i18n.language}
+              onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
+            >
+              <option value="en">English</option>
+              <option value="kn">ಕನ್ನಡ (Kannada)</option>
+            </select>
+          </label>
+        </header>
+
+        {pendingConfirmation ? (
+          <div className="cs-form">
+            <h2>{t("register.verificationTitle")}</h2>
+            <p className="cs-alert cs-alert-info">{pendingConfirmation.message}</p>
+            <div className="cs-patient-id-box">
+              <span className="cs-muted">{t("register.patientIdGenerated")}</span>
+              <strong
+                className="cs-patient-id-value"
+                data-testid="generated-namma-arogya-id"
+              >
+                {pendingConfirmation.patient.namma_arogya_id}
+              </strong>
+            </div>
+            <Link to="/login" className="cs-btn cs-btn-primary cs-link-btn">
+              {t("auth.backToSignIn")}
+            </Link>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="cs-form" aria-label="Patient registration form">
+            <h2>{t("register.title")}</h2>
+
+            <label className="cs-field">
+              <span>{t("register.fullName")}</span>
+              <input
+                name="full_name"
+                type="text"
+                required
+                minLength={2}
+                maxLength={150}
+                autoComplete="name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </label>
+
+            <label className="cs-field">
+              <span>{t("register.email")}</span>
+              <input
+                name="email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+
+            <label className="cs-field">
+              <span>{t("register.contactNumber")}</span>
+              <input
+                name="contact_number"
+                type="tel"
+                required
+                minLength={10}
+                maxLength={20}
+                autoComplete="tel"
+                placeholder="+91 98765 43210"
+                value={contactNumber}
+                onChange={(e) => setContactNumber(e.target.value)}
+              />
+              <small className="cs-field-hint">{t("register.contactHint")}</small>
+            </label>
+
+            <label className="cs-field">
+              <span>{t("register.permanentAddress")}</span>
+              <textarea
+                name="permanent_address"
+                required
+                minLength={5}
+                maxLength={500}
+                rows={3}
+                value={permanentAddress}
+                onChange={(e) => setPermanentAddress(e.target.value)}
+              />
+            </label>
+
+            <label className="cs-field">
+              <span>{t("register.password")}</span>
+              <input
+                name="password"
+                type="password"
+                required
+                minLength={12}
+                maxLength={256}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+
+            <label className="cs-checkbox-field">
+              <input
+                name="dpdp_consent_accepted"
+                type="checkbox"
+                required
+                checked={dpdpConsent}
+                onChange={(e) => setDpdpConsent(e.target.checked)}
+              />
+              <span>{t("register.dpdpConsent")}</span>
+            </label>
+
+            <p className="cs-alert cs-alert-info">{t("register.noAadhaarNotice")}</p>
+
+            {error && (
+              <p className="cs-alert cs-alert-error" role="alert">
+                {error}
+              </p>
+            )}
+
+            <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
+              {submitting ? t("register.submitting") : t("register.submitButton")}
+            </button>
+
+            <Link to="/login" className="cs-btn cs-btn-link cs-link-btn">
+              {t("register.haveAccount")}
+            </Link>
+          </form>
+        )}
+
+        <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
+      </section>
+    </main>
+  );
+}

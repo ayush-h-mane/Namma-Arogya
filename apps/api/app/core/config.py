@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     )
 
     app_env: Literal["development", "test", "staging", "production"] = "development"
-    app_name: str = "ClinicSphere API"
+    app_name: str = "Namma Arogya API"
     log_level: str = "INFO"
 
     # Database

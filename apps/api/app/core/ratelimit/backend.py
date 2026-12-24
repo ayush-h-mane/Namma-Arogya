@@ -69,6 +69,10 @@ AUTH_LOGIN_RULES: tuple[WindowRule, ...] = (
     WindowRule(limit=5, window_seconds=60),
 )
 AUTH_LOGIN_IP_RULES: tuple[WindowRule, ...] = (WindowRule(limit=20, window_seconds=60),)
+AUTH_REGISTER_IP_RULES: tuple[WindowRule, ...] = (
+    WindowRule(limit=3, window_seconds=60),
+    WindowRule(limit=10, window_seconds=3600),
+)
 AUTH_FORGOT_RULES: tuple[WindowRule, ...] = (
     WindowRule(limit=2, window_seconds=60),
     WindowRule(limit=3, window_seconds=900),

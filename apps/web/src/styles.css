@@ -46,6 +46,11 @@ body {
   max-width: 460px;
 }
 
+.cs-register-card {
+  width: 100%;
+  max-width: 560px;
+}
+
 .cs-auth-header {
   display: flex;
   justify-content: space-between;
@@ -96,12 +101,38 @@ body {
 }
 
 .cs-field input,
+.cs-field textarea,
 .cs-inline-form input,
 select {
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--cs-border);
   border-radius: 8px;
   font-size: 0.95rem;
+  font-family: inherit;
+}
+
+.cs-field-hint {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--cs-muted);
+}
+
+.cs-checkbox-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.cs-checkbox-field input {
+  margin-top: 0.25rem;
+}
+
+.cs-link-btn {
+  display: inline-block;
+  text-align: center;
+  text-decoration: none;
 }
 
 .cs-btn {
@@ -249,4 +280,55 @@ select {
   border: 1px solid var(--cs-border);
   border-radius: 8px;
   flex-wrap: wrap;
+}
+
+.cs-patient-id-card {
+  border-left: 4px solid var(--cs-primary);
+}
+
+.cs-patient-id-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.cs-patient-id-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1rem;
+  border-radius: 8px;
+  background: #e6f4f4;
+  border: 1px solid var(--cs-border);
+}
+
+.cs-patient-id-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.5rem;
+  letter-spacing: 0.06em;
+  margin: 0.35rem 0 0;
+  color: var(--cs-primary);
+}
+
+.cs-profile-form {
+  margin-top: 1.25rem;
+}
+
+.cs-upcoming-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.65rem;
+}
+
+.cs-upcoming-grid li {
+  padding: 0.65rem 0.85rem;
+  border: 1px dashed var(--cs-border);
+  border-radius: 8px;
+  color: var(--cs-muted);
+  font-size: 0.9rem;
 }

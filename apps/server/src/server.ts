@@ -1,0 +1,57 @@
+/**
+ * Amplify Gen 3 `@aws-amplifygen3/adapter-nodejs` server entrypoint.
+ * Starts listening immediately on `process.env.HOST` and `process.env.PORT`.
+ */
+
+import http from "node:http";
+
+import { AmplifyAuthGateway } from "./amplifyAuth.js";
+import { createApiRequestHandler } from "./app.js";
+import { FixedWindowRateLimiter } from "./rateLimit.js";
+import { PostgresPatientRepository } from "./repository.js";
+
+const backendUrl = (process.env.AMPLIFY_BACKEND_URL ?? "").replace(/\/+$/, "");
+const appUrl = (process.env.AMPLIFY_APP_URL ?? "https://namma-arogya.amplify.app").replace(
+  /\/+$/,
+  "",
+);
+
+const auth = new AmplifyAuthGateway();
+const repo = new PostgresPatientRepository();
+const rateLimiter = new FixedWindowRateLimiter();
+
+async function checkBackendHealth(): Promise<boolean> {
+  if (!backendUrl) return false;
+  try {
+    const resp = await fetch(`${backendUrl}/health`, { method: "GET" });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+const handler = createApiRequestHandler({
+  auth,
+  repo,
+  rateLimiter,
+  backendHealthCheck: checkBackendHealth,
+  appUrl,
+});
+
+const host = process.env.HOST || "0.0.0.0";
+const port = Number(process.env.PORT || 3000);
+
+const server = http.createServer((req, res) => {
+  void handler(req, res);
+});
+
+server.listen(port, host, () => {
+  console.log(
+    JSON.stringify({
+      level: "info",
+      event: "namma_arogya_server_started",
+      host,
+      port,
+    }),
+  );
+});

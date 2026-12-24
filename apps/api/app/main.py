@@ -19,10 +19,14 @@ from app.core.ratelimit.sqlite_wal import SQLiteWALRateLimiter
 from app.core.security.jwks import JWKSJwtVerifier
 from app.core.security.session_binding import SessionBindingManager
 from app.core.security.supabase_auth import HttpxSupabaseAuthClient, SupabaseAuthClient
+from app.modules.audit.repository import AuditRepository, SqlAlchemyAuditRepository
 from app.modules.auth.repository import AuthRepository, SqlAlchemyAuthRepository
 from app.modules.auth.router import router as auth_router
 from app.modules.auth.service import AuthService
 from app.modules.health.router import router as health_router
+from app.modules.patients.repository import PatientRepository, SqlAlchemyPatientRepository
+from app.modules.patients.router import router as patients_router
+from app.modules.patients.service import PatientService
 from app.modules.tenants.repository import SqlAlchemyTenantRepository, TenantRepository
 from app.modules.tenants.router import router as tenants_router
 from app.modules.tenants.service import TenantService
@@ -39,6 +43,8 @@ def create_app(
     auth_client: SupabaseAuthClient | None = None,
     auth_repository: AuthRepository | None = None,
     tenant_repository: TenantRepository | None = None,
+    patient_repository: PatientRepository | None = None,
+    audit_repository: AuditRepository | None = None,
     db_readiness_check: Callable[[], Awaitable[bool]] | None = None,
     enable_maintenance_loop: bool = True,
 ) -> FastAPI:
@@ -61,6 +67,8 @@ def create_app(
     gotrue_client = auth_client or HttpxSupabaseAuthClient(settings=cfg)
     repo = auth_repository or SqlAlchemyAuthRepository(get_session_factory())
     t_repo = tenant_repository or SqlAlchemyTenantRepository(get_session_factory())
+    p_repo = patient_repository or SqlAlchemyPatientRepository(get_session_factory())
+    a_repo = audit_repository or SqlAlchemyAuditRepository(get_session_factory())
     auth_service = AuthService(
         settings=cfg,
         auth_client=gotrue_client,
@@ -70,6 +78,13 @@ def create_app(
         rate_limiter=limiter,
     )
     tenant_service = TenantService(repository=t_repo)
+    patient_service = PatientService(
+        settings=cfg,
+        auth_client=gotrue_client,
+        jwt_verifier=verifier,
+        session_binding_manager=binding_manager,
+        repository=p_repo,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -113,6 +128,9 @@ def create_app(
     app.state.auth_service = auth_service
     app.state.tenant_repository = t_repo
     app.state.tenant_service = tenant_service
+    app.state.patient_repository = p_repo
+    app.state.patient_service = patient_service
+    app.state.audit_repository = a_repo
     app.state.db_readiness_check = db_readiness_check or check_database_readiness
 
     # Middleware order: outer CORS wraps inner security/rate-limit middleware so 429/503/401
@@ -145,6 +163,7 @@ def create_app(
     register_exception_handlers(app)
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(patients_router)
     app.include_router(tenants_router)
 
     return app

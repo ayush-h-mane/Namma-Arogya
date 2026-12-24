@@ -22,6 +22,7 @@ export const queryKeys = {
   },
   portal: {
     all: () => ["portal"] as const,
+    profile: () => ["portal", "profile"] as const,
   },
   platform: {
     all: () => ["platform"] as const,

@@ -25,6 +25,11 @@ htmlcov/
 *.db-wal
 *.db-shm
 
+# AWS Amplify Gen 3 local runtime & build outputs (NEVER commit!)
+/.amplify/
+amplify.local.json
+.secrets/
+
 # Node / Vite
 node_modules/
 dist/
@@ -33,6 +38,12 @@ dist-ssr/
 .vite/
 playwright-report/
 test-results/
+
+# Root pitch decks / presentation binaries (keep out of code repo)
+/*.pdf
+/*.pptx
+/*.docx
+/*.png
 
 # OS / IDE
 .DS_Store

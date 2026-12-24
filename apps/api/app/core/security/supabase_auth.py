@@ -34,6 +34,15 @@ class AuthSessionTokens:
 
 
 @dataclass(frozen=True, slots=True)
+class AuthSignUpResult:
+    """Result of GoTrue `POST /auth/v1/signup` (session is None if email confirmation is on)."""
+
+    user_id: str
+    email: str
+    session: AuthSessionTokens | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class MfaFactorInfo:
     id: str
     factor_type: str
@@ -58,6 +67,10 @@ class MfaChallengeResult:
 
 class SupabaseAuthClient(Protocol):
     """Contract for server-side Supabase Auth GoTrue proxy operations."""
+
+    async def sign_up_with_password(
+        self, *, email: str, password: str, full_name: str
+    ) -> AuthSignUpResult: ...
 
     async def sign_in_with_password(self, *, email: str, password: str) -> AuthSessionTokens: ...
 
@@ -170,6 +183,89 @@ class HttpxSupabaseAuthClient:
             token_type=str(data.get("token_type", "bearer")),
             user_id=str(user_id),
             email=str(user_obj["email"]) if user_obj.get("email") else None,
+        )
+
+    async def sign_up_with_password(
+        self, *, email: str, password: str, full_name: str
+    ) -> AuthSignUpResult:
+        resp = await self._request(
+            "POST",
+            "/signup",
+            json_body={
+                "email": email,
+                "password": password,
+                "data": {"full_name": full_name},
+            },
+        )
+        if resp.status_code >= 500:
+            raise ProblemError(
+                status_code=503,
+                code="AUTH_PROVIDER_UNAVAILABLE",
+                title="Authentication service unavailable",
+                detail="Unable to complete registration right now. Retry shortly.",
+            )
+        if resp.status_code >= 400:
+            err_body: dict[str, Any] = {}
+            try:
+                err_body = resp.json()
+            except ValueError:
+                err_body = {}
+            err_code = str(err_body.get("error_code", "")).lower()
+            err_msg = str(err_body.get("msg") or err_body.get("message") or "").lower()
+            if (
+                resp.status_code == 409
+                or "user_already_exists" in err_code
+                or "email_exists" in err_code
+                or "already registered" in err_msg
+                or "already exists" in err_msg
+            ):
+                raise ProblemError(
+                    status_code=409,
+                    code="EMAIL_ALREADY_REGISTERED",
+                    title="Account already exists",
+                    detail=(
+                        "An account with this email address already exists."
+                        " Sign in or use password recovery."
+                    ),
+                )
+            raise ProblemError(
+                status_code=400,
+                code="REGISTRATION_REJECTED",
+                title="Registration rejected",
+                detail="Registration could not be completed. Verify your details and retry.",
+            )
+
+        data = resp.json()
+        user_obj = data.get("user") if isinstance(data.get("user"), dict) else data
+        user_id = user_obj.get("id")
+        if not user_id:
+            raise ProblemError(
+                status_code=502,
+                code="AUTH_PROVIDER_MALFORMED_RESPONSE",
+                title="Registration error",
+                detail="Unexpected response from authentication provider.",
+            )
+
+        # Supabase GoTrue obfuscates duplicate signups when email confirmation is enabled
+        # by returning HTTP 200 with an empty `identities` list and no session.
+        identities = user_obj.get("identities")
+        has_tokens = bool(data.get("access_token") and data.get("refresh_token"))
+        if not has_tokens and isinstance(identities, list) and len(identities) == 0:
+            raise ProblemError(
+                status_code=409,
+                code="EMAIL_ALREADY_REGISTERED",
+                title="Account already exists",
+                detail=(
+                    "An account with this email address already exists."
+                    " Sign in or use password recovery."
+                ),
+            )
+
+        session_tokens = self._parse_session(data) if has_tokens else None
+        return AuthSignUpResult(
+            user_id=str(user_id),
+            email=str(user_obj.get("email") or email).lower(),
+            session=session_tokens,
         )
 
     async def sign_in_with_password(self, *, email: str, password: str) -> AuthSessionTokens:

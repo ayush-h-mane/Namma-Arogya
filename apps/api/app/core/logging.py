@@ -28,6 +28,11 @@ _REDACTED_KEYS = frozenset(
         "diagnosis",
         "prescription",
         "primary_phone",
+        "contact_number",
+        "permanent_address",
+        "namma_arogya_id",
+        "aadhaar",
+        "aadhaar_number",
         "email",
         "full_name",
     }

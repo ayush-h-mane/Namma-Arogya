@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ApiProblemError, authApi } from "../lib/apiClient";
 import { setAuthSessionState } from "../lib/authMemory";
@@ -37,7 +37,7 @@ export function LoginPage() {
       } else if (tokens.active_clinic_id) {
         navigate(`/c/${tokens.active_clinic_id}/workspace`, { replace: true });
       } else {
-        navigate("/portal/home", { replace: true });
+        navigate("/portal/profile", { replace: true });
       }
     } catch (err) {
       setError(err instanceof ApiProblemError ? err.detail : "Unable to sign in.");
@@ -119,6 +119,9 @@ export function LoginPage() {
             >
               {t("auth.forgotPassword")}
             </button>
+            <Link to="/register" className="cs-btn cs-btn-secondary cs-link-btn">
+              {t("auth.createPatientAccount")}
+            </Link>
           </form>
         ) : (
           <form onSubmit={handleForgot} className="cs-form">

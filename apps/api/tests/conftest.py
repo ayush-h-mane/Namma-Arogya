@@ -35,12 +35,20 @@ from app.core.security.jwks import JWKSJwtVerifier
 from app.core.security.session_binding import SessionBindingManager
 from app.core.security.supabase_auth import (
     AuthSessionTokens,
+    AuthSignUpResult,
     LogoutScope,
     MfaChallengeResult,
     MfaEnrollResult,
     MfaFactorInfo,
 )
 from app.core.uuid7 import generate_uuid7
+from app.modules.audit.repository import (
+    AuditLogEntry,
+    AuditOutcome,
+    SecurityEventEntry,
+    SecuritySeverity,
+    sanitize_audit_metadata,
+)
 from app.modules.auth.dependencies import TenantPrincipal
 from app.modules.auth.repository import (
     ActiveClinicMembershipContext,
@@ -50,6 +58,13 @@ from app.modules.auth.repository import (
     RepositoryConcurrentSwitchError,
     RepositoryMembershipRequiredError,
     UserClinicMembershipSummary,
+)
+from app.modules.patients.patient_id import generate_namma_arogya_patient_id
+from app.modules.patients.repository import (
+    PatientConsentRecord,
+    PatientProfileRecord,
+    RepositoryDuplicatePatientEmailError,
+    RepositoryPatientIdAllocationError,
 )
 from app.modules.rbac.catalog import resolve_permissions_for_roles
 from app.modules.tenants.repository import ClinicMemberRecord, ClinicProfileRecord
@@ -129,6 +144,7 @@ class FakeSupabaseAuthClient:
         self.recorded_redirects: list[str] = []
         self.logout_calls: list[tuple[str, LogoutScope]] = []
         self.on_before_refresh: Callable[[], Awaitable[None]] | None = None
+        self.require_email_confirmation: bool = False
 
     def now_epoch(self) -> int:
         if self.fixed_epoch_seconds is not None:
@@ -188,6 +204,28 @@ class FakeSupabaseAuthClient:
             user_id=str(user_id),
             email=email,
         )
+
+    async def sign_up_with_password(
+        self, *, email: str, password: str, full_name: str
+    ) -> AuthSignUpResult:
+        _ = full_name
+        normalized = email.strip().lower()
+        if normalized in self.passwords:
+            raise ProblemError(
+                status_code=409,
+                code="EMAIL_ALREADY_REGISTERED",
+                title="Account already exists",
+                detail=(
+                    "An account with this email address already exists."
+                    " Sign in or use password recovery."
+                ),
+            )
+        user_id = generate_uuid7()
+        self.passwords[normalized] = (user_id, password)
+        if self.require_email_confirmation:
+            return AuthSignUpResult(user_id=str(user_id), email=normalized, session=None)
+        tokens = self._mint_session(user_id=user_id, email=normalized, aal="aal1")
+        return AuthSignUpResult(user_id=str(user_id), email=normalized, session=tokens)
 
     async def sign_in_with_password(self, *, email: str, password: str) -> AuthSessionTokens:
         entry = self.passwords.get(email.lower())
@@ -792,6 +830,281 @@ class InMemoryTenantRepository:
                 suspension_reason=target.suspension_reason,
                 role_codes=tuple(sorted(target.roles or set())),
             )
+
+
+class InMemoryAuditRepository:
+    """Synthetic append-only in-memory audit & security-event store for unit tests."""
+
+    def __init__(self) -> None:
+        self.audit_logs: list[AuditLogEntry] = []
+        self.security_events: list[SecurityEventEntry] = []
+
+    async def record_audit(
+        self,
+        *,
+        contour: Any,
+        actor_user_id: uuid.UUID | None,
+        clinic_id: uuid.UUID | None = None,
+        patient_id: uuid.UUID | None = None,
+        action: str,
+        resource_type: str,
+        resource_id: uuid.UUID | None = None,
+        outcome: AuditOutcome = "success",
+        request_id: str = "",
+        client_ip: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AuditLogEntry:
+        entry = AuditLogEntry(
+            id=generate_uuid7(),
+            occurred_at=datetime.now(UTC),
+            request_contour=contour,
+            actor_user_id=actor_user_id,
+            clinic_id=clinic_id,
+            patient_id=patient_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            outcome=outcome,
+            request_id=request_id,
+            client_ip=client_ip,
+            metadata=sanitize_audit_metadata(metadata),
+        )
+        self.audit_logs.append(entry)
+        return entry
+
+    async def record_security_event(
+        self,
+        *,
+        contour: Any,
+        event_type: str,
+        severity: SecuritySeverity,
+        actor_user_id: uuid.UUID | None = None,
+        clinic_id: uuid.UUID | None = None,
+        client_ip: str | None = None,
+        request_id: str = "",
+        details: dict[str, Any] | None = None,
+    ) -> SecurityEventEntry:
+        _ = contour
+        entry = SecurityEventEntry(
+            id=generate_uuid7(),
+            occurred_at=datetime.now(UTC),
+            event_type=event_type,
+            severity=severity,
+            actor_user_id=actor_user_id,
+            clinic_id=clinic_id,
+            client_ip=client_ip,
+            request_id=request_id,
+            details=sanitize_audit_metadata(details),
+        )
+        self.security_events.append(entry)
+        return entry
+
+
+@dataclass(slots=True)
+class _SyntheticPatientRow:
+    patient_id: uuid.UUID
+    user_id: uuid.UUID
+    namma_arogya_id: str
+    full_name: str
+    email: str
+    contact_number: str
+    permanent_address: str
+    preferred_locale: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    consents: list[PatientConsentRecord]
+
+
+class InMemoryPatientRepository:
+    """Synthetic patient repository synchronized with `InMemoryAuthRepository` & audit logs."""
+
+    def __init__(
+        self,
+        auth_repo: InMemoryAuthRepository,
+        audit_repo: InMemoryAuditRepository,
+    ) -> None:
+        self._auth = auth_repo
+        self._audit = audit_repo
+        self.patients_by_user: dict[uuid.UUID, _SyntheticPatientRow] = {}
+        self.used_namma_arogya_ids: set[str] = set()
+
+    @staticmethod
+    def _to_record(row: _SyntheticPatientRow) -> PatientProfileRecord:
+        return PatientProfileRecord(
+            patient_id=row.patient_id,
+            user_id=row.user_id,
+            namma_arogya_id=row.namma_arogya_id,
+            full_name=row.full_name,
+            email=row.email,
+            contact_number=row.contact_number,
+            permanent_address=row.permanent_address,
+            preferred_locale=row.preferred_locale,
+            status=row.status,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            consents=tuple(row.consents),
+        )
+
+    async def create_registered_patient(
+        self,
+        *,
+        user_id: uuid.UUID,
+        email: str,
+        full_name: str,
+        contact_number: str,
+        permanent_address: str,
+        preferred_locale: str,
+        consent_version: str,
+        request_id: str,
+        client_ip: str | None = None,
+        id_generator: Callable[[], str] = generate_namma_arogya_patient_id,
+    ) -> PatientProfileRecord:
+        normalized_email = email.strip().lower()
+        if user_id in self._auth.users or any(
+            u.email.lower() == normalized_email for u in self._auth.users.values()
+        ):
+            raise RepositoryDuplicatePatientEmailError("Email or user already registered.")
+
+        candidate_id: str | None = None
+        for _ in range(5):
+            cand = id_generator()
+            if cand not in self.used_namma_arogya_ids:
+                candidate_id = cand
+                break
+        if candidate_id is None:
+            raise RepositoryPatientIdAllocationError("Could not allocate unique Patient ID.")
+
+        now = datetime.now(UTC)
+        self._auth.users[user_id] = AuthUserState(
+            user_id=user_id,
+            email=normalized_email,
+            status="active",
+            is_platform_admin=False,
+            full_name=full_name,
+            preferred_locale=preferred_locale,
+            timezone="Asia/Kolkata",
+            avatar_storage_path=None,
+            mfa_enforced_by_role=False,
+            mfa_last_verified_at=None,
+            sessions_revoked_before=None,
+            active_clinic_id=None,
+            active_clinic_session_version=0,
+            active_clinic_switched_at=None,
+            idle_timeout_minutes=20,
+        )
+
+        patient_id = generate_uuid7()
+        consent = PatientConsentRecord(
+            id=generate_uuid7(),
+            consent_type="dpdp_registration",
+            consent_version=consent_version,
+            accepted=True,
+            accepted_at=now,
+        )
+        row = _SyntheticPatientRow(
+            patient_id=patient_id,
+            user_id=user_id,
+            namma_arogya_id=candidate_id,
+            full_name=full_name,
+            email=normalized_email,
+            contact_number=contact_number,
+            permanent_address=permanent_address,
+            preferred_locale=preferred_locale,
+            status="active",
+            created_at=now,
+            updated_at=now,
+            consents=[consent],
+        )
+        self.used_namma_arogya_ids.add(candidate_id)
+        self.patients_by_user[user_id] = row
+
+        await self._audit.record_audit(
+            contour="auth_discovery",
+            actor_user_id=user_id,
+            patient_id=patient_id,
+            action="patient.register",
+            resource_type="patient",
+            resource_id=patient_id,
+            outcome="success",
+            request_id=request_id,
+            client_ip=client_ip,
+            metadata={
+                "consent_type": "dpdp_registration",
+                "consent_version": consent_version,
+                "preferred_locale": preferred_locale,
+            },
+        )
+        return self._to_record(row)
+
+    async def get_patient_profile(
+        self,
+        *,
+        user_id: uuid.UUID,
+        request_id: str,
+        client_ip: str | None = None,
+    ) -> PatientProfileRecord | None:
+        row = self.patients_by_user.get(user_id)
+        if row is None:
+            return None
+        await self._audit.record_audit(
+            contour="patient_portal",
+            actor_user_id=user_id,
+            patient_id=row.patient_id,
+            action="patient.profile.read",
+            resource_type="patient",
+            resource_id=row.patient_id,
+            outcome="success",
+            request_id=request_id,
+            client_ip=client_ip,
+        )
+        return self._to_record(row)
+
+    async def update_patient_profile(
+        self,
+        *,
+        user_id: uuid.UUID,
+        full_name: str | None,
+        contact_number: str | None,
+        permanent_address: str | None,
+        preferred_locale: str | None,
+        request_id: str,
+        client_ip: str | None = None,
+    ) -> PatientProfileRecord | None:
+        row = self.patients_by_user.get(user_id)
+        if row is None:
+            return None
+
+        updated_fields: list[str] = []
+        if full_name is not None:
+            row.full_name = full_name
+            self._auth.users[user_id].full_name = full_name
+            updated_fields.append("full_name")
+        if contact_number is not None:
+            row.contact_number = contact_number
+            updated_fields.append("contact_number")
+        if permanent_address is not None:
+            row.permanent_address = permanent_address
+            updated_fields.append("permanent_address")
+        if preferred_locale is not None:
+            row.preferred_locale = preferred_locale
+            self._auth.users[user_id].preferred_locale = preferred_locale
+            updated_fields.append("preferred_locale")
+        row.updated_at = datetime.now(UTC)
+
+        await self._audit.record_audit(
+            contour="patient_portal",
+            actor_user_id=user_id,
+            patient_id=row.patient_id,
+            action="patient.profile.update",
+            resource_type="patient",
+            resource_id=row.patient_id,
+            outcome="success",
+            request_id=request_id,
+            client_ip=client_ip,
+            metadata={"updated_fields": sorted(updated_fields)},
+        )
+        return self._to_record(row)
 
 
 @pytest.fixture
