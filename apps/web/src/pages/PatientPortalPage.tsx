@@ -13,11 +13,21 @@ interface PatientPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
+type PatientTab =
+  | "summary"
+  | "encounters"
+  | "history"
+  | "prescriptions"
+  | "appointments"
+  | "profile"
+  | "access";
+
 export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const [activeTab, setActiveTab] = useState<PatientTab>("profile");
   const [fullName, setFullName] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
@@ -29,6 +39,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const profileQuery = useQuery({
     queryKey: queryKeys.portal.profile(),
     queryFn: ({ signal }) => portalApi.getProfile(signal),
+    retry: false,
+  });
+
+  const recordsQuery = useQuery({
+    queryKey: queryKeys.portal.records(),
+    queryFn: ({ signal }) => portalApi.getRecords(signal),
+    enabled: Boolean(profileQuery.data?.patient_id),
     retry: false,
   });
 
@@ -114,6 +131,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
 
   const profileError =
     profileQuery.error instanceof ApiProblemError ? profileQuery.error : null;
+  const records = recordsQuery.data;
 
   return (
     <div className="cs-shell">
@@ -121,7 +139,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
         <div className="cs-topbar-brand">
           <strong>{t("app.name")}</strong>
           <span className="cs-badge">{t("portal.badge")}</span>
-          <span className="cs-contour-pill">/portal/profile</span>
+          <span className="cs-contour-pill">/portal</span>
         </div>
         <div className="cs-topbar-actions">
           <select
@@ -197,182 +215,418 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               <p className="cs-muted">{t("portal.patientIdHint")}</p>
             </section>
 
-            <section className="cs-card">
-              <h2>{t("portal.profileTitle")}</h2>
-              <p className="cs-muted">{t("portal.profileHint")}</p>
+            {/* Concise Health Summary Banner (OD-04 Deterministic Rollup) */}
+            {records && (
+              <section className="cs-card" data-testid="patient-concise-summary">
+                <span className="cs-badge">Concise History Summary (Read-Only)</span>
+                <dl className="cs-meta-grid">
+                  <div>
+                    <dt>Active Allergies</dt>
+                    <dd>
+                      {records.summary.active_allergies.length
+                        ? records.summary.active_allergies.join(", ")
+                        : "None recorded"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Ongoing Medical / Dental Conditions</dt>
+                    <dd>
+                      {records.summary.ongoing_conditions.length
+                        ? records.summary.ongoing_conditions.join(", ")
+                        : "None recorded"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Surgeries</dt>
+                    <dd>
+                      {records.summary.recent_surgeries.length
+                        ? records.summary.recent_surgeries.join(", ")
+                        : "None recorded"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Finalized Visits &amp; Prescriptions</dt>
+                    <dd>
+                      {records.summary.total_finalized_encounters} visits ·{" "}
+                      {records.summary.active_prescriptions_count} Rx
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            )}
 
-              <dl className="cs-meta-grid">
-                <div>
-                  <dt>{t("portal.emailReadOnly")}</dt>
-                  <dd data-testid="portal-email">{profileQuery.data.email}</dd>
-                </div>
-                <div>
-                  <dt>{t("portal.statusLabel")}</dt>
-                  <dd>{profileQuery.data.status}</dd>
-                </div>
-                <div>
-                  <dt>{t("portal.consentRecorded")}</dt>
-                  <dd>
-                    {(() => {
-                      const latestConsent = profileQuery.data.consents[0];
-                      return latestConsent
-                        ? `${latestConsent.consent_version} (${
-                            latestConsent.accepted ? "Accepted" : "Pending"
-                          })`
-                        : "Pending";
-                    })()}
-                  </dd>
-                </div>
-              </dl>
+            {/* Patient Portal Navigation Tabs */}
+            <nav className="cs-tabs" aria-label="Patient Portal Sections">
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "profile" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("profile")}
+              >
+                Profile
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "summary" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("summary")}
+              >
+                Summary
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "encounters" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("encounters")}
+              >
+                Examinations &amp; Visits ({records?.encounters.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("history")}
+              >
+                Medical, Dental &amp; Surgeries (
+                {(records?.history_entries.length ?? 0) + (records?.surgeries.length ?? 0)})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "prescriptions" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("prescriptions")}
+              >
+                Prescriptions ({records?.prescriptions.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "appointments" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("appointments")}
+              >
+                Appointments ({records?.appointments.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "access" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("access")}
+              >
+                Who Viewed My Record
+              </button>
+            </nav>
 
-              <form onSubmit={handleSaveProfile} className="cs-form cs-profile-form">
-                <label className="cs-field">
-                  <span>{t("register.fullName")}</span>
-                  <input
-                    name="full_name"
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={150}
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                  />
-                </label>
+            {activeTab === "profile" && (
+              <section className="cs-card">
+                <h2>{t("portal.profileTitle")}</h2>
+                <p className="cs-muted">{t("portal.profileHint")}</p>
 
-                <label className="cs-field">
-                  <span>{t("register.contactNumber")}</span>
-                  <input
-                    name="contact_number"
-                    type="tel"
-                    required
-                    minLength={10}
-                    maxLength={20}
-                    value={contactNumber}
-                    onChange={(e) => setContactNumber(e.target.value)}
-                  />
-                </label>
+                <dl className="cs-meta-grid">
+                  <div>
+                    <dt>{t("portal.emailReadOnly")}</dt>
+                    <dd data-testid="portal-email">{profileQuery.data.email}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("portal.statusLabel")}</dt>
+                    <dd>{profileQuery.data.status}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("portal.consentRecorded")}</dt>
+                    <dd>
+                      {(() => {
+                        const latestConsent = profileQuery.data.consents[0];
+                        return latestConsent
+                          ? `${latestConsent.consent_version} (${
+                              latestConsent.accepted ? "Accepted" : "Pending"
+                            })`
+                          : "Pending";
+                      })()}
+                    </dd>
+                  </div>
+                </dl>
 
-                <label className="cs-field">
-                  <span>{t("register.permanentAddress")}</span>
-                  <textarea
-                    name="permanent_address"
-                    required
-                    minLength={5}
-                    maxLength={500}
-                    rows={3}
-                    value={permanentAddress}
-                    onChange={(e) => setPermanentAddress(e.target.value)}
-                  />
-                </label>
+                <form onSubmit={handleSaveProfile} className="cs-form cs-profile-form">
+                  <label className="cs-field">
+                    <span>{t("register.fullName")}</span>
+                    <input
+                      name="full_name"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={150}
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                    />
+                  </label>
 
-                <label className="cs-field">
-                  <span>{t("app.languageLabel")}</span>
-                  <select
-                    name="preferred_locale"
-                    value={preferredLocale}
-                    onChange={(e) => setPreferredLocale(e.target.value as SupportedLocale)}
+                  <label className="cs-field">
+                    <span>{t("register.contactNumber")}</span>
+                    <input
+                      name="contact_number"
+                      type="tel"
+                      required
+                      minLength={10}
+                      maxLength={20}
+                      value={contactNumber}
+                      onChange={(e) => setContactNumber(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="cs-field">
+                    <span>{t("register.permanentAddress")}</span>
+                    <textarea
+                      name="permanent_address"
+                      required
+                      minLength={5}
+                      maxLength={500}
+                      rows={3}
+                      value={permanentAddress}
+                      onChange={(e) => setPermanentAddress(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="cs-field">
+                    <span>{t("app.languageLabel")}</span>
+                    <select
+                      name="preferred_locale"
+                      value={preferredLocale}
+                      onChange={(e) => setPreferredLocale(e.target.value as SupportedLocale)}
+                    >
+                      <option value="en">English</option>
+                      <option value="kn">ಕನ್ನಡ (Kannada)</option>
+                    </select>
+                  </label>
+
+                  {saveError && (
+                    <p className="cs-alert cs-alert-error" role="alert">
+                      {saveError}
+                    </p>
+                  )}
+                  {saveMessage && <p className="cs-alert cs-alert-info">{saveMessage}</p>}
+
+                  <button
+                    type="submit"
+                    className="cs-btn cs-btn-primary"
+                    disabled={updateMutation.isPending}
                   >
-                    <option value="en">English</option>
-                    <option value="kn">ಕನ್ನಡ (Kannada)</option>
-                  </select>
-                </label>
+                    {updateMutation.isPending ? t("portal.savingProfile") : t("portal.saveProfile")}
+                  </button>
+                </form>
+              </section>
+            )}
 
-                {saveError && (
-                  <p className="cs-alert cs-alert-error" role="alert">
-                    {saveError}
-                  </p>
+            {activeTab === "summary" && records && (
+              <section className="cs-card">
+                <h2>Recent Finalized Clinical Visits</h2>
+                {records.summary.recent_encounter_headlines.length === 0 ? (
+                  <p className="cs-muted">No finalized clinical visits recorded yet.</p>
+                ) : (
+                  <div className="cs-record-list">
+                    {records.summary.recent_encounter_headlines.map((h) => (
+                      <article key={h.encounter_id} className="cs-record-item">
+                        <span className="cs-badge">
+                          {h.discipline.toUpperCase()} · {h.status.toUpperCase()}
+                        </span>
+                        <h4 style={{ margin: "0.35rem 0 0.15rem" }}>{h.chief_complaint}</h4>
+                        <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                          {h.encounter_date} · {h.doctor_name} · {h.clinic_name}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
                 )}
-                {saveMessage && <p className="cs-alert cs-alert-info">{saveMessage}</p>}
+              </section>
+            )}
 
-                <button
-                  type="submit"
-                  className="cs-btn cs-btn-primary"
-                  disabled={updateMutation.isPending}
-                >
-                  {updateMutation.isPending ? t("portal.savingProfile") : t("portal.saveProfile")}
-                </button>
-              </form>
-            </section>
+            {activeTab === "encounters" && records && (
+              <section className="cs-card" data-testid="patient-encounters-list">
+                <h2>Finalized Examinations, Analysis &amp; Visits (Read-Only)</h2>
+                {records.encounters.length === 0 ? (
+                  <p className="cs-muted">No finalized visits yet. Doctor drafts stay private until finalized.</p>
+                ) : (
+                  <div className="cs-record-list">
+                    {records.encounters.map((enc) => (
+                      <article key={enc.id} className="cs-record-item">
+                        <span className="cs-badge">
+                          {enc.discipline.toUpperCase()} · {enc.status.toUpperCase()}
+                        </span>
+                        <h3 style={{ margin: "0.35rem 0 0.15rem" }}>{enc.chief_complaint}</h3>
+                        <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                          {enc.encounter_date} · {enc.authoring_doctor_name} (
+                          {enc.authoring_doctor_specialty}) · {enc.authoring_clinic_name},{" "}
+                          {enc.authoring_clinic_city}
+                        </div>
+                        {enc.examination_analysis && (
+                          <p style={{ margin: "0.6rem 0 0" }}>
+                            <strong>Examination &amp; Analysis:</strong> {enc.examination_analysis}
+                          </p>
+                        )}
+                        {enc.addenda.map((ad) => (
+                          <div key={ad.id} className="cs-addendum-box">
+                            <strong>Clinician Addendum ({ad.authoring_doctor_name}):</strong>{" "}
+                            <em>{ad.reason}</em> — {ad.correction_text}
+                          </div>
+                        ))}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === "history" && records && (
+              <section className="cs-card" data-testid="patient-history-list">
+                <h2>Medical &amp; Dental History and Surgeries (Read-Only)</h2>
+                {[...records.history_entries, ...records.surgeries].length === 0 ? (
+                  <p className="cs-muted">No medical history, dental history, allergies, or surgeries recorded yet.</p>
+                ) : (
+                  <div className="cs-record-list">
+                    {[...records.history_entries, ...records.surgeries].map((h) => (
+                      <article key={h.id} className="cs-record-item">
+                        <span className="cs-badge">
+                          {h.category.replace("_", " ")} · {h.clinical_status}
+                        </span>
+                        <h4 style={{ margin: "0.35rem 0 0.15rem" }}>{h.title}</h4>
+                        <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                          {h.recorded_date} · {h.authoring_doctor_name} · {h.authoring_clinic_name}
+                        </div>
+                        {h.details && <p style={{ margin: "0.4rem 0 0" }}>{h.details}</p>}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === "prescriptions" && records && (
+              <section className="cs-card" data-testid="patient-prescriptions-list">
+                <h2>Finalized Prescriptions (Read-Only)</h2>
+                {records.prescriptions.length === 0 ? (
+                  <p className="cs-muted">No finalized prescriptions recorded yet.</p>
+                ) : (
+                  <div className="cs-record-list">
+                    {records.prescriptions.map((rx) => (
+                      <article key={rx.id} className="cs-record-item">
+                        <span className="cs-badge">{rx.status.toUpperCase()}</span>
+                        <div className="cs-muted" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
+                          {rx.authoring_doctor_name} ({rx.authoring_doctor_specialty}) ·{" "}
+                          {rx.authoring_clinic_name}, {rx.authoring_clinic_city}
+                        </div>
+                        {rx.notes && <p>{rx.notes}</p>}
+                        <table className="cs-rx-table">
+                          <thead>
+                            <tr>
+                              <th>Medicine</th>
+                              <th>Dosage</th>
+                              <th>Frequency</th>
+                              <th>Duration</th>
+                              <th>Instructions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rx.items.map((it) => (
+                              <tr key={it.id}>
+                                <td>{it.medicine_name}</td>
+                                <td>{it.dosage}</td>
+                                <td>{it.frequency}</td>
+                                <td>{it.duration}</td>
+                                <td>{it.instructions || "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === "appointments" && records && (
+              <section className="cs-card" data-testid="patient-appointments-list">
+                <h2>Appointments (Read-Only)</h2>
+                {records.appointments.length === 0 ? (
+                  <p className="cs-muted">No appointments scheduled yet.</p>
+                ) : (
+                  <div className="cs-record-list">
+                    {records.appointments.map((a) => (
+                      <article key={a.id} className="cs-record-item">
+                        <span className="cs-badge">
+                          {a.visit_type.replace("_", " ")} · {a.status}
+                        </span>
+                        <h4 style={{ margin: "0.35rem 0 0.15rem" }}>
+                          {new Date(a.scheduled_start_at).toLocaleString()}
+                        </h4>
+                        <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                          {a.doctor_name} ({a.doctor_specialty}) · {a.clinic_name}, {a.clinic_city}
+                        </div>
+                        {a.notes && <p style={{ margin: "0.4rem 0 0" }}>{a.notes}</p>}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === "access" && (
+              <section className="cs-card" data-testid="patient-access-transparency">
+                <h2>{t("portal.accessLogsTitle")}</h2>
+                <p className="cs-muted">{t("portal.accessLogsSubtitle")}</p>
+
+                <h3 style={{ marginBottom: "0.5rem" }}>{t("portal.activeGrantsTitle")}</h3>
+                {accessLogsQuery.data?.active_grants.length ? (
+                  <ul className="cs-member-list">
+                    {accessLogsQuery.data.active_grants.map((g) => (
+                      <li key={g.grant_id} className="cs-member-row">
+                        <div>
+                          <strong>{g.doctor_name}</strong> ({g.doctor_specialty} —{" "}
+                          {g.doctor_registration_number})
+                          <div className="cs-muted" style={{ fontSize: "0.85rem" }}>
+                            {g.clinic_name}, {g.clinic_city} · Expires{" "}
+                            {new Date(g.expires_at).toLocaleString()}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="cs-btn cs-btn-danger"
+                          disabled={revokeGrantMutation.isPending}
+                          onClick={() => revokeGrantMutation.mutate(g.grant_id)}
+                        >
+                          {revokeGrantMutation.isPending
+                            ? t("portal.revokingGrant")
+                            : t("portal.revokeGrant")}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="cs-muted">{t("portal.noActiveGrants")}</p>
+                )}
+
+                <h3 style={{ marginBottom: "0.5rem", marginTop: "1rem" }}>
+                  {t("portal.recentAccessTitle")}
+                </h3>
+                {accessLogsQuery.data?.access_logs.length ? (
+                  <ul className="cs-member-list">
+                    {accessLogsQuery.data.access_logs.map((entry) => (
+                      <li key={entry.audit_id} className="cs-member-row">
+                        <div>
+                          <strong>{entry.doctor_name ?? "Verified Clinician"}</strong>{" "}
+                          <span className="cs-contour-pill">{entry.action}</span>
+                          <div className="cs-muted" style={{ fontSize: "0.85rem" }}>
+                            {entry.clinic_name ?? "Participating Clinic"}
+                            {entry.clinic_city ? `, ${entry.clinic_city}` : ""}
+                          </div>
+                        </div>
+                        <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
+                          {new Date(entry.occurred_at).toLocaleString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="cs-muted">{t("portal.noAccessLogs")}</p>
+                )}
+              </section>
+            )}
 
             <section className="cs-card" data-testid="clinical-readonly-notice">
               <span className="cs-badge cs-badge-warn">Read-Only Policy</span>
               <h2>{t("portal.readOnlyClinicalTitle")}</h2>
               <p className="cs-muted">{t("portal.readOnlyClinicalBody")}</p>
-            </section>
-
-            {/* Slice 3: Audited Patient Access Transparency & Grant Revocation */}
-            <section className="cs-card" data-testid="patient-access-transparency">
-              <h2>{t("portal.accessLogsTitle")}</h2>
-              <p className="cs-muted">{t("portal.accessLogsSubtitle")}</p>
-
-              <h3 style={{ marginBottom: "0.5rem" }}>{t("portal.activeGrantsTitle")}</h3>
-              {accessLogsQuery.data?.active_grants.length ? (
-                <ul className="cs-member-list">
-                  {accessLogsQuery.data.active_grants.map((g) => (
-                    <li key={g.grant_id} className="cs-member-row">
-                      <div>
-                        <strong>{g.doctor_name}</strong> ({g.doctor_specialty} —{" "}
-                        {g.doctor_registration_number})
-                        <div className="cs-muted" style={{ fontSize: "0.85rem" }}>
-                          {g.clinic_name}, {g.clinic_city} · Expires{" "}
-                          {new Date(g.expires_at).toLocaleString()}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="cs-btn cs-btn-danger"
-                        disabled={revokeGrantMutation.isPending}
-                        onClick={() => revokeGrantMutation.mutate(g.grant_id)}
-                      >
-                        {revokeGrantMutation.isPending
-                          ? t("portal.revokingGrant")
-                          : t("portal.revokeGrant")}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="cs-muted">{t("portal.noActiveGrants")}</p>
-              )}
-
-              <h3 style={{ marginBottom: "0.5rem", marginTop: "1rem" }}>
-                {t("portal.recentAccessTitle")}
-              </h3>
-              {accessLogsQuery.data?.access_logs.length ? (
-                <ul className="cs-member-list">
-                  {accessLogsQuery.data.access_logs.map((entry) => (
-                    <li key={entry.audit_id} className="cs-member-row">
-                      <div>
-                        <strong>{entry.doctor_name ?? "Verified Clinician"}</strong>{" "}
-                        <span className="cs-contour-pill">{entry.action}</span>
-                        <div className="cs-muted" style={{ fontSize: "0.85rem" }}>
-                          {entry.clinic_name ?? "Participating Clinic"}
-                          {entry.clinic_city ? `, ${entry.clinic_city}` : ""}
-                        </div>
-                      </div>
-                      <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
-                        {new Date(entry.occurred_at).toLocaleString()}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="cs-muted">{t("portal.noAccessLogs")}</p>
-              )}
-            </section>
-
-            <section className="cs-card">
-              <h2>{t("portal.upcomingTitle")}</h2>
-              <p className="cs-muted">{t("portal.upcomingIntro")}</p>
-              <ul className="cs-upcoming-grid">
-                <li>{t("portal.upcomingSummary")}</li>
-                <li>{t("portal.upcomingAppointments")}</li>
-                <li>{t("portal.upcomingHistory")}</li>
-                <li>{t("portal.upcomingSurgeries")}</li>
-                <li>{t("portal.upcomingExaminations")}</li>
-                <li>{t("portal.upcomingReports")}</li>
-                <li>{t("portal.upcomingPrescriptions")}</li>
-              </ul>
             </section>
           </>
         ) : null}

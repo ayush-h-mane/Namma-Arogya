@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import { AuthGatewayError, type AuthGateway } from "./amplifyAuth.js";
+import { ClinicalDomainError, type ClinicalRepository } from "./clinicalRepository.js";
 import {
   DoctorAccessError,
   DoctorSessionConflictError,
@@ -39,28 +40,49 @@ import {
   type PatientRepository,
 } from "./repository.js";
 import {
+  CreateAddendumSchema,
+  CreateAppointmentSchema,
+  CreateEncounterSchema,
+  CreateHistoryEntrySchema,
+  CreatePrescriptionSchema,
   DoctorPatientLookupSchema,
   ForgotPasswordSchema,
   LoginSchema,
   PatientRegisterSchema,
   ResetPasswordSchema,
   StartDoctorClinicSessionSchema,
+  UpdateDraftEncounterSchema,
   UpdatePatientProfileSchema,
 } from "./schemas.js";
 
-const MAX_BODY_BYTES = 16 * 1024;
+const MAX_BODY_BYTES = 32 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOCTOR_WORKSPACE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/workspace$/;
 const DOCTOR_PATIENT_LOOKUP_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/lookup$/;
 const DOCTOR_LONGITUDINAL_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/longitudinal-record$/;
+const DOCTOR_CREATE_ENCOUNTER_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/encounters$/;
+const DOCTOR_ENCOUNTER_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/encounters\/([^/]+)$/;
+const DOCTOR_FINALIZE_ENCOUNTER_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/encounters\/([^/]+)\/finalize$/;
+const DOCTOR_ENCOUNTER_RX_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/encounters\/([^/]+)\/prescriptions$/;
+const DOCTOR_HISTORY_ENTRY_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/history-entries$/;
+const DOCTOR_APPOINTMENT_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/appointments$/;
+const DOCTOR_ADDENDA_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/addenda$/;
 const PORTAL_REVOKE_GRANT_RE = /^\/api\/v1\/portal\/access-grants\/([^/]+)\/revoke$/;
+const PORTAL_READONLY_CLINICAL_RE =
+  /^\/api\/v1\/portal\/(records|summary|encounters|history|prescriptions|appointments)(\/.*)?$/;
 
 export interface ApiAppDependencies {
   readonly auth: AuthGateway;
   readonly repo: PatientRepository;
   readonly doctorRepo: DoctorRepository;
   readonly longitudinalRepo: LongitudinalRepository;
+  readonly clinicalRepo: ClinicalRepository;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -849,7 +871,501 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           requestId,
           clientIp,
         });
-        sendJson(res, 200, record, requestId);
+        const bundle = await deps.clinicalRepo.getBundleForDoctor({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+        });
+        sendJson(
+          res,
+          200,
+          {
+            ...record,
+            summary: bundle.summary,
+            history_entries: bundle.history_entries,
+            surgeries: bundle.surgeries,
+            encounters: bundle.encounters,
+            prescriptions: bundle.prescriptions,
+            appointments: bundle.appointments,
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/patients/:patientId/encounters (DOC-04)
+      const createEncMatch = method === "POST" ? pathname.match(DOCTOR_CREATE_ENCOUNTER_RE) : null;
+      if (createEncMatch?.[1] && createEncMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to author encounters.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(createEncMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const patientIdParam = decodeURIComponent(createEncMatch[2]);
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Patient not found",
+            detail: "Invalid patient identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = CreateEncounterSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const created = await deps.clinicalRepo.createEncounter({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+          discipline: parsed.data.discipline,
+          encounterDate: parsed.data.encounter_date,
+          chiefComplaint: parsed.data.chief_complaint,
+          examinationAnalysis: parsed.data.examination_analysis,
+          privateClinicalNotes: parsed.data.private_clinical_notes,
+          finalizeImmediately: parsed.data.finalize_immediately,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, created, requestId);
+        return;
+      }
+
+      // PATCH /api/v1/clinics/:clinicIdOrSlug/doctor/encounters/:encounterId (draft edit by author only)
+      const patchEncMatch = method === "PATCH" ? pathname.match(DOCTOR_ENCOUNTER_RE) : null;
+      if (patchEncMatch?.[1] && patchEncMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to edit draft encounters.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(patchEncMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const encounterId = decodeURIComponent(patchEncMatch[2]);
+        if (!UUID_RE.test(encounterId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "ENCOUNTER_NOT_FOUND",
+            title: "Not found",
+            detail: "Encounter not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = UpdateDraftEncounterSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const updated = await deps.clinicalRepo.updateDraftEncounter({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          encounterId,
+          chiefComplaint: parsed.data.chief_complaint,
+          examinationAnalysis: parsed.data.examination_analysis,
+          privateClinicalNotes: parsed.data.private_clinical_notes,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, updated, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/encounters/:encounterId/finalize (DOC-04 / NEG-12)
+      const finEncMatch = method === "POST" ? pathname.match(DOCTOR_FINALIZE_ENCOUNTER_RE) : null;
+      if (finEncMatch?.[1] && finEncMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to finalize encounters.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(finEncMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const encounterId = decodeURIComponent(finEncMatch[2]);
+        if (!UUID_RE.test(encounterId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "ENCOUNTER_NOT_FOUND",
+            title: "Not found",
+            detail: "Encounter not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const finalized = await deps.clinicalRepo.finalizeEncounter({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          encounterId,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, finalized, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/encounters/:encounterId/prescriptions (DOC-06)
+      const createRxMatch = method === "POST" ? pathname.match(DOCTOR_ENCOUNTER_RX_RE) : null;
+      if (createRxMatch?.[1] && createRxMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to author prescriptions.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(createRxMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const encounterId = decodeURIComponent(createRxMatch[2]);
+        if (!UUID_RE.test(encounterId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "ENCOUNTER_NOT_FOUND",
+            title: "Not found",
+            detail: "Encounter not found.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = CreatePrescriptionSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const rx = await deps.clinicalRepo.createPrescription({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          encounterId,
+          notes: parsed.data.notes,
+          items: parsed.data.items,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, rx, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/patients/:patientId/history-entries (medical/dental/allergy/surgery)
+      const histMatch = method === "POST" ? pathname.match(DOCTOR_HISTORY_ENTRY_RE) : null;
+      if (histMatch?.[1] && histMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to record clinical history.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(histMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const patientIdParam = decodeURIComponent(histMatch[2]);
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Not found",
+            detail: "Invalid patient identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = CreateHistoryEntrySchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const entry = await deps.clinicalRepo.createHistoryEntry({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+          category: parsed.data.category,
+          title: parsed.data.title,
+          clinicalStatus: parsed.data.clinical_status,
+          recordedDate: parsed.data.recorded_date,
+          details: parsed.data.details,
+          encounterId: parsed.data.encounter_id,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, entry, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/addenda (DOC-07 / OD-08 Option A append-only correction)
+      const addendaMatch = method === "POST" ? pathname.match(DOCTOR_ADDENDA_RE) : null;
+      if (addendaMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to append clinical addenda.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(addendaMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const raw = await readJsonBody(req);
+        const parsed = CreateAddendumSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const addendum = await deps.clinicalRepo.createAddendum({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          targetType: parsed.data.target_type,
+          targetId: parsed.data.target_id,
+          reason: parsed.data.reason,
+          correctionText: parsed.data.correction_text,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, addendum, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:clinicIdOrSlug/doctor/patients/:patientId/appointments (OD-05 Option A)
+      const apptMatch = method === "POST" ? pathname.match(DOCTOR_APPOINTMENT_RE) : null;
+      if (apptMatch?.[1] && apptMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to schedule appointments.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: decodeURIComponent(apptMatch[1]),
+          requestId,
+          clientIp,
+        });
+        const patientIdParam = decodeURIComponent(apptMatch[2]);
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Not found",
+            detail: "Invalid patient identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = CreateAppointmentSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const appt = await deps.clinicalRepo.createAppointment({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+          scheduledStartAt: parsed.data.scheduled_start_at,
+          scheduledEndAt: parsed.data.scheduled_end_at,
+          visitType: parsed.data.visit_type,
+          notes: parsed.data.notes,
+          encounterId: parsed.data.encounter_id,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, appt, requestId);
+        return;
+      }
+
+      // Patient Portal Read-Only Clinical Records & Explicit 403 Mutation Denial (PAT-04/05/06)
+      const portalClinicalMatch = pathname.match(PORTAL_READONLY_CLINICAL_RE);
+      if (portalClinicalMatch) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to view your Namma Arogya medical records.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (method !== "GET") {
+          sendProblem(res, {
+            status: 403,
+            code: "PATIENT_CLINICAL_MUTATION_FORBIDDEN",
+            title: "Clinician-authored records are read-only",
+            detail:
+              "Patients can read finalized clinician-authored records but can never create, edit, or delete them.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const portalRecords = await deps.clinicalRepo.getPortalRecordsForPatient({
+          patientUserId: user.id,
+          requestId,
+          clientIp,
+        });
+        if (!portalRecords) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_PROFILE_NOT_FOUND",
+            title: "Patient profile not found",
+            detail: "No Namma Arogya patient profile exists for this account.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const section = portalClinicalMatch[1];
+        if (section === "summary") {
+          sendJson(res, 200, { summary: portalRecords.summary, clinical_records_read_only: true }, requestId);
+          return;
+        }
+        if (section === "encounters") {
+          sendJson(res, 200, { items: portalRecords.encounters, clinical_records_read_only: true }, requestId);
+          return;
+        }
+        if (section === "history") {
+          sendJson(
+            res,
+            200,
+            {
+              history_entries: portalRecords.history_entries,
+              surgeries: portalRecords.surgeries,
+              clinical_records_read_only: true,
+            },
+            requestId,
+          );
+          return;
+        }
+        if (section === "prescriptions") {
+          sendJson(res, 200, { items: portalRecords.prescriptions, clinical_records_read_only: true }, requestId);
+          return;
+        }
+        if (section === "appointments") {
+          sendJson(res, 200, { items: portalRecords.appointments, clinical_records_read_only: true }, requestId);
+          return;
+        }
+        sendJson(res, 200, portalRecords, requestId);
         return;
       }
 
@@ -1067,6 +1583,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         });
         return;
       }
+      if (err instanceof ClinicalDomainError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
       if (err instanceof DoctorAccessError) {
         sendProblem(res, {
           status: err.statusCode,
@@ -1097,6 +1624,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           method,
           path: pathname,
           error_name: err instanceof Error ? err.name : "UnknownError",
+          pg_code:
+            typeof err === "object" && err !== null && "code" in err
+              ? String((err as { code?: unknown }).code ?? "")
+              : null,
         }),
       );
       sendProblem(res, {

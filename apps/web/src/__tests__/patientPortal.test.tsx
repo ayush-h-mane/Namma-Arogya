@@ -137,6 +137,42 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
           headers: { "Content-Type": "application/json" },
         });
       }
+      if (url.endsWith("/api/v1/portal/records")) {
+        return new Response(
+          JSON.stringify({
+            patient_id: SYNTHETIC_PROFILE.patient_id,
+            namma_arogya_id: SYNTHETIC_PROFILE.namma_arogya_id,
+            clinical_records_read_only: true,
+            summary: {
+              generated_mode: "deterministic_structured_rollup",
+              active_allergies: ["Penicillin"],
+              ongoing_conditions: ["Seasonal allergic rhinitis"],
+              recent_surgeries: ["Appendectomy (2023-06-15)"],
+              recent_surgeries_count: 1,
+              active_prescriptions_count: 1,
+              total_finalized_encounters: 1,
+              last_encounter_at: "2026-12-24T18:00:00Z",
+              recent_encounter_headlines: [
+                {
+                  encounter_id: "66666666-6666-4666-8666-666666666666",
+                  encounter_date: "2026-12-24",
+                  discipline: "medical",
+                  clinic_name: "Indiranagar General Clinic",
+                  doctor_name: "Dr. Vikram Rao",
+                  chief_complaint: "Seasonal cough",
+                  status: "finalized",
+                },
+              ],
+            },
+            history_entries: [],
+            surgeries: [],
+            encounters: [],
+            prescriptions: [],
+            appointments: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (url.endsWith("/api/v1/portal/access-logs")) {
         return new Response(
           JSON.stringify({
@@ -215,6 +251,11 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
       expect(screen.getByText(/profile updated and audited successfully/i)).toBeInTheDocument();
     });
 
+    await waitFor(() => {
+      expect(screen.getByTestId("patient-concise-summary")).toHaveTextContent("Penicillin");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /who viewed my record/i }));
     await waitFor(() => {
       expect(screen.getByTestId("patient-access-transparency")).toHaveTextContent(
         "Dr. Vikram Rao",

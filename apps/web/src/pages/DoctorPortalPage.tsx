@@ -18,6 +18,8 @@ interface DoctorPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
+type DoctorTab = "timeline" | "encounter" | "history" | "appointments";
+
 export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const { t, i18n } = useTranslation();
   const { clinicSlug = "" } = useParams();
@@ -27,6 +29,48 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const [lookupInput, setLookupInput] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [activePatient, setActivePatient] = useState<DoctorPatientHeader | null>(null);
+  const [activeTab, setActiveTab] = useState<DoctorTab>("timeline");
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // New encounter form state
+  const [discipline, setDiscipline] = useState<"medical" | "dental">("medical");
+  const [chiefComplaint, setChiefComplaint] = useState("");
+  const [examAnalysis, setExamAnalysis] = useState("");
+  const [privateNotes, setPrivateNotes] = useState("");
+  const [finalizeImmediately, setFinalizeImmediately] = useState(false);
+
+  // Inline prescription form state (bound to a selected encounter ID)
+  const [rxEncounterId, setRxEncounterId] = useState<string | null>(null);
+  const [medName, setMedName] = useState("");
+  const [medDosage, setMedDosage] = useState("");
+  const [medFreq, setMedFreq] = useState("");
+  const [medDuration, setMedDuration] = useState("");
+  const [medInstructions, setMedInstructions] = useState("");
+  const [rxNotes, setRxNotes] = useState("");
+
+  // Inline addendum form state (for own finalized records only per OD-08 Option A)
+  const [addendumTarget, setAddendumTarget] = useState<{
+    type: "encounter" | "prescription" | "history_entry";
+    id: string;
+  } | null>(null);
+  const [addendumReason, setAddendumReason] = useState("");
+  const [addendumText, setAddendumText] = useState("");
+
+  // New history/surgery entry state
+  const [histCategory, setHistCategory] = useState<
+    "allergy" | "medical_condition" | "dental_history" | "surgery"
+  >("medical_condition");
+  const [histTitle, setHistTitle] = useState("");
+  const [histStatus, setHistStatus] = useState<"active" | "resolved" | "completed">("active");
+  const [histDetails, setHistDetails] = useState("");
+
+  // New follow-up appointment state
+  const [apptStart, setApptStart] = useState("");
+  const [apptVisitType, setApptVisitType] = useState<
+    "consultation" | "follow_up" | "dental_procedure" | "review"
+  >("follow_up");
+  const [apptNotes, setApptNotes] = useState("");
 
   const workspaceQuery = useQuery({
     queryKey: queryKeys.doctor.workspace(clinicSlug),
@@ -43,11 +87,21 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
     retry: false,
   });
 
+  const refreshLongitudinal = () => {
+    if (!activePatient) return;
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.doctor.longitudinalRecord(clinicSlug, activePatient.patient_id),
+    });
+  };
+
   const lookupMutation = useMutation({
     mutationFn: (patientIdInput: string) => doctorApi.lookupPatient(clinicSlug, patientIdInput),
     onSuccess: (patientHeader) => {
       setLookupError(null);
+      setActionError(null);
+      setActionMessage(null);
       setActivePatient(patientHeader);
+      setActiveTab("timeline");
     },
     onError: (err) => {
       setActivePatient(null);
@@ -56,6 +110,147 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
           ? err.detail
           : "No active Namma Arogya patient matched the supplied Patient ID.",
       );
+    },
+  });
+
+  const createEncounterMutation = useMutation({
+    mutationFn: () =>
+      doctorApi.createEncounter(clinicSlug, activePatient!.patient_id, {
+        discipline,
+        chief_complaint: chiefComplaint.trim(),
+        examination_analysis: examAnalysis.trim(),
+        private_clinical_notes: privateNotes.trim() ? privateNotes.trim() : null,
+        finalize_immediately: finalizeImmediately,
+      }),
+    onSuccess: (enc) => {
+      setActionError(null);
+      setActionMessage(
+        enc.status === "finalized"
+          ? "Encounter finalized and published read-only to the Patient Portal."
+          : "Draft encounter saved. Finalize it when ready to publish to the Patient Portal.",
+      );
+      setChiefComplaint("");
+      setExamAnalysis("");
+      setPrivateNotes("");
+      setFinalizeImmediately(false);
+      setActiveTab("timeline");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to save encounter.");
+    },
+  });
+
+  const finalizeEncounterMutation = useMutation({
+    mutationFn: (encounterId: string) => doctorApi.finalizeEncounter(clinicSlug, encounterId),
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Encounter and attached prescriptions finalized immutably.");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to finalize encounter.");
+    },
+  });
+
+  const createRxMutation = useMutation({
+    mutationFn: () =>
+      doctorApi.createPrescription(clinicSlug, rxEncounterId!, {
+        notes: rxNotes.trim(),
+        items: [
+          {
+            medicine_name: medName.trim(),
+            dosage: medDosage.trim(),
+            frequency: medFreq.trim(),
+            duration: medDuration.trim(),
+            instructions: medInstructions.trim(),
+          },
+        ],
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Prescription recorded on encounter.");
+      setRxEncounterId(null);
+      setMedName("");
+      setMedDosage("");
+      setMedFreq("");
+      setMedDuration("");
+      setMedInstructions("");
+      setRxNotes("");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to add prescription.");
+    },
+  });
+
+  const createHistoryMutation = useMutation({
+    mutationFn: () =>
+      doctorApi.createHistoryEntry(clinicSlug, activePatient!.patient_id, {
+        category: histCategory,
+        title: histTitle.trim(),
+        clinical_status: histStatus,
+        details: histDetails.trim(),
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Clinical history / surgery entry recorded immutably.");
+      setHistTitle("");
+      setHistDetails("");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to save history entry.");
+    },
+  });
+
+  const createAddendumMutation = useMutation({
+    mutationFn: () =>
+      doctorApi.createAddendum(clinicSlug, {
+        target_type: addendumTarget!.type,
+        target_id: addendumTarget!.id,
+        reason: addendumReason.trim(),
+        correction_text: addendumText.trim(),
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Append-only clinical correction addendum saved.");
+      setAddendumTarget(null);
+      setAddendumReason("");
+      setAddendumText("");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to append addendum.");
+    },
+  });
+
+  const createAppointmentMutation = useMutation({
+    mutationFn: () => {
+      const start = new Date(apptStart);
+      const end = new Date(start.getTime() + 30 * 60_000);
+      return doctorApi.createAppointment(clinicSlug, activePatient!.patient_id, {
+        scheduled_start_at: start.toISOString(),
+        scheduled_end_at: end.toISOString(),
+        visit_type: apptVisitType,
+        notes: apptNotes.trim(),
+      });
+    },
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Follow-up appointment scheduled and visible in Patient Portal.");
+      setApptStart("");
+      setApptNotes("");
+      refreshLongitudinal();
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to schedule appointment.");
     },
   });
 
@@ -99,6 +294,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const wsError = workspaceQuery.error instanceof ApiProblemError ? workspaceQuery.error : null;
   const longError =
     longitudinalQuery.error instanceof ApiProblemError ? longitudinalQuery.error : null;
+  const record = longitudinalQuery.data;
 
   return (
     <div className="cs-shell">
@@ -224,6 +420,8 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     onClick={() => {
                       setActivePatient(null);
                       setLookupError(null);
+                      setActionMessage(null);
+                      setActionError(null);
                     }}
                   >
                     {t("doctor.clearPatient")}
@@ -237,7 +435,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
               )}
             </section>
 
-            {/* Slice 3: Verified Patient Header & Audited Longitudinal Read Boundary (DOC-03) */}
+            {/* Slices 3 & 4: Verified Patient Chart, Cross-Provider Longitudinal History & Authoring */}
             {activePatient && (
               <section className="cs-card cs-patient-id-card" data-testid="doctor-patient-chart">
                 <div className="cs-patient-id-header">
@@ -266,51 +464,601 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   </div>
                 </dl>
 
-                <div style={{ marginTop: "1.25rem", borderTop: "1px solid var(--cs-border)", paddingTop: "1rem" }}>
-                  <h3>{t("doctor.longitudinalTitle")}</h3>
-                  <p className="cs-muted">{t("doctor.longitudinalReadOnlyNote")}</p>
-                  {longitudinalQuery.isLoading ? (
-                    <p className="cs-muted">Loading audited longitudinal record...</p>
-                  ) : longError ? (
-                    <p className="cs-alert cs-alert-error" role="alert">
-                      {longError.detail}
-                    </p>
-                  ) : longitudinalQuery.data ? (
+                {actionMessage && (
+                  <p className="cs-alert cs-alert-info" style={{ marginTop: "0.85rem" }}>
+                    {actionMessage}
+                  </p>
+                )}
+                {actionError && (
+                  <p className="cs-alert cs-alert-error" role="alert" style={{ marginTop: "0.85rem" }}>
+                    {actionError}
+                  </p>
+                )}
+
+                <div className="cs-tabs" style={{ marginTop: "1rem" }}>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "timeline" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("timeline")}
+                  >
+                    Longitudinal Timeline ({record?.encounters.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "encounter" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("encounter")}
+                  >
+                    + New Encounter &amp; Analysis
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("history")}
+                  >
+                    History &amp; Surgeries (
+                    {(record?.history_entries.length ?? 0) + (record?.surgeries.length ?? 0)})
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "appointments" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("appointments")}
+                  >
+                    Appointments ({record?.appointments.length ?? 0})
+                  </button>
+                </div>
+
+                {longitudinalQuery.isLoading ? (
+                  <p className="cs-muted">Loading audited longitudinal record...</p>
+                ) : longError ? (
+                  <p className="cs-alert cs-alert-error" role="alert">
+                    {longError.detail}
+                  </p>
+                ) : record ? (
+                  <>
+                    {/* Concise Deterministic Rollup Summary */}
                     <dl className="cs-meta-grid" data-testid="doctor-longitudinal-summary">
                       <div>
-                        <dt>Finalized Encounters</dt>
-                        <dd>{longitudinalQuery.data.summary.total_finalized_encounters}</dd>
+                        <dt>Active Allergies</dt>
+                        <dd>
+                          {record.summary.active_allergies.length
+                            ? record.summary.active_allergies.join(", ")
+                            : "None recorded"}
+                        </dd>
                       </div>
                       <div>
-                        <dt>Active Prescriptions</dt>
-                        <dd>{longitudinalQuery.data.summary.active_prescriptions_count}</dd>
+                        <dt>Ongoing Medical / Dental Conditions</dt>
+                        <dd>
+                          {record.summary.ongoing_conditions.length
+                            ? record.summary.ongoing_conditions.join(", ")
+                            : "None recorded"}
+                        </dd>
                       </div>
                       <div>
-                        <dt>Surgeries Recorded</dt>
-                        <dd>{longitudinalQuery.data.summary.recent_surgeries_count}</dd>
+                        <dt>Finalized Encounters / Prescriptions</dt>
+                        <dd>
+                          {record.summary.total_finalized_encounters} encounters ·{" "}
+                          {record.summary.active_prescriptions_count} Rx ·{" "}
+                          {record.summary.recent_surgeries_count} surgeries
+                        </dd>
                       </div>
                       <div>
                         <dt>Cross-Clinic Protection</dt>
                         <dd>
-                          {longitudinalQuery.data.cross_provider_read_only_for_other_clinics
+                          {record.cross_provider_read_only_for_other_clinics
                             ? "Read-Only Enforced"
                             : "Standard"}
                         </dd>
                       </div>
                     </dl>
-                  ) : null}
-                </div>
+
+                    {activeTab === "timeline" && (
+                      <div style={{ marginTop: "1.25rem" }}>
+                        <h3>{t("doctor.longitudinalTitle")}</h3>
+                        <p className="cs-muted">{t("doctor.longitudinalReadOnlyNote")}</p>
+                        {record.encounters.length === 0 ? (
+                          <p className="cs-muted">
+                            No encounters recorded yet. Open &ldquo;+ New Encounter &amp; Analysis&rdquo; to document this visit.
+                          </p>
+                        ) : (
+                          <div className="cs-record-list">
+                            {record.encounters.map((enc) => (
+                              <article key={enc.id} className="cs-record-item">
+                                <div className="cs-record-header">
+                                  <div>
+                                    <span className="cs-badge">
+                                      {enc.discipline.toUpperCase()} · {enc.status.toUpperCase()}
+                                    </span>{" "}
+                                    {enc.authoring_clinic_id !== record.viewing_clinic_id && (
+                                      <span className="cs-badge cs-badge-warn">
+                                        Other Clinic — Read-Only
+                                      </span>
+                                    )}
+                                    <h4 style={{ margin: "0.35rem 0 0.15rem" }}>
+                                      {enc.chief_complaint}
+                                    </h4>
+                                    <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                                      {enc.encounter_date} · {enc.authoring_doctor_name} (
+                                      {enc.authoring_doctor_specialty}) · {enc.authoring_clinic_name},{" "}
+                                      {enc.authoring_clinic_city}
+                                    </div>
+                                  </div>
+                                  <div className="cs-topbar-actions">
+                                    {enc.editable_by_current_doctor && (
+                                      <button
+                                        type="button"
+                                        className="cs-btn cs-btn-primary"
+                                        disabled={finalizeEncounterMutation.isPending}
+                                        onClick={() => finalizeEncounterMutation.mutate(enc.id)}
+                                      >
+                                        Finalize Encounter
+                                      </button>
+                                    )}
+                                    {(enc.editable_by_current_doctor ||
+                                      enc.amendable_by_current_doctor) && (
+                                      <button
+                                        type="button"
+                                        className="cs-btn cs-btn-secondary"
+                                        onClick={() => setRxEncounterId(enc.id)}
+                                      >
+                                        + Add Prescription
+                                      </button>
+                                    )}
+                                    {enc.amendable_by_current_doctor && (
+                                      <button
+                                        type="button"
+                                        className="cs-btn cs-btn-secondary"
+                                        onClick={() =>
+                                          setAddendumTarget({ type: "encounter", id: enc.id })
+                                        }
+                                      >
+                                        + Append Addendum
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {enc.examination_analysis && (
+                                  <p style={{ margin: "0.5rem 0" }}>
+                                    <strong>Examination &amp; Analysis:</strong>{" "}
+                                    {enc.examination_analysis}
+                                  </p>
+                                )}
+
+                                {enc.private_clinical_notes && (
+                                  <div className="cs-private-note-box">
+                                    <strong>Doctor-Only Private Notes (Hidden From Patient):</strong>{" "}
+                                    {enc.private_clinical_notes}
+                                  </div>
+                                )}
+
+                                {enc.prescriptions.length > 0 && (
+                                  <div style={{ marginTop: "0.6rem" }}>
+                                    <strong>Prescriptions ({enc.prescriptions.length}):</strong>
+                                    {enc.prescriptions.map((rx) => (
+                                      <div key={rx.id} style={{ marginTop: "0.4rem" }}>
+                                        <span className="cs-contour-pill">
+                                          Rx ({rx.status}) {rx.notes ? `— ${rx.notes}` : ""}
+                                        </span>
+                                        <table className="cs-rx-table">
+                                          <thead>
+                                            <tr>
+                                              <th>Medicine</th>
+                                              <th>Dosage</th>
+                                              <th>Frequency</th>
+                                              <th>Duration</th>
+                                              <th>Instructions</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {rx.items.map((item) => (
+                                              <tr key={item.id}>
+                                                <td>{item.medicine_name}</td>
+                                                <td>{item.dosage}</td>
+                                                <td>{item.frequency}</td>
+                                                <td>{item.duration}</td>
+                                                <td>{item.instructions || "—"}</td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {enc.addenda.map((ad) => (
+                                  <div key={ad.id} className="cs-addendum-box">
+                                    <strong>
+                                      Correction Addendum ({ad.authoring_doctor_name},{" "}
+                                      {ad.authoring_clinic_name}):
+                                    </strong>{" "}
+                                    <em>{ad.reason}</em> — {ad.correction_text}
+                                  </div>
+                                ))}
+
+                                {rxEncounterId === enc.id && (
+                                  <form
+                                    className="cs-form"
+                                    style={{ marginTop: "0.85rem" }}
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      createRxMutation.mutate();
+                                    }}
+                                  >
+                                    <strong>Add Structured Prescription</strong>
+                                    <div className="cs-grid-2">
+                                      <label className="cs-field">
+                                        <span>Medicine name</span>
+                                        <input
+                                          required
+                                          value={medName}
+                                          onChange={(e) => setMedName(e.target.value)}
+                                          placeholder="e.g., Amoxicillin 500mg"
+                                        />
+                                      </label>
+                                      <label className="cs-field">
+                                        <span>Dosage</span>
+                                        <input
+                                          required
+                                          value={medDosage}
+                                          onChange={(e) => setMedDosage(e.target.value)}
+                                          placeholder="e.g., 1 tablet"
+                                        />
+                                      </label>
+                                      <label className="cs-field">
+                                        <span>Frequency</span>
+                                        <input
+                                          required
+                                          value={medFreq}
+                                          onChange={(e) => setMedFreq(e.target.value)}
+                                          placeholder="e.g., Twice daily (1-0-1)"
+                                        />
+                                      </label>
+                                      <label className="cs-field">
+                                        <span>Duration</span>
+                                        <input
+                                          required
+                                          value={medDuration}
+                                          onChange={(e) => setMedDuration(e.target.value)}
+                                          placeholder="e.g., 5 days"
+                                        />
+                                      </label>
+                                    </div>
+                                    <label className="cs-field">
+                                      <span>Instructions</span>
+                                      <input
+                                        value={medInstructions}
+                                        onChange={(e) => setMedInstructions(e.target.value)}
+                                        placeholder="After meals"
+                                      />
+                                    </label>
+                                    <label className="cs-field">
+                                      <span>Prescription notes</span>
+                                      <input
+                                        value={rxNotes}
+                                        onChange={(e) => setRxNotes(e.target.value)}
+                                        placeholder="Optional clinical instructions"
+                                      />
+                                    </label>
+                                    <div className="cs-topbar-actions">
+                                      <button
+                                        type="submit"
+                                        className="cs-btn cs-btn-primary"
+                                        disabled={createRxMutation.isPending}
+                                      >
+                                        Save Prescription
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="cs-btn cs-btn-secondary"
+                                        onClick={() => setRxEncounterId(null)}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </form>
+                                )}
+
+                                {addendumTarget?.type === "encounter" &&
+                                  addendumTarget.id === enc.id && (
+                                    <form
+                                      className="cs-form"
+                                      style={{ marginTop: "0.85rem" }}
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        createAddendumMutation.mutate();
+                                      }}
+                                    >
+                                      <strong>Append Immutable Correction Addendum</strong>
+                                      <label className="cs-field">
+                                        <span>Reason for correction</span>
+                                        <input
+                                          required
+                                          minLength={3}
+                                          value={addendumReason}
+                                          onChange={(e) => setAddendumReason(e.target.value)}
+                                        />
+                                      </label>
+                                      <label className="cs-field">
+                                        <span>Correction / clarification text</span>
+                                        <textarea
+                                          required
+                                          minLength={3}
+                                          rows={2}
+                                          value={addendumText}
+                                          onChange={(e) => setAddendumText(e.target.value)}
+                                        />
+                                      </label>
+                                      <div className="cs-topbar-actions">
+                                        <button
+                                          type="submit"
+                                          className="cs-btn cs-btn-primary"
+                                          disabled={createAddendumMutation.isPending}
+                                        >
+                                          Append Addendum
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="cs-btn cs-btn-secondary"
+                                          onClick={() => setAddendumTarget(null)}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </form>
+                                  )}
+                              </article>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {activeTab === "encounter" && (
+                      <form
+                        className="cs-form"
+                        style={{ marginTop: "1rem" }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          createEncounterMutation.mutate();
+                        }}
+                      >
+                        <h3>Document Current Encounter ({workspaceQuery.data.active_session.clinic_name})</h3>
+                        <label className="cs-field">
+                          <span>Discipline</span>
+                          <select
+                            value={discipline}
+                            onChange={(e) =>
+                              setDiscipline(e.target.value as "medical" | "dental")
+                            }
+                          >
+                            <option value="medical">Medical</option>
+                            <option value="dental">Dental</option>
+                          </select>
+                        </label>
+                        <label className="cs-field">
+                          <span>Chief complaint</span>
+                          <input
+                            required
+                            minLength={3}
+                            value={chiefComplaint}
+                            onChange={(e) => setChiefComplaint(e.target.value)}
+                            placeholder="e.g., Persistent molar pain / Seasonal fever"
+                          />
+                        </label>
+                        <label className="cs-field">
+                          <span>Examination &amp; Analysis (visible read-only to patient once finalized)</span>
+                          <textarea
+                            rows={3}
+                            value={examAnalysis}
+                            onChange={(e) => setExamAnalysis(e.target.value)}
+                            placeholder="Clinical examination findings, vitals, and diagnosis analysis..."
+                          />
+                        </label>
+                        <label className="cs-field">
+                          <span>Private Clinical Notes (optional — strictly hidden from Patient Portal)</span>
+                          <textarea
+                            rows={2}
+                            value={privateNotes}
+                            onChange={(e) => setPrivateNotes(e.target.value)}
+                            placeholder="Optional working differential notes (authoring doctor only)"
+                          />
+                        </label>
+                        <label className="cs-checkbox-field">
+                          <input
+                            type="checkbox"
+                            checked={finalizeImmediately}
+                            onChange={(e) => setFinalizeImmediately(e.target.checked)}
+                          />
+                          <span>
+                            Finalize immediately (locks encounter immutably and publishes read-only
+                            to the Patient Portal)
+                          </span>
+                        </label>
+                        <button
+                          type="submit"
+                          className="cs-btn cs-btn-primary"
+                          disabled={createEncounterMutation.isPending}
+                        >
+                          {finalizeImmediately ? "Save & Finalize Encounter" : "Save Draft Encounter"}
+                        </button>
+                      </form>
+                    )}
+
+                    {activeTab === "history" && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <form
+                          className="cs-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            createHistoryMutation.mutate();
+                          }}
+                        >
+                          <h3>Record Medical History, Dental History, Allergy or Surgery</h3>
+                          <div className="cs-grid-2">
+                            <label className="cs-field">
+                              <span>Category</span>
+                              <select
+                                value={histCategory}
+                                onChange={(e) =>
+                                  setHistCategory(
+                                    e.target.value as
+                                      | "allergy"
+                                      | "medical_condition"
+                                      | "dental_history"
+                                      | "surgery",
+                                  )
+                                }
+                              >
+                                <option value="allergy">Allergy</option>
+                                <option value="medical_condition">Medical Condition</option>
+                                <option value="dental_history">Dental History</option>
+                                <option value="surgery">Surgery</option>
+                              </select>
+                            </label>
+                            <label className="cs-field">
+                              <span>Clinical status</span>
+                              <select
+                                value={histStatus}
+                                onChange={(e) =>
+                                  setHistStatus(
+                                    e.target.value as "active" | "resolved" | "completed",
+                                  )
+                                }
+                              >
+                                <option value="active">Active</option>
+                                <option value="resolved">Resolved</option>
+                                <option value="completed">Completed</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label className="cs-field">
+                            <span>Condition / Allergy / Surgery Title</span>
+                            <input
+                              required
+                              minLength={2}
+                              value={histTitle}
+                              onChange={(e) => setHistTitle(e.target.value)}
+                              placeholder="e.g., Penicillin allergy / Root canal #46 / Appendectomy"
+                            />
+                          </label>
+                          <label className="cs-field">
+                            <span>Clinical details</span>
+                            <textarea
+                              rows={2}
+                              value={histDetails}
+                              onChange={(e) => setHistDetails(e.target.value)}
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="cs-btn cs-btn-primary"
+                            disabled={createHistoryMutation.isPending}
+                          >
+                            Save History / Surgery Entry
+                          </button>
+                        </form>
+
+                        <h4 style={{ marginTop: "1.25rem" }}>
+                          Recorded Medical, Dental &amp; Surgical History
+                        </h4>
+                        <div className="cs-record-list">
+                          {[...record.history_entries, ...record.surgeries].map((h) => (
+                            <article key={h.id} className="cs-record-item">
+                              <span className="cs-badge">
+                                {h.category.replace("_", " ")} · {h.clinical_status}
+                              </span>
+                              <h4 style={{ margin: "0.35rem 0 0.15rem" }}>{h.title}</h4>
+                              <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                                {h.recorded_date} · {h.authoring_doctor_name} ·{" "}
+                                {h.authoring_clinic_name}
+                              </div>
+                              {h.details && <p style={{ margin: "0.4rem 0 0" }}>{h.details}</p>}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === "appointments" && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <form
+                          className="cs-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            createAppointmentMutation.mutate();
+                          }}
+                        >
+                          <h3>Schedule Follow-Up Appointment</h3>
+                          <div className="cs-grid-2">
+                            <label className="cs-field">
+                              <span>Date &amp; Time</span>
+                              <input
+                                type="datetime-local"
+                                required
+                                value={apptStart}
+                                onChange={(e) => setApptStart(e.target.value)}
+                              />
+                            </label>
+                            <label className="cs-field">
+                              <span>Visit Type</span>
+                              <select
+                                value={apptVisitType}
+                                onChange={(e) =>
+                                  setApptVisitType(
+                                    e.target.value as
+                                      | "consultation"
+                                      | "follow_up"
+                                      | "dental_procedure"
+                                      | "review",
+                                  )
+                                }
+                              >
+                                <option value="follow_up">Follow-Up</option>
+                                <option value="consultation">Consultation</option>
+                                <option value="dental_procedure">Dental Procedure</option>
+                                <option value="review">Lab / Report Review</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label className="cs-field">
+                            <span>Appointment notes</span>
+                            <input
+                              value={apptNotes}
+                              onChange={(e) => setApptNotes(e.target.value)}
+                              placeholder="Bring fasting blood sugar lab report"
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="cs-btn cs-btn-primary"
+                            disabled={createAppointmentMutation.isPending}
+                          >
+                            Schedule Appointment
+                          </button>
+                        </form>
+
+                        <h4 style={{ marginTop: "1.25rem" }}>Patient Appointments</h4>
+                        <div className="cs-record-list">
+                          {record.appointments.map((a) => (
+                            <article key={a.id} className="cs-record-item">
+                              <span className="cs-badge">
+                                {a.visit_type.replace("_", " ")} · {a.status}
+                              </span>
+                              <div style={{ marginTop: "0.35rem" }}>
+                                <strong>{new Date(a.scheduled_start_at).toLocaleString()}</strong> —{" "}
+                                {a.clinic_name} ({a.doctor_name})
+                              </div>
+                              {a.notes && <p className="cs-muted">{a.notes}</p>}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : null}
               </section>
             )}
-
-            <section className="cs-card">
-              <h2>{t("doctor.upcomingTitle")}</h2>
-              <ul className="cs-upcoming-grid">
-                <li>{t("doctor.upcomingEncounters")}</li>
-                <li>{t("doctor.upcomingReports")}</li>
-                <li>{t("doctor.upcomingAppointments")}</li>
-              </ul>
-            </section>
           </>
         ) : null}
 

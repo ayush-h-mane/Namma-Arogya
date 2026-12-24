@@ -7,6 +7,7 @@ import http from "node:http";
 
 import { AmplifyAuthGateway } from "./amplifyAuth.js";
 import { createApiRequestHandler } from "./app.js";
+import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
@@ -22,6 +23,7 @@ const auth = new AmplifyAuthGateway();
 const repo = new PostgresPatientRepository();
 const doctorRepo = new PostgresDoctorRepository();
 const longitudinalRepo = new PostgresLongitudinalRepository();
+const clinicalRepo = new PostgresClinicalRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 
 async function checkBackendHealth(): Promise<boolean> {
@@ -39,6 +41,7 @@ const handler = createApiRequestHandler({
   repo,
   doctorRepo,
   longitudinalRepo,
+  clinicalRepo,
   rateLimiter,
   backendHealthCheck: checkBackendHealth,
   appUrl,

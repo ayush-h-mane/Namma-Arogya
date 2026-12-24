@@ -181,6 +181,164 @@ export const DoctorPatientLookupSchema = z
   })
   .strict();
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const CreateEncounterSchema = z
+  .object({
+    discipline: z.enum(["medical", "dental"]).default("medical"),
+    encounter_date: z
+      .string()
+      .regex(ISO_DATE_RE, "encounter_date must be YYYY-MM-DD.")
+      .optional(),
+    chief_complaint: z
+      .string()
+      .min(3)
+      .max(1000)
+      .transform((v, ctx) => normalizeNonBlank(v, "Chief complaint", 3, ctx)),
+    examination_analysis: z
+      .string()
+      .max(4000)
+      .transform((v) => v.trim())
+      .default(""),
+    private_clinical_notes: z
+      .string()
+      .max(4000)
+      .transform((v) => v.trim())
+      .nullable()
+      .optional(),
+    finalize_immediately: z.boolean().default(false),
+  })
+  .strict();
+
+export const UpdateDraftEncounterSchema = z
+  .object({
+    chief_complaint: z
+      .string()
+      .min(3)
+      .max(1000)
+      .transform((v, ctx) => normalizeNonBlank(v, "Chief complaint", 3, ctx))
+      .optional(),
+    examination_analysis: z
+      .string()
+      .max(4000)
+      .transform((v) => v.trim())
+      .optional(),
+    private_clinical_notes: z
+      .string()
+      .max(4000)
+      .transform((v) => v.trim())
+      .nullable()
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (d) =>
+      d.chief_complaint !== undefined ||
+      d.examination_analysis !== undefined ||
+      d.private_clinical_notes !== undefined,
+    { message: "Provide at least one encounter field to update." },
+  );
+
+export const CreateHistoryEntrySchema = z
+  .object({
+    category: z.enum(["allergy", "medical_condition", "dental_history", "surgery"]),
+    title: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Title", 2, ctx)),
+    clinical_status: z.enum(["active", "resolved", "completed"]).default("active"),
+    recorded_date: z
+      .string()
+      .regex(ISO_DATE_RE, "recorded_date must be YYYY-MM-DD.")
+      .optional(),
+    details: z
+      .string()
+      .max(2000)
+      .transform((v) => v.trim())
+      .default(""),
+    encounter_id: z.string().uuid().optional(),
+  })
+  .strict();
+
+export const PrescriptionItemInputSchema = z
+  .object({
+    medicine_name: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Medicine name", 2, ctx)),
+    dosage: z
+      .string()
+      .min(1)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Dosage", 1, ctx)),
+    frequency: z
+      .string()
+      .min(1)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Frequency", 1, ctx)),
+    duration: z
+      .string()
+      .min(1)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Duration", 1, ctx)),
+    instructions: z
+      .string()
+      .max(500)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const CreatePrescriptionSchema = z
+  .object({
+    notes: z
+      .string()
+      .max(2000)
+      .transform((v) => v.trim())
+      .default(""),
+    items: z.array(PrescriptionItemInputSchema).min(1, "Add at least one medicine.").max(25),
+  })
+  .strict();
+
+export const CreateAddendumSchema = z
+  .object({
+    target_type: z.enum(["encounter", "prescription", "history_entry"]),
+    target_id: z.string().uuid("Provide a valid target record UUID."),
+    reason: z
+      .string()
+      .min(3)
+      .max(200)
+      .transform((v, ctx) => normalizeNonBlank(v, "Correction reason", 3, ctx)),
+    correction_text: z
+      .string()
+      .min(3)
+      .max(3000)
+      .transform((v, ctx) => normalizeNonBlank(v, "Correction text", 3, ctx)),
+  })
+  .strict();
+
+export const CreateAppointmentSchema = z
+  .object({
+    scheduled_start_at: z.string().datetime({ offset: true }),
+    scheduled_end_at: z.string().datetime({ offset: true }),
+    visit_type: z
+      .enum(["consultation", "follow_up", "dental_procedure", "review"])
+      .default("follow_up"),
+    notes: z
+      .string()
+      .max(1000)
+      .transform((v) => v.trim())
+      .default(""),
+    encounter_id: z.string().uuid().optional(),
+  })
+  .strict()
+  .refine(
+    (d) => new Date(d.scheduled_end_at).getTime() > new Date(d.scheduled_start_at).getTime(),
+    { message: "scheduled_end_at must be after scheduled_start_at." },
+  );
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

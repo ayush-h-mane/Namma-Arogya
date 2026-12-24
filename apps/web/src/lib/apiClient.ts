@@ -142,14 +142,132 @@ export interface DoctorPatientHeader {
   grant_expires_at: string;
 }
 
+export interface ClinicalAddendum {
+  id: string;
+  target_type: "encounter" | "prescription" | "history_entry";
+  target_id: string;
+  encounter_id: string | null;
+  patient_id: string;
+  authoring_clinic_id: string;
+  authoring_clinic_name: string;
+  authoring_doctor_user_id: string;
+  authoring_doctor_name: string;
+  reason: string;
+  correction_text: string;
+  created_at: string;
+}
+
+export interface PrescriptionItem {
+  id: string;
+  medicine_name: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  instructions: string;
+  sort_order: number;
+}
+
+export interface ClinicalPrescription {
+  id: string;
+  encounter_id: string;
+  patient_id: string;
+  authoring_clinic_id: string;
+  authoring_clinic_name: string;
+  authoring_clinic_city: string;
+  authoring_doctor_user_id: string;
+  authoring_doctor_name: string;
+  authoring_doctor_specialty: string;
+  notes: string;
+  status: "draft" | "finalized" | "amended";
+  finalized_at: string | null;
+  created_at: string;
+  items: PrescriptionItem[];
+  addenda: ClinicalAddendum[];
+  amendable_by_current_doctor: boolean;
+}
+
+export interface ClinicalEncounter {
+  id: string;
+  patient_id: string;
+  authoring_clinic_id: string;
+  authoring_clinic_name: string;
+  authoring_clinic_city: string;
+  authoring_doctor_user_id: string;
+  authoring_doctor_name: string;
+  authoring_doctor_registration_number: string;
+  authoring_doctor_specialty: string;
+  discipline: "medical" | "dental";
+  encounter_date: string;
+  chief_complaint: string;
+  examination_analysis: string;
+  private_clinical_notes?: string | null;
+  status: "draft" | "finalized" | "amended";
+  finalized_at: string | null;
+  created_at: string;
+  updated_at: string;
+  editable_by_current_doctor: boolean;
+  amendable_by_current_doctor: boolean;
+  prescriptions: ClinicalPrescription[];
+  addenda: ClinicalAddendum[];
+}
+
+export interface ClinicalHistoryEntry {
+  id: string;
+  patient_id: string;
+  authoring_clinic_id: string;
+  authoring_clinic_name: string;
+  authoring_clinic_city: string;
+  authoring_doctor_user_id: string;
+  authoring_doctor_name: string;
+  encounter_id: string | null;
+  category: "allergy" | "medical_condition" | "dental_history" | "surgery";
+  title: string;
+  clinical_status: "active" | "resolved" | "completed";
+  recorded_date: string;
+  details: string;
+  created_at: string;
+  addenda: ClinicalAddendum[];
+  amendable_by_current_doctor: boolean;
+}
+
+export interface ClinicalAppointment {
+  id: string;
+  patient_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_city: string;
+  doctor_user_id: string;
+  doctor_name: string;
+  doctor_specialty: string;
+  encounter_id: string | null;
+  scheduled_start_at: string;
+  scheduled_end_at: string;
+  visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
+  status: "scheduled" | "completed" | "cancelled";
+  notes: string;
+  created_at: string;
+}
+
+export interface RecentEncounterHeadline {
+  encounter_id: string;
+  encounter_date: string;
+  discipline: "medical" | "dental";
+  clinic_name: string;
+  doctor_name: string;
+  chief_complaint: string;
+  status: "finalized" | "amended";
+}
+
 export interface LongitudinalSummary {
   generated_mode: "deterministic_structured_rollup";
   active_allergies: string[];
   ongoing_conditions: string[];
+  recent_surgeries: string[];
   recent_surgeries_count: number;
   active_prescriptions_count: number;
   total_finalized_encounters: number;
   last_encounter_at: string | null;
+  recent_encounter_headlines: RecentEncounterHeadline[];
 }
 
 export interface DoctorLongitudinalRecord {
@@ -158,12 +276,24 @@ export interface DoctorLongitudinalRecord {
   viewing_doctor_user_id: string;
   cross_provider_read_only_for_other_clinics: boolean;
   summary: LongitudinalSummary;
-  history_entries: unknown[];
-  surgeries: unknown[];
-  encounters: unknown[];
-  prescriptions: unknown[];
+  history_entries: ClinicalHistoryEntry[];
+  surgeries: ClinicalHistoryEntry[];
+  encounters: ClinicalEncounter[];
+  prescriptions: ClinicalPrescription[];
   reports: unknown[];
-  appointments: unknown[];
+  appointments: ClinicalAppointment[];
+}
+
+export interface PatientPortalRecords {
+  patient_id: string;
+  namma_arogya_id: string;
+  clinical_records_read_only: true;
+  summary: LongitudinalSummary;
+  history_entries: ClinicalHistoryEntry[];
+  surgeries: ClinicalHistoryEntry[];
+  encounters: ClinicalEncounter[];
+  prescriptions: ClinicalPrescription[];
+  appointments: ClinicalAppointment[];
 }
 
 export interface PatientAccessLogEntry {
@@ -545,6 +675,9 @@ export const portalApi = {
   getAccessLogs: (signal?: AbortSignal) =>
     apiRequest<PatientAccessTransparency>("/api/v1/portal/access-logs", { signal }),
 
+  getRecords: (signal?: AbortSignal) =>
+    apiRequest<PatientPortalRecords>("/api/v1/portal/records", { signal }),
+
   revokeAccessGrant: (grantId: string) =>
     apiRequest<{ revoked: boolean; grant_id: string }>(
       `/api/v1/portal/access-grants/${encodeURIComponent(grantId)}/revoke`,
@@ -583,5 +716,92 @@ export const doctorApi = {
     apiRequest<DoctorLongitudinalRecord>(
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/longitudinal-record`,
       { signal },
+    ),
+
+  createEncounter: (
+    clinicSlugOrId: string,
+    patientId: string,
+    payload: {
+      discipline: "medical" | "dental";
+      encounter_date?: string;
+      chief_complaint: string;
+      examination_analysis: string;
+      private_clinical_notes?: string | null;
+      finalize_immediately?: boolean;
+    },
+  ) =>
+    apiRequest<ClinicalEncounter>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/encounters`,
+      { method: "POST", body: payload },
+    ),
+
+  finalizeEncounter: (clinicSlugOrId: string, encounterId: string) =>
+    apiRequest<ClinicalEncounter>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/encounters/${encodeURIComponent(encounterId)}/finalize`,
+      { method: "POST" },
+    ),
+
+  createPrescription: (
+    clinicSlugOrId: string,
+    encounterId: string,
+    payload: {
+      notes: string;
+      items: Array<{
+        medicine_name: string;
+        dosage: string;
+        frequency: string;
+        duration: string;
+        instructions: string;
+      }>;
+    },
+  ) =>
+    apiRequest<ClinicalPrescription>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/encounters/${encodeURIComponent(encounterId)}/prescriptions`,
+      { method: "POST", body: payload },
+    ),
+
+  createHistoryEntry: (
+    clinicSlugOrId: string,
+    patientId: string,
+    payload: {
+      category: "allergy" | "medical_condition" | "dental_history" | "surgery";
+      title: string;
+      clinical_status: "active" | "resolved" | "completed";
+      recorded_date?: string;
+      details: string;
+    },
+  ) =>
+    apiRequest<ClinicalHistoryEntry>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/history-entries`,
+      { method: "POST", body: payload },
+    ),
+
+  createAddendum: (
+    clinicSlugOrId: string,
+    payload: {
+      target_type: "encounter" | "prescription" | "history_entry";
+      target_id: string;
+      reason: string;
+      correction_text: string;
+    },
+  ) =>
+    apiRequest<ClinicalAddendum>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/addenda`,
+      { method: "POST", body: payload },
+    ),
+
+  createAppointment: (
+    clinicSlugOrId: string,
+    patientId: string,
+    payload: {
+      scheduled_start_at: string;
+      scheduled_end_at: string;
+      visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
+      notes: string;
+    },
+  ) =>
+    apiRequest<ClinicalAppointment>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/appointments`,
+      { method: "POST", body: payload },
     ),
 };

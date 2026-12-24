@@ -23,6 +23,7 @@ export const queryKeys = {
   portal: {
     all: () => ["portal"] as const,
     profile: () => ["portal", "profile"] as const,
+    records: () => ["portal", "records"] as const,
     accessLogs: () => ["portal", "access-logs"] as const,
   },
   doctor: {

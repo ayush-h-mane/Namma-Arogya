@@ -13,6 +13,18 @@ import {
 } from "./amplifyAuth.js";
 import { createApiRequestHandler } from "./app.js";
 import {
+  ClinicalDomainError,
+  buildDeterministicSummary,
+  type AppointmentDTO,
+  type ClinicalAddendumDTO,
+  type ClinicalRecordsBundleDTO,
+  type ClinicalRepository,
+  type EncounterDTO,
+  type HistoryEntryDTO,
+  type PatientPortalRecordsDTO,
+  type PrescriptionDTO,
+} from "./clinicalRepository.js";
+import {
   DoctorAccessError,
   DoctorSessionConflictError,
   type DoctorAccountContext,
@@ -691,18 +703,446 @@ class InMemoryLongitudinalRepository implements LongitudinalRepository {
   }
 }
 
+class InMemoryClinicalRepository implements ClinicalRepository {
+  encounters: Array<EncounterDTO & { private_clinical_notes_stored: string | null }> = [];
+  history: HistoryEntryDTO[] = [];
+  prescriptions: PrescriptionDTO[] = [];
+  addenda: ClinicalAddendumDTO[] = [];
+  appointments: AppointmentDTO[] = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+    private readonly longitudinalRepo: InMemoryLongitudinalRepository,
+  ) {}
+
+  private assertGrant(doctorUserId: string, clinicId: string, patientId: string): void {
+    const ok = this.longitudinalRepo.grants.some(
+      (g) =>
+        g.doctor_user_id === doctorUserId &&
+        g.clinic_id === clinicId &&
+        g.patient_id === patientId &&
+        g.revoked_at === null &&
+        new Date(g.expires_at).getTime() > Date.now(),
+    );
+    if (!ok) throw new PatientAccessGrantRequiredError();
+  }
+
+  private resolveClinicAndDoctor(doctorUserId: string, clinicId: string) {
+    const doc = this.doctorRepo.profiles.get(doctorUserId);
+    const mem = (this.doctorRepo.memberships.get(doctorUserId) ?? []).find(
+      (m) => m.clinic_id === clinicId,
+    );
+    return {
+      clinicName: mem?.clinic_name ?? "Clinic",
+      clinicCity: mem?.city ?? "Bengaluru",
+      doctorName: doc?.full_name ?? "Doctor",
+      regNo: doc?.registration_number ?? "KMC",
+      specialty: doc?.specialty ?? "General Medicine",
+    };
+  }
+
+  private buildBundle(params: {
+    patientId: string;
+    mode: "patient" | "doctor";
+    clinicId?: string;
+    doctorUserId?: string;
+  }): ClinicalRecordsBundleDTO {
+    const isDoctor = params.mode === "doctor";
+    const allHist = this.history
+      .filter((h) => h.patient_id === params.patientId)
+      .map((h) => ({
+        ...h,
+        addenda: this.addenda.filter((a) => a.target_type === "history_entry" && a.target_id === h.id),
+        amendable_by_current_doctor:
+          isDoctor &&
+          h.authoring_clinic_id === params.clinicId &&
+          h.authoring_doctor_user_id === params.doctorUserId,
+      }));
+    const surgeries = allHist.filter((h) => h.category === "surgery");
+    const historyEntries = allHist.filter((h) => h.category !== "surgery");
+
+    const prescriptions = this.prescriptions
+      .filter(
+        (rx) =>
+          rx.patient_id === params.patientId &&
+          (rx.status !== "draft" ||
+            (isDoctor &&
+              rx.authoring_clinic_id === params.clinicId &&
+              rx.authoring_doctor_user_id === params.doctorUserId)),
+      )
+      .map((rx) => ({
+        ...rx,
+        addenda: this.addenda.filter((a) => a.target_type === "prescription" && a.target_id === rx.id),
+      }));
+
+    const encounters = this.encounters
+      .filter(
+        (e) =>
+          e.patient_id === params.patientId &&
+          (e.status !== "draft" ||
+            (isDoctor &&
+              e.authoring_clinic_id === params.clinicId &&
+              e.authoring_doctor_user_id === params.doctorUserId)),
+      )
+      .map((e) => {
+        const isAuthorHere =
+          isDoctor &&
+          e.authoring_clinic_id === params.clinicId &&
+          e.authoring_doctor_user_id === params.doctorUserId;
+        const { private_clinical_notes_stored, ...rest } = e;
+        return {
+          ...rest,
+          editable_by_current_doctor: isAuthorHere && e.status === "draft",
+          amendable_by_current_doctor: isAuthorHere && e.status !== "draft",
+          prescriptions: prescriptions.filter((rx) => rx.encounter_id === e.id),
+          addenda: this.addenda.filter((a) => a.target_type === "encounter" && a.target_id === e.id),
+          ...(isDoctor ? { private_clinical_notes: isAuthorHere ? private_clinical_notes_stored : null } : {}),
+        };
+      });
+
+    const appointments = this.appointments.filter((a) => a.patient_id === params.patientId);
+
+    return {
+      summary: buildDeterministicSummary({
+        historyEntries,
+        surgeries,
+        encounters,
+        prescriptions,
+      }),
+      history_entries: historyEntries,
+      surgeries,
+      encounters,
+      prescriptions,
+      appointments,
+    };
+  }
+
+  async getBundleForDoctor(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+  }): Promise<ClinicalRecordsBundleDTO> {
+    return this.buildBundle({
+      patientId: params.patientId,
+      mode: "doctor",
+      clinicId: params.clinicId,
+      doctorUserId: params.doctorUserId,
+    });
+  }
+
+  async getPortalRecordsForPatient(params: {
+    patientUserId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PatientPortalRecordsDTO | null> {
+    const pat = this.patientRepo.byUserId.get(params.patientUserId);
+    if (!pat) return null;
+    return {
+      patient_id: pat.patient_id,
+      namma_arogya_id: pat.namma_arogya_id,
+      clinical_records_read_only: true,
+      ...this.buildBundle({ patientId: pat.patient_id, mode: "patient" }),
+    };
+  }
+
+  async createEncounter(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    discipline: "medical" | "dental";
+    encounterDate?: string;
+    chiefComplaint: string;
+    examinationAnalysis: string;
+    privateClinicalNotes?: string | null;
+    finalizeImmediately: boolean;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<EncounterDTO> {
+    this.assertGrant(params.doctorUserId, params.clinicId, params.patientId);
+    const meta = this.resolveClinicAndDoctor(params.doctorUserId, params.clinicId);
+    const now = new Date().toISOString();
+    const status = params.finalizeImmediately ? "finalized" : "draft";
+    const enc = {
+      id: randomUUID(),
+      patient_id: params.patientId,
+      authoring_clinic_id: params.clinicId,
+      authoring_clinic_name: meta.clinicName,
+      authoring_clinic_city: meta.clinicCity,
+      authoring_doctor_user_id: params.doctorUserId,
+      authoring_doctor_name: meta.doctorName,
+      authoring_doctor_registration_number: meta.regNo,
+      authoring_doctor_specialty: meta.specialty,
+      discipline: params.discipline,
+      encounter_date: params.encounterDate ?? now.slice(0, 10),
+      chief_complaint: params.chiefComplaint,
+      examination_analysis: params.examinationAnalysis,
+      private_clinical_notes_stored: params.privateClinicalNotes ?? null,
+      status: status as "draft" | "finalized",
+      finalized_at: params.finalizeImmediately ? now : null,
+      created_at: now,
+      updated_at: now,
+      editable_by_current_doctor: !params.finalizeImmediately,
+      amendable_by_current_doctor: params.finalizeImmediately,
+      prescriptions: [],
+      addenda: [],
+    };
+    this.encounters.unshift(enc);
+    const { private_clinical_notes_stored, ...dto } = enc;
+    return { ...dto, private_clinical_notes: private_clinical_notes_stored };
+  }
+
+  async updateDraftEncounter(params: {
+    doctorUserId: string;
+    clinicId: string;
+    encounterId: string;
+    chiefComplaint?: string;
+    examinationAnalysis?: string;
+    privateClinicalNotes?: string | null;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<EncounterDTO> {
+    const idx = this.encounters.findIndex((e) => e.id === params.encounterId);
+    const cur = this.encounters[idx];
+    if (!cur) throw new ClinicalDomainError(404, "ENCOUNTER_NOT_FOUND", "Not found", "Missing.");
+    if (cur.authoring_clinic_id !== params.clinicId || cur.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(403, "CROSS_CLINIC_EDIT_FORBIDDEN", "Forbidden", "Other clinic.");
+    }
+    if (cur.status !== "draft") {
+      throw new ClinicalDomainError(409, "RECORD_FINALIZED_IMMUTABLE", "Immutable", "Use addendum.");
+    }
+    const updated = {
+      ...cur,
+      chief_complaint: params.chiefComplaint ?? cur.chief_complaint,
+      examination_analysis: params.examinationAnalysis ?? cur.examination_analysis,
+      private_clinical_notes_stored:
+        params.privateClinicalNotes !== undefined
+          ? params.privateClinicalNotes
+          : cur.private_clinical_notes_stored,
+      updated_at: new Date().toISOString(),
+    };
+    this.encounters[idx] = updated;
+    const { private_clinical_notes_stored, ...dto } = updated;
+    return { ...dto, private_clinical_notes: private_clinical_notes_stored };
+  }
+
+  async finalizeEncounter(params: {
+    doctorUserId: string;
+    clinicId: string;
+    encounterId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<EncounterDTO> {
+    const idx = this.encounters.findIndex((e) => e.id === params.encounterId);
+    const cur = this.encounters[idx];
+    if (!cur) throw new ClinicalDomainError(404, "ENCOUNTER_NOT_FOUND", "Not found", "Missing.");
+    if (cur.authoring_clinic_id !== params.clinicId || cur.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(403, "CROSS_CLINIC_EDIT_FORBIDDEN", "Forbidden", "Other clinic.");
+    }
+    if (cur.status !== "draft") {
+      throw new ClinicalDomainError(409, "RECORD_ALREADY_FINALIZED", "Finalized", "Already finalized.");
+    }
+    const now = new Date().toISOString();
+    const updated = {
+      ...cur,
+      status: "finalized" as const,
+      finalized_at: now,
+      updated_at: now,
+      editable_by_current_doctor: false,
+      amendable_by_current_doctor: true,
+    };
+    this.encounters[idx] = updated;
+    this.prescriptions = this.prescriptions.map((rx) =>
+      rx.encounter_id === cur.id && rx.status === "draft"
+        ? { ...rx, status: "finalized" as const, finalized_at: now }
+        : rx,
+    );
+    const { private_clinical_notes_stored, ...dto } = updated;
+    return { ...dto, private_clinical_notes: private_clinical_notes_stored };
+  }
+
+  async createHistoryEntry(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    category: "allergy" | "medical_condition" | "dental_history" | "surgery";
+    title: string;
+    clinicalStatus: "active" | "resolved" | "completed";
+    recordedDate?: string;
+    details: string;
+    encounterId?: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<HistoryEntryDTO> {
+    this.assertGrant(params.doctorUserId, params.clinicId, params.patientId);
+    const meta = this.resolveClinicAndDoctor(params.doctorUserId, params.clinicId);
+    const now = new Date().toISOString();
+    const entry: HistoryEntryDTO = {
+      id: randomUUID(),
+      patient_id: params.patientId,
+      authoring_clinic_id: params.clinicId,
+      authoring_clinic_name: meta.clinicName,
+      authoring_clinic_city: meta.clinicCity,
+      authoring_doctor_user_id: params.doctorUserId,
+      authoring_doctor_name: meta.doctorName,
+      encounter_id: params.encounterId ?? null,
+      category: params.category,
+      title: params.title,
+      clinical_status: params.clinicalStatus,
+      recorded_date: params.recordedDate ?? now.slice(0, 10),
+      details: params.details,
+      created_at: now,
+      addenda: [],
+      amendable_by_current_doctor: true,
+    };
+    this.history.unshift(entry);
+    return entry;
+  }
+
+  async createPrescription(params: {
+    doctorUserId: string;
+    clinicId: string;
+    encounterId: string;
+    notes: string;
+    items: Array<{
+      medicine_name: string;
+      dosage: string;
+      frequency: string;
+      duration: string;
+      instructions: string;
+    }>;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PrescriptionDTO> {
+    const enc = this.encounters.find((e) => e.id === params.encounterId);
+    if (!enc) throw new ClinicalDomainError(404, "ENCOUNTER_NOT_FOUND", "Not found", "Missing.");
+    if (enc.authoring_clinic_id !== params.clinicId || enc.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(403, "CROSS_CLINIC_EDIT_FORBIDDEN", "Forbidden", "Other clinic.");
+    }
+    this.assertGrant(params.doctorUserId, params.clinicId, enc.patient_id);
+    const meta = this.resolveClinicAndDoctor(params.doctorUserId, params.clinicId);
+    const now = new Date().toISOString();
+    const status = enc.status === "draft" ? ("draft" as const) : ("finalized" as const);
+    const rx: PrescriptionDTO = {
+      id: randomUUID(),
+      encounter_id: enc.id,
+      patient_id: enc.patient_id,
+      authoring_clinic_id: params.clinicId,
+      authoring_clinic_name: meta.clinicName,
+      authoring_clinic_city: meta.clinicCity,
+      authoring_doctor_user_id: params.doctorUserId,
+      authoring_doctor_name: meta.doctorName,
+      authoring_doctor_specialty: meta.specialty,
+      notes: params.notes,
+      status,
+      finalized_at: status === "finalized" ? now : null,
+      created_at: now,
+      items: params.items.map((it, idx) => ({ ...it, id: randomUUID(), sort_order: idx })),
+      addenda: [],
+      amendable_by_current_doctor: status === "finalized",
+    };
+    this.prescriptions.unshift(rx);
+    return rx;
+  }
+
+  async createAddendum(params: {
+    doctorUserId: string;
+    clinicId: string;
+    targetType: "encounter" | "prescription" | "history_entry";
+    targetId: string;
+    reason: string;
+    correctionText: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ClinicalAddendumDTO> {
+    const enc =
+      params.targetType === "encounter"
+        ? this.encounters.find((e) => e.id === params.targetId)
+        : undefined;
+    if (!enc) throw new ClinicalDomainError(404, "TARGET_NOT_FOUND", "Not found", "Missing target.");
+    if (enc.authoring_clinic_id !== params.clinicId || enc.authoring_doctor_user_id !== params.doctorUserId) {
+      throw new ClinicalDomainError(
+        403,
+        "CROSS_CLINIC_AMENDMENT_FORBIDDEN",
+        "Cross-clinic amendment forbidden",
+        "Only the original authoring doctor in the original clinic may append an addendum.",
+      );
+    }
+    if (enc.status === "draft") {
+      throw new ClinicalDomainError(409, "DRAFT_USE_EDIT_INSTEAD", "Draft", "Edit draft directly.");
+    }
+    const meta = this.resolveClinicAndDoctor(params.doctorUserId, params.clinicId);
+    const ad: ClinicalAddendumDTO = {
+      id: randomUUID(),
+      target_type: params.targetType,
+      target_id: params.targetId,
+      encounter_id: enc.id,
+      patient_id: enc.patient_id,
+      authoring_clinic_id: params.clinicId,
+      authoring_clinic_name: meta.clinicName,
+      authoring_doctor_user_id: params.doctorUserId,
+      authoring_doctor_name: meta.doctorName,
+      reason: params.reason,
+      correction_text: params.correctionText,
+      created_at: new Date().toISOString(),
+    };
+    this.addenda.push(ad);
+    this.encounters = this.encounters.map((e) =>
+      e.id === enc.id ? { ...e, status: "amended" as const } : e,
+    );
+    return ad;
+  }
+
+  async createAppointment(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+    visitType: "consultation" | "follow_up" | "dental_procedure" | "review";
+    notes: string;
+    encounterId?: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<AppointmentDTO> {
+    this.assertGrant(params.doctorUserId, params.clinicId, params.patientId);
+    const meta = this.resolveClinicAndDoctor(params.doctorUserId, params.clinicId);
+    const appt: AppointmentDTO = {
+      id: randomUUID(),
+      patient_id: params.patientId,
+      clinic_id: params.clinicId,
+      clinic_name: meta.clinicName,
+      clinic_city: meta.clinicCity,
+      doctor_user_id: params.doctorUserId,
+      doctor_name: meta.doctorName,
+      doctor_specialty: meta.specialty,
+      encounter_id: params.encounterId ?? null,
+      scheduled_start_at: params.scheduledStartAt,
+      scheduled_end_at: params.scheduledEndAt,
+      visit_type: params.visitType,
+      status: "scheduled",
+      notes: params.notes,
+      created_at: new Date().toISOString(),
+    };
+    this.appointments.unshift(appt);
+    return appt;
+  }
+}
+
 async function startTestServer(options?: { requireEmailVerification?: boolean }) {
   const auth = new FakeAuthGateway();
   auth.requireEmailVerification = options?.requireEmailVerification ?? false;
   const repo = new InMemoryPatientRepository();
   const doctorRepo = new InMemoryDoctorRepository();
   const longitudinalRepo = new InMemoryLongitudinalRepository(repo, doctorRepo);
+  const clinicalRepo = new InMemoryClinicalRepository(repo, doctorRepo, longitudinalRepo);
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
     auth,
     repo,
     doctorRepo,
     longitudinalRepo,
+    clinicalRepo,
     rateLimiter,
     backendHealthCheck: async () => true,
     appUrl: "https://namma-arogya.amplify.app",
@@ -713,7 +1153,14 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   servers.push(server);
   const { port } = server.address() as AddressInfo;
-  return { baseUrl: `http://127.0.0.1:${port}`, auth, repo, doctorRepo, longitudinalRepo };
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    auth,
+    repo,
+    doctorRepo,
+    longitudinalRepo,
+    clinicalRepo,
+  };
 }
 
 afterEach(async () => {
@@ -1274,5 +1721,302 @@ describe("Namma Arogya Slice 3 — Patient ID Lookup, Audited Access Grants & Ra
     );
     expect(eleventh.status).toBe(429);
     expect(Number(eleventh.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("Namma Arogya Slice 4 — Longitudinal Clinical Records, Cross-Clinic Isolation, Read-Only Patient Portal & Addenda", () => {
+  it("keeps drafts private, exposes finalized records read-only to patient (without private notes) and cross-clinic to Clinic B, blocks patient edits (403) and cross-clinic addenda (403)", async () => {
+    const { baseUrl, auth, doctorRepo } = await startTestServer();
+
+    // 1. Register patient
+    const reg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.88" },
+      body: JSON.stringify({
+        full_name: "Rohan Synthetic",
+        email: "rohan.slice4@nammaarogya.example.com",
+        contact_number: "+91 98450 99001",
+        permanent_address: "12 Synthetic Park, Bengaluru 560001",
+        password: "SyntheticStrongPass!2026",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (reg.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const pat = ((await reg.json()) as { patient: PatientProfileDTO }).patient;
+
+    // 2. Provision verified doctor belonging to Clinic A and Clinic B
+    const clinicAId = randomUUID();
+    const clinicBId = randomUUID();
+    const docId = `doc_${randomUUID()}`;
+    auth.usersByEmail.set("dr.slice4@nammaarogya.example.com", {
+      id: docId,
+      email: "dr.slice4@nammaarogya.example.com",
+      password: "SyntheticDoctorPass!2026",
+      name: "Dr. Vikram Rao",
+    });
+    doctorRepo.seedDoctor(
+      {
+        user_id: docId,
+        full_name: "Dr. Vikram Rao",
+        registration_number: "KMC-SYNTH-2026-004",
+        discipline: "medical",
+        specialty: "General Medicine",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicAId,
+          clinic_slug: "indiranagar-general",
+          clinic_code: "NA-IND-01",
+          clinic_name: "Indiranagar General Clinic",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicBId,
+          clinic_slug: "jayanagar-dental",
+          clinic_code: "NA-JAY-02",
+          clinic_name: "Jayanagar Dental Studio",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.slice4@nammaarogya.example.com",
+        password: "SyntheticDoctorPass!2026",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    // Start Clinic A shift & lookup patient
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_slug: "indiranagar-general" }),
+    });
+    await fetch(`${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: pat.namma_arogya_id }),
+    });
+
+    // Author DRAFT encounter with private notes + DRAFT prescription + allergy + surgery + appointment
+    const encResp = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/${pat.patient_id}/encounters`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          discipline: "medical",
+          chief_complaint: "Persistent seasonal cough",
+          examination_analysis: "Clear lungs on auscultation; mild upper airway irritation.",
+          private_clinical_notes: "DOCTOR_ONLY_WORKING_NOTE_DO_NOT_EXPOSE",
+          finalize_immediately: false,
+        }),
+      },
+    );
+    expect(encResp.status).toBe(201);
+    const draftEnc = (await encResp.json()) as EncounterDTO;
+
+    const rxResp = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/encounters/${draftEnc.id}/prescriptions`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          notes: "Take warm fluids",
+          items: [
+            {
+              medicine_name: "Cetirizine 10mg",
+              dosage: "1 tablet",
+              frequency: "Once nightly",
+              duration: "5 days",
+              instructions: "After dinner",
+            },
+          ],
+        }),
+      },
+    );
+    expect(rxResp.status).toBe(201);
+
+    await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/${pat.patient_id}/history-entries`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          category: "allergy",
+          title: "Penicillin",
+          clinical_status: "active",
+          details: "Mild skin rash reported previously",
+        }),
+      },
+    );
+    await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/${pat.patient_id}/history-entries`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          category: "surgery",
+          title: "Appendectomy",
+          clinical_status: "completed",
+          recorded_date: "2023-06-15",
+          details: "Laparoscopic procedure; uncomplicated recovery",
+        }),
+      },
+    );
+    await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/patients/${pat.patient_id}/appointments`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          scheduled_start_at: "2026-12-30T10:00:00Z",
+          scheduled_end_at: "2026-12-30T10:30:00Z",
+          visit_type: "follow_up",
+          notes: "Follow-up airway review",
+        }),
+      },
+    );
+
+    // Patient Portal MUST NOT see draft encounter or draft prescription yet!
+    const patPreFin = (await (
+      await fetch(`${baseUrl}/api/v1/portal/records`, { headers: { cookie: patCookie } })
+    ).json()) as PatientPortalRecordsDTO;
+    expect(patPreFin.encounters.length).toBe(0);
+    expect(patPreFin.prescriptions.length).toBe(0);
+    expect(patPreFin.summary.active_allergies).toEqual(["Penicillin"]);
+    expect(patPreFin.summary.recent_surgeries_count).toBe(1);
+    expect(patPreFin.appointments.length).toBe(1);
+
+    // Patient attempting ANY mutation on clinical endpoints is denied with 403!
+    const patEditAttempt = await fetch(`${baseUrl}/api/v1/portal/encounters`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: patCookie },
+      body: JSON.stringify({ chief_complaint: "Tampered" }),
+    });
+    expect(patEditAttempt.status).toBe(403);
+    expect(((await patEditAttempt.json()) as { code: string }).code).toBe(
+      "PATIENT_CLINICAL_MUTATION_FORBIDDEN",
+    );
+
+    // Finalize encounter at Clinic A -> encounter + prescription immediately visible read-only to Patient!
+    const finResp = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/encounters/${draftEnc.id}/finalize`,
+      { method: "POST", headers: { cookie: docCookie } },
+    );
+    expect(finResp.status).toBe(200);
+
+    // Editing finalized encounter in place is blocked with 409 RECORD_FINALIZED_IMMUTABLE!
+    const editFin = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/encounters/${draftEnc.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({ chief_complaint: "Attempted overwrite" }),
+      },
+    );
+    expect(editFin.status).toBe(409);
+
+    // Patient sees finalized encounter + analysis + prescription, but NEVER private_clinical_notes!
+    const patPostFin = (await (
+      await fetch(`${baseUrl}/api/v1/portal/records`, { headers: { cookie: patCookie } })
+    ).json()) as PatientPortalRecordsDTO;
+    expect(patPostFin.encounters.length).toBe(1);
+    expect(patPostFin.encounters[0]?.examination_analysis).toContain("Clear lungs");
+    expect(JSON.stringify(patPostFin)).not.toContain("DOCTOR_ONLY_WORKING_NOTE_DO_NOT_EXPOSE");
+    expect(patPostFin.prescriptions.length).toBe(1);
+    expect(patPostFin.summary.total_finalized_encounters).toBe(1);
+
+    // Switch doctor safely (end Clinic A -> start Clinic B) & lookup patient at Clinic B:
+    // Clinic B CAN READ Clinic A's finalized encounter, but CANNOT append addendum to Clinic A's record (403)!
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/end`, {
+      method: "POST",
+      headers: { cookie: docCookie },
+    });
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_slug: "jayanagar-dental" }),
+    });
+    await fetch(`${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: pat.namma_arogya_id }),
+    });
+
+    const clinicBRead = (await (
+      await fetch(
+        `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/patients/${pat.patient_id}/longitudinal-record`,
+        { headers: { cookie: docCookie } },
+      )
+    ).json()) as DoctorLongitudinalRecordDTO & { encounters: EncounterDTO[] };
+    expect(clinicBRead.encounters.length).toBe(1);
+    expect(clinicBRead.encounters[0]?.authoring_clinic_name).toBe("Indiranagar General Clinic");
+    expect(clinicBRead.encounters[0]?.amendable_by_current_doctor).toBe(false);
+    expect(JSON.stringify(clinicBRead)).not.toContain("DOCTOR_ONLY_WORKING_NOTE_DO_NOT_EXPOSE");
+
+    const crossClinicAddendum = await fetch(
+      `${baseUrl}/api/v1/clinics/jayanagar-dental/doctor/addenda`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          target_type: "encounter",
+          target_id: draftEnc.id,
+          reason: "Cross-clinic attempt",
+          correction_text: "Should be denied under OD-08 Option A",
+        }),
+      },
+    );
+    expect(crossClinicAddendum.status).toBe(403);
+    expect(((await crossClinicAddendum.json()) as { code: string }).code).toBe(
+      "CROSS_CLINIC_AMENDMENT_FORBIDDEN",
+    );
+
+    // Back in Clinic A, original authoring doctor appends immutable addendum -> status becomes 'amended'
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/end`, {
+      method: "POST",
+      headers: { cookie: docCookie },
+    });
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_slug: "indiranagar-general" }),
+    });
+    const addendumResp = await fetch(
+      `${baseUrl}/api/v1/clinics/indiranagar-general/doctor/addenda`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          target_type: "encounter",
+          target_id: draftEnc.id,
+          reason: "Clarified duration",
+          correction_text: "Cough duration corrected from 3 days to 5 days.",
+        }),
+      },
+    );
+    expect(addendumResp.status).toBe(201);
+
+    const patAmended = (await (
+      await fetch(`${baseUrl}/api/v1/portal/records`, { headers: { cookie: patCookie } })
+    ).json()) as PatientPortalRecordsDTO;
+    expect(patAmended.encounters[0]?.status).toBe("amended");
+    expect(patAmended.encounters[0]?.addenda[0]?.correction_text).toContain("5 days");
   });
 });
