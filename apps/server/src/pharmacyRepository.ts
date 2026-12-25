@@ -370,7 +370,7 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
     await pool.query(
       `insert into public.audit_logs
          (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
-       values ('tenant_staff', $1, $2::uuid, $3::uuid, 'pharmacy.prescription.lookup', 'patient_prescriptions', $3, 'success', $4, $5, $6::jsonb)`,
+       values ('tenant_staff', $1, $2::uuid, $3::uuid, 'pharmacy.prescription.lookup', 'patient_prescriptions', $3::uuid, 'success', $4, $5, $6::jsonb)`,
       [
         params.pharmacistUserId,
         params.clinicId,

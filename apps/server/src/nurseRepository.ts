@@ -485,10 +485,10 @@ export class PostgresNurseRepository implements NurseRepository {
       const completedAt = params.status === "completed" ? new Date().toISOString() : null;
       await client.query(
         `update public.nurse_care_tasks
-         set status = $2,
-             completion_notes = $3,
-             completed_by_nurse_user_id = case when $2 = 'completed' then $4 else completed_by_nurse_user_id end,
-             completed_at = case when $2 = 'completed' then now() else completed_at end,
+         set status = $2::text,
+             completion_notes = $3::text,
+             completed_by_nurse_user_id = case when $2::text = 'completed' then $4::text else completed_by_nurse_user_id end,
+             completed_at = case when $2::text = 'completed' then now() else completed_at end,
              updated_at = now()
          where id = $1::uuid`,
         [row.id, params.status, params.completionNotes, params.nurseUserId],

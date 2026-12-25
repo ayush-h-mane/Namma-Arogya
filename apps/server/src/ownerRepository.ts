@@ -858,8 +858,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `update public.clinic_memberships
-         set status = $2,
-             revoked_at = case when $2 = 'active' then null else now() end
+         set status = $2::text,
+             revoked_at = case when $2::text = 'active' then null else now() end
          where id = $1::uuid`,
         [target.id, params.status],
       );

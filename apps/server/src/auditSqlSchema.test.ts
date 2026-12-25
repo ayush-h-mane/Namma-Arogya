@@ -121,4 +121,17 @@ describe("SQL schema guardrail — immutable audit_logs & security_events", () =
     }
     expect(violations).toEqual([]);
   });
+
+  it("casts reused CASE WHEN $n parameters explicitly to prevent PG17 42P08 errors", () => {
+    const violations: string[] = [];
+    for (const name of fs.readdirSync(srcDir)) {
+      if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+      const content = fs.readFileSync(path.join(srcDir, name), "utf8");
+      const matches = [...content.matchAll(/case\s+when\s+\$(\d+)\s*=\s*'/gi)];
+      for (const m of matches) {
+        violations.push(`${name}: untyped CASE WHEN $${m[1]} = '...' (cast $${m[1]}::text)`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
