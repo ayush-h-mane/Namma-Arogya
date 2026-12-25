@@ -97,7 +97,7 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
   const activeSession = meQuery.data?.doctor_active_session ?? null;
 
   return (
-    <div className="cs-shell">
+    <div className="cs-shell cs-doctor-theme">
       <header className="cs-topbar">
         <div className="cs-topbar-brand">
           <strong>{t("app.name")}</strong>
@@ -135,15 +135,19 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
             <p className="cs-muted">Loading doctor affiliations...</p>
           </section>
         ) : !meQuery.data?.is_verified_doctor || !doctor ? (
-          <section className="cs-card">
+          <section className="cs-card" role="alert" data-testid="doctor-portal-denied">
             <h2>Verified Doctor Account Required</h2>
             <p className="cs-muted">
-              This account is not provisioned as a verified Namma Arogya doctor. Patients can open the
-              Patient Portal instead.
+              This account is not provisioned as a verified Namma Arogya doctor. Sign out and choose
+              the Patient Portal from the sign-in screen.
             </p>
-            <Link to="/portal/profile" className="cs-btn cs-btn-primary cs-link-btn">
-              Open Patient Portal
-            </Link>
+            <button
+              type="button"
+              className="cs-btn cs-btn-primary"
+              onClick={() => void handleLogout(false)}
+            >
+              {t("auth.signOut")}
+            </button>
           </section>
         ) : (
           <>

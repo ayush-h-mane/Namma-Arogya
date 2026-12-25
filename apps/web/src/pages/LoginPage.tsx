@@ -1,15 +1,56 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
-import { setAuthSessionState } from "../lib/authMemory";
+import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
+import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+
+function BrandMark() {
+  return (
+    <span className="cs-brand-mark" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+function PatientIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 20c0-3.8 3.6-6 8-6s8 2.2 8 6" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+function DoctorIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M4 7v4a5 5 0 0 0 10 0V7" strokeLinecap="round" />
+        <path d="M9 16v1a4 4 0 0 0 8 0v-2" strokeLinecap="round" />
+        <circle cx="17" cy="12" r="2" />
+      </svg>
+    </span>
+  );
+}
 
 export function LoginPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
+  const initialPortalParam = searchParams.get("portal");
+  const initialPortal: PortalRole | null =
+    initialPortalParam === "patient" || initialPortalParam === "doctor"
+      ? initialPortalParam
+      : null;
+
+  const [selectedPortal, setSelectedPortal] = useState<PortalRole | null>(initialPortal);
   const [mode, setMode] = useState<"login" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -17,13 +58,35 @@ export function LoginPage() {
   const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  function choosePortal(portal: PortalRole) {
+    setSelectedPortal(portal);
+    setMode("login");
+    setError(null);
+    setInfo(null);
+    setPassword("");
+    setSearchParams({ portal }, { replace: true });
+  }
+
+  function clearPortalChoice() {
+    setSelectedPortal(null);
+    setMode("login");
+    setError(null);
+    setInfo(null);
+    setPassword("");
+    setSearchParams({}, { replace: true });
+  }
+
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
+    if (!selectedPortal) return;
+
     setError(null);
     setInfo(null);
     setSubmitting(true);
     try {
-      const tokens = await authApi.login(email.trim(), password);
+      // Server-enforced portal isolation: wrong role returns 403 PORTAL_ROLE_MISMATCH
+      // and immediately revokes the session cookie before returning.
+      const tokens = await authApi.login(email.trim(), password, selectedPortal);
       setAuthSessionState({
         accessToken: tokens.access_token,
         sessionBindingToken: tokens.session_binding_token,
@@ -32,43 +95,47 @@ export function LoginPage() {
         activeClinicId: tokens.active_clinic_id,
         activeClinicSessionVersion: tokens.active_clinic_session_version,
       });
+
       if (tokens.mfa_required) {
         navigate("/auth/mfa", { replace: true });
         return;
       }
 
-      // Inspect portal identity so verified doctors enter clinic-shift selection / enforcement
-      // while patients continue directly to /portal/profile (unaffected by doctor clinic lock).
-      try {
-        const me = await authApi.me();
-        if (me.is_verified_doctor) {
-          if (me.doctor_active_session) {
-            navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`, { replace: true });
-            return;
-          }
-          const activeMemberships = (me.doctor_memberships ?? []).filter(
-            (m) => m.membership_status === "active" && m.clinic_status === "active",
-          );
-          if (activeMemberships.length === 1 && activeMemberships[0]) {
-            const started = await doctorApi.startClinicSession({
-              clinic_id: activeMemberships[0].clinic_id,
-            });
-            navigate(`/c/${started.active_session.clinic_slug}/doctor`, { replace: true });
-            return;
-          }
-          navigate("/doctor/select-clinic", { replace: true });
-          return;
-        }
-      } catch {
-        // Fallback to standard portal route if /me inspection fails
+      if (selectedPortal === "patient") {
+        // Strict Patient-only route — never cross-connects to Doctor workspace
+        navigate("/portal/profile", { replace: true });
+        return;
       }
 
-      if (tokens.active_clinic_id) {
-        navigate(`/c/${tokens.active_clinic_id}/doctor`, { replace: true });
-      } else {
-        navigate("/portal/profile", { replace: true });
+      // Strict Doctor-only flow — verify doctor profile and enter clinic shift selection
+      const me = await authApi.me();
+      if (!me.is_verified_doctor) {
+        await authApi.logout().catch(() => undefined);
+        clearAuthMemory();
+        setError(
+          "This account is not a verified Namma Arogya doctor. Please select Patient to access the Patient Portal.",
+        );
+        return;
       }
+
+      if (me.doctor_active_session) {
+        navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`, { replace: true });
+        return;
+      }
+
+      const activeMemberships = (me.doctor_memberships ?? []).filter(
+        (m) => m.membership_status === "active" && m.clinic_status === "active",
+      );
+      if (activeMemberships.length === 1 && activeMemberships[0]) {
+        const started = await doctorApi.startClinicSession({
+          clinic_id: activeMemberships[0].clinic_id,
+        });
+        navigate(`/c/${started.active_session.clinic_slug}/doctor`, { replace: true });
+        return;
+      }
+      navigate("/doctor/select-clinic", { replace: true });
     } catch (err) {
+      clearAuthMemory();
       setError(err instanceof ApiProblemError ? err.detail : "Unable to sign in.");
     } finally {
       setSubmitting(false);
@@ -90,14 +157,22 @@ export function LoginPage() {
     }
   }
 
+  const isDoctorSelected = selectedPortal === "doctor";
+
   return (
-    <main className="cs-auth-layout">
-      <section className="cs-card cs-auth-card">
+    <main className={`cs-auth-layout ${isDoctorSelected ? "cs-doctor-theme" : ""}`}>
+      <section
+        className={`cs-card ${selectedPortal ? "cs-auth-card" : "cs-role-chooser-card"}`}
+      >
         <header className="cs-auth-header">
-          <div>
-            <span className="cs-badge">{t("app.phaseBadge")}</span>
-            <h1>{t("app.name")}</h1>
-            <p className="cs-muted">{t("app.subtitle")}</p>
+          <div className="cs-brand-lockup">
+            <BrandMark />
+            <div>
+              <h1>{t("app.name")}</h1>
+              <p className="cs-muted" style={{ margin: 0, fontSize: "0.86rem" }}>
+                {t("app.subtitle")}
+              </p>
+            </div>
           </div>
           <label className="cs-lang-picker">
             <span>{t("app.languageLabel")}</span>
@@ -106,14 +181,74 @@ export function LoginPage() {
               onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
             >
               <option value="en">English</option>
-              <option value="kn">ಕನ್ನಡ (Kannada)</option>
+              <option value="kn">ಕನ್ನಡ</option>
             </select>
           </label>
         </header>
 
-        {mode === "login" ? (
-          <form onSubmit={handleLogin} className="cs-form">
-            <h2>{t("auth.signInTitle")}</h2>
+        {selectedPortal === null ? (
+          <div data-testid="portal-role-chooser">
+            <div className="cs-role-intro">
+              <h2>{t("auth.choosePortalTitle")}</h2>
+              <p className="cs-muted" style={{ marginBottom: 0 }}>
+                {t("auth.choosePortalSubtitle")}
+              </p>
+            </div>
+
+            <div className="cs-role-grid">
+              <button
+                type="button"
+                className="cs-role-card"
+                data-testid="choose-patient-portal"
+                onClick={() => choosePortal("patient")}
+              >
+                <PatientIcon />
+                <span className="cs-role-title">{t("auth.patientOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.patientOptionDesc")}</p>
+                <span className="cs-role-cta">{t("auth.patientOptionAction")} &rarr;</span>
+              </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-doctor"
+                data-testid="choose-doctor-portal"
+                onClick={() => choosePortal("doctor")}
+              >
+                <DoctorIcon />
+                <span className="cs-role-title">{t("auth.doctorOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.doctorOptionDesc")}</p>
+                <span className="cs-role-cta">{t("auth.doctorOptionAction")} &rarr;</span>
+              </button>
+            </div>
+          </div>
+        ) : mode === "login" ? (
+          <form onSubmit={handleLogin} className="cs-form" data-testid={`${selectedPortal}-login-form`}>
+            <div className="cs-back-row">
+              <span className="cs-badge">
+                {selectedPortal === "patient" ? t("portal.badge") : t("doctor.badge")}
+              </span>
+              <button
+                type="button"
+                className="cs-btn cs-btn-link"
+                onClick={clearPortalChoice}
+              >
+                &larr; {t("auth.changePortal")}
+              </button>
+            </div>
+
+            <div>
+              <h2>
+                {selectedPortal === "patient"
+                  ? t("auth.patientSignInTitle")
+                  : t("auth.doctorSignInTitle")}
+              </h2>
+              <p className="cs-muted" style={{ marginBottom: 0 }}>
+                {selectedPortal === "patient"
+                  ? t("auth.patientSignInHint")
+                  : t("auth.doctorSignInHint")}
+              </p>
+            </div>
+
             <label className="cs-field">
               <span>{t("auth.email")}</span>
               <input
@@ -134,10 +269,17 @@ export function LoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
               />
             </label>
-            {error && <p className="cs-alert cs-alert-error" role="alert">{error}</p>}
+
+            {error && (
+              <p className="cs-alert cs-alert-error" role="alert">
+                {error}
+              </p>
+            )}
+
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
               {t("auth.signInButton")}
             </button>
+
             <button
               type="button"
               className="cs-btn cs-btn-link"
@@ -148,12 +290,31 @@ export function LoginPage() {
             >
               {t("auth.forgotPassword")}
             </button>
-            <Link to="/register" className="cs-btn cs-btn-secondary cs-link-btn">
-              {t("auth.createPatientAccount")}
-            </Link>
+
+            {selectedPortal === "patient" ? (
+              <Link to="/register" className="cs-btn cs-btn-secondary cs-link-btn">
+                {t("auth.createPatientAccount")}
+              </Link>
+            ) : (
+              <p className="cs-alert cs-alert-subtle" data-testid="doctor-verification-note">
+                {t("auth.doctorVerificationNote")}
+              </p>
+            )}
           </form>
         ) : (
           <form onSubmit={handleForgot} className="cs-form">
+            <div className="cs-back-row">
+              <span className="cs-badge">
+                {selectedPortal === "patient" ? t("portal.badge") : t("doctor.badge")}
+              </span>
+              <button
+                type="button"
+                className="cs-btn cs-btn-link"
+                onClick={clearPortalChoice}
+              >
+                &larr; {t("auth.changePortal")}
+              </button>
+            </div>
             <h2>{t("auth.forgotPassword")}</h2>
             <label className="cs-field">
               <span>{t("auth.email")}</span>
@@ -164,7 +325,11 @@ export function LoginPage() {
                 onChange={(e) => setEmail(e.target.value)}
               />
             </label>
-            {error && <p className="cs-alert cs-alert-error" role="alert">{error}</p>}
+            {error && (
+              <p className="cs-alert cs-alert-error" role="alert">
+                {error}
+              </p>
+            )}
             {info && <p className="cs-alert cs-alert-info">{info}</p>}
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
               {t("auth.sendResetLink")}

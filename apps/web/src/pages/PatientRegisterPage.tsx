@@ -103,7 +103,7 @@ export function PatientRegisterPage() {
                 {pendingConfirmation.patient.namma_arogya_id}
               </strong>
             </div>
-            <Link to="/login" className="cs-btn cs-btn-primary cs-link-btn">
+            <Link to="/login?portal=patient" className="cs-btn cs-btn-primary cs-link-btn">
               {t("auth.backToSignIn")}
             </Link>
           </div>
@@ -203,7 +203,7 @@ export function PatientRegisterPage() {
               {submitting ? t("register.submitting") : t("register.submitButton")}
             </button>
 
-            <Link to="/login" className="cs-btn cs-btn-link cs-link-btn">
+            <Link to="/login?portal=patient" className="cs-btn cs-btn-link cs-link-btn">
               {t("register.haveAccount")}
             </Link>
           </form>

@@ -70,11 +70,11 @@ describe("Zero-PHI browser memory & strict schema invariants (ADR-08 / PATCH-F1)
     await switchAppLocale("kn");
     expect(i18n.language).toBe("kn");
     expect(document.documentElement.lang).toBe("kn");
-    expect(i18n.t("app.phaseBadge")).toContain("ಹಂತ 1");
+    expect(i18n.t("app.phaseBadge")).toBe("ಆರೋಗ್ಯ ಪೋರ್ಟಲ್");
 
     await switchAppLocale("en");
     expect(i18n.language).toBe("en");
     expect(document.documentElement.lang).toBe("en");
-    expect(i18n.t("app.phaseBadge")).toBe("Phase 1 Foundation");
+    expect(i18n.t("app.phaseBadge")).toBe("Health Portal");
   });
 });

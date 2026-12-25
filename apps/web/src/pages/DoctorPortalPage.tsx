@@ -12,6 +12,7 @@ import {
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import { printHealthSummarySheet, printPrescriptionSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -384,7 +385,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const record = longitudinalQuery.data;
 
   return (
-    <div className="cs-shell">
+    <div className="cs-shell cs-doctor-theme">
       <header className="cs-topbar">
         <div className="cs-topbar-brand">
           <strong>{t("app.name")}</strong>
@@ -610,8 +611,24 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                 ) : record ? (
                   <>
                     {/* Concise Deterministic Rollup Summary */}
+                    <div className="cs-section-header" style={{ marginTop: "0.85rem" }}>
+                      <span className="cs-eyebrow">Clinical Summary</span>
+                      <button
+                        type="button"
+                        className="cs-btn cs-btn-quiet"
+                        onClick={() =>
+                          printHealthSummarySheet({
+                            patient: activePatient,
+                            summary: record.summary,
+                            prescriptions: record.prescriptions,
+                          })
+                        }
+                      >
+                        {t("portal.printSummary")}
+                      </button>
+                    </div>
                     <dl className="cs-meta-grid" data-testid="doctor-longitudinal-summary">
-                      <div>
+                      <div className={record.summary.active_allergies.length ? "cs-meta-allergy" : ""}>
                         <dt>Active Allergies</dt>
                         <dd>
                           {record.summary.active_allergies.length
@@ -729,32 +746,53 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                   <div style={{ marginTop: "0.6rem" }}>
                                     <strong>Prescriptions ({enc.prescriptions.length}):</strong>
                                     {enc.prescriptions.map((rx) => (
-                                      <div key={rx.id} style={{ marginTop: "0.4rem" }}>
-                                        <span className="cs-contour-pill">
-                                          Rx ({rx.status}) {rx.notes ? `— ${rx.notes}` : ""}
-                                        </span>
-                                        <table className="cs-rx-table">
-                                          <thead>
-                                            <tr>
-                                              <th>Medicine</th>
-                                              <th>Dosage</th>
-                                              <th>Frequency</th>
-                                              <th>Duration</th>
-                                              <th>Instructions</th>
-                                            </tr>
-                                          </thead>
-                                          <tbody>
-                                            {rx.items.map((item) => (
-                                              <tr key={item.id}>
-                                                <td>{item.medicine_name}</td>
-                                                <td>{item.dosage}</td>
-                                                <td>{item.frequency}</td>
-                                                <td>{item.duration}</td>
-                                                <td>{item.instructions || "—"}</td>
+                                      <div key={rx.id} style={{ marginTop: "0.55rem" }}>
+                                        <div className="cs-section-header">
+                                          <span className="cs-contour-pill">
+                                            Rx ({rx.status}) {rx.notes ? `— ${rx.notes}` : ""}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            className="cs-btn cs-btn-quiet"
+                                            onClick={() =>
+                                              printPrescriptionSheet({
+                                                prescription: rx,
+                                                patientName: activePatient.full_name,
+                                                patientId: activePatient.namma_arogya_id,
+                                                doctorRegistrationNumber:
+                                                  enc.authoring_doctor_registration_number,
+                                                encounterDate: enc.encounter_date,
+                                                chiefComplaint: enc.chief_complaint,
+                                              })
+                                            }
+                                          >
+                                            {t("portal.printPrescription")}
+                                          </button>
+                                        </div>
+                                        <div className="cs-table-wrap">
+                                          <table className="cs-rx-table">
+                                            <thead>
+                                              <tr>
+                                                <th>Medicine</th>
+                                                <th>Dosage</th>
+                                                <th>Frequency</th>
+                                                <th>Duration</th>
+                                                <th>Instructions</th>
                                               </tr>
-                                            ))}
-                                          </tbody>
-                                        </table>
+                                            </thead>
+                                            <tbody>
+                                              {rx.items.map((item) => (
+                                                <tr key={item.id}>
+                                                  <td>{item.medicine_name}</td>
+                                                  <td>{item.dosage}</td>
+                                                  <td>{item.frequency}</td>
+                                                  <td>{item.duration}</td>
+                                                  <td>{item.instructions || "—"}</td>
+                                                </tr>
+                                              ))}
+                                            </tbody>
+                                          </table>
+                                        </div>
                                       </div>
                                     ))}
                                   </div>

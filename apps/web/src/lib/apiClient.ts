@@ -50,6 +50,8 @@ export class ApiProblemError extends Error {
   }
 }
 
+export type PortalRole = "patient" | "doctor";
+
 export interface AuthTokenResponse {
   session_active?: boolean;
   access_token: string | null;
@@ -58,6 +60,7 @@ export interface AuthTokenResponse {
   expires_in: number | null;
   aal: "aal1" | "aal2";
   mfa_required: boolean;
+  portal_role?: PortalRole | null;
   active_clinic_id: string | null;
   active_clinic_session_version: number;
 }
@@ -398,6 +401,7 @@ export interface AuthMeResponse {
   };
   memberships: UserClinicMembership[];
   is_verified_doctor?: boolean;
+  portal_role?: PortalRole | null;
   doctor_profile?: DoctorProfile | null;
   doctor_memberships?: DoctorClinicMembership[];
   doctor_active_session?: DoctorActiveClinicSession | null;
@@ -613,10 +617,14 @@ export const authApi = {
   healthReady: (signal?: AbortSignal) =>
     apiRequest<HealthReadyResponse>("/api/v1/health/ready", { signal, skipAuthHeader: true }),
 
-  login: (email: string, password: string) =>
+  login: (email: string, password: string, portalRole?: PortalRole) =>
     apiRequest<AuthTokenResponse>("/api/v1/auth/login", {
       method: "POST",
-      body: { email, password },
+      body: {
+        email,
+        password,
+        ...(portalRole ? { portal_role: portalRole } : {}),
+      },
       skipAuthHeader: true,
     }),
 

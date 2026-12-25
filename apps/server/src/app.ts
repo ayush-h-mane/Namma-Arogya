@@ -397,6 +397,70 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           password: parsed.data.password,
         });
         const doctorCtx = await deps.doctorRepo.getDoctorContext(result.user.id);
+        const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const requestedPortal = parsed.data.portal_role;
+
+        if (requestedPortal === "doctor" && !isVerifiedDoctor) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "doctor",
+              actual_portal: "patient",
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Doctor portal access denied",
+            detail:
+              "This account is not a verified Namma Arogya doctor. Please select Patient to sign in to the Patient Portal.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        if (requestedPortal === "patient") {
+          const patientProfile = isVerifiedDoctor
+            ? null
+            : await deps.repo.getPatientProfile({
+                userId: result.user.id,
+                email: result.user.email,
+                requestId,
+                clientIp,
+              });
+          if (isVerifiedDoctor || !patientProfile) {
+            const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+            const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+            res.setHeader("Set-Cookie", clearCookies);
+            console.warn(
+              JSON.stringify({
+                level: "warn",
+                event: "auth_portal_role_mismatch",
+                request_id: requestId,
+                requested_portal: "patient",
+                actual_portal: isVerifiedDoctor ? "doctor" : "unregistered",
+              }),
+            );
+            sendProblem(res, {
+              status: 403,
+              code: "PORTAL_ROLE_MISMATCH",
+              title: "Patient portal access denied",
+              detail: isVerifiedDoctor
+                ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
+                : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+        }
+
         res.setHeader("Set-Cookie", result.setCookieHeader);
         sendJson(
           res,
@@ -409,6 +473,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             expires_in: 900,
             aal: "aal1",
             mfa_required: false,
+            portal_role: isVerifiedDoctor ? "doctor" : "patient",
             active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
             active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
           },
@@ -715,6 +780,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               permissions: [],
             })),
             is_verified_doctor: isVerifiedDoctor,
+            portal_role: isVerifiedDoctor ? "doctor" : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -1519,6 +1585,35 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         });
         sendJson(res, 200, retracted, requestId);
         return;
+      }
+
+      // Strict Portal Isolation Guard: Verified doctor accounts can NEVER call /api/v1/portal/*
+      if (pathname.startsWith("/api/v1/portal/")) {
+        const portalUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!portalUser) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to your Patient Portal to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(portalUser.id);
+        if (doctorCtx.profile?.verification_status === "verified") {
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Patient portal access denied",
+            detail:
+              "Verified doctor accounts cannot access Patient Portal endpoints. Use the Doctor Portal instead.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
       }
 
       // POST /api/v1/portal/reports/:reportId/download-url (Patient audited 60s signed download URL)

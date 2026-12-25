@@ -135,6 +135,7 @@ export const LoginSchema = z
       .max(254)
       .transform((v) => v.toLowerCase()),
     password: z.string().min(1).max(128),
+    portal_role: z.enum(["patient", "doctor"]).optional(),
   })
   .strict();
 
