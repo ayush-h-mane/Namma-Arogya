@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { createClinicSphereQueryClient, shouldRetryRequest } from "../lib/queryClient";
+import { createNammaArogyaQueryClient, shouldRetryRequest } from "../lib/queryClient";
 
 describe("TanStack Query zero-storm & rate-limit retry defaults (CS-OPT-001)", () => {
   it("disables automatic refetch on window focus and raw reconnect", () => {
-    const qc = createClinicSphereQueryClient();
+    const qc = createNammaArogyaQueryClient();
     const defaults = qc.getDefaultOptions().queries;
     expect(defaults?.refetchOnWindowFocus).toBe(false);
     expect(defaults?.refetchOnReconnect).toBe(false);

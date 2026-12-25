@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../lib/i18n";
-import { createClinicSphereQueryClient } from "../lib/queryClient";
+import { createNammaArogyaQueryClient } from "../lib/queryClient";
 import { createSecurityChannelController } from "../lib/securityChannel";
 import { DoctorClinicSelectPage } from "../pages/DoctorClinicSelectPage";
 import { DoctorPortalPage } from "../pages/DoctorPortalPage";
@@ -119,7 +119,7 @@ describe("Namma Arogya V1 Slice 2 — Doctor Clinic Session & Conflict UI", () =
         }),
       );
 
-    const qc = createClinicSphereQueryClient();
+    const qc = createNammaArogyaQueryClient();
     const channel = createSecurityChannelController(qc);
 
     render(
@@ -227,7 +227,7 @@ describe("Namma Arogya V1 Slice 2 — Doctor Clinic Session & Conflict UI", () =
       return new Response("{}", { status: 404 });
     });
 
-    const qc = createClinicSphereQueryClient();
+    const qc = createNammaArogyaQueryClient();
     const channel = createSecurityChannelController(qc);
 
     render(

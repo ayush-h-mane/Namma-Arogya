@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createClinicSphereQueryClient } from "../lib/queryClient";
+import { createNammaArogyaQueryClient } from "../lib/queryClient";
 import { createReconnectManager } from "../lib/reconnectManager";
 
 describe("Staggered Reconnect Manager (OPT-F7 / PATCH-F4)", () => {
@@ -21,7 +21,7 @@ describe("Staggered Reconnect Manager (OPT-F7 / PATCH-F4)", () => {
       configurable: true,
       value: "hidden",
     });
-    const qc = createClinicSphereQueryClient();
+    const qc = createNammaArogyaQueryClient();
     const refetchSpy = vi.spyOn(qc, "refetchQueries").mockResolvedValue();
 
     const manager = createReconnectManager({
@@ -43,7 +43,7 @@ describe("Staggered Reconnect Manager (OPT-F7 / PATCH-F4)", () => {
       configurable: true,
       value: "visible",
     });
-    const qc = createClinicSphereQueryClient();
+    const qc = createNammaArogyaQueryClient();
     const callOrder: Array<{ key: string; atMs: number }> = [];
     const startMs = Date.now();
 

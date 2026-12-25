@@ -1,9 +1,9 @@
 {
-  "name": "clinicsphere-web",
+  "name": "namma-arogya-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "ClinicSphere Phase 1 Zero-PHI Bilingual (en/kn) React 19 Web Shell",
+  "description": "Namma Arogya V1 Zero-PHI Bilingual (en/kn) React 19 Web App",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

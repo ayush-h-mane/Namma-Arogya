@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-route
 
 import { SecurityGate } from "./components/SecurityGate";
 import { registerApiSecurityHook } from "./lib/apiClient";
-import { createClinicSphereQueryClient } from "./lib/queryClient";
+import { createNammaArogyaQueryClient } from "./lib/queryClient";
 import { queryKeys } from "./lib/queryKeys";
 import { createReconnectManager } from "./lib/reconnectManager";
 import { createSecurityChannelController } from "./lib/securityChannel";
@@ -20,7 +20,7 @@ import { WorkspaceShellPage } from "./pages/WorkspaceShellPage";
 function AppRoutes() {
   const navigate = useNavigate();
 
-  const queryClient = useMemo(() => createClinicSphereQueryClient(), []);
+  const queryClient = useMemo(() => createNammaArogyaQueryClient(), []);
   const securityChannel = useMemo(
     () => createSecurityChannelController(queryClient),
     [queryClient],
