@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import { AuthGatewayError, type AuthGateway } from "./amplifyAuth.js";
+import { BookingError, type BookingRepository } from "./bookingRepository.js";
 import { ClinicalDomainError, type ClinicalRepository } from "./clinicalRepository.js";
 import {
   DoctorAccessError,
@@ -43,6 +44,8 @@ import {
   type PatientRepository,
 } from "./repository.js";
 import {
+  BookPatientAppointmentSchema,
+  CancelPatientAppointmentSchema,
   CreateAddendumSchema,
   CreateAppointmentSchema,
   CreateEncounterSchema,
@@ -59,6 +62,7 @@ import {
   ResetPasswordSchema,
   RetractReportSchema,
   StartDoctorClinicSessionSchema,
+  UpdateDoctorAppointmentStatusSchema,
   UpdateDraftEncounterSchema,
   UpdatePatientProfileSchema,
 } from "./schemas.js";
@@ -88,9 +92,13 @@ const DOCTOR_HISTORY_ENTRY_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/history-entries$/;
 const DOCTOR_APPOINTMENT_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/appointments$/;
+const DOCTOR_CLINIC_QUEUE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments$/;
+const DOCTOR_CLINIC_APPT_STATUS_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments\/([^/]+)$/;
 const DOCTOR_ADDENDA_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/addenda$/;
 const PORTAL_REVOKE_GRANT_RE = /^\/api\/v1\/portal\/access-grants\/([^/]+)\/revoke$/;
 const PORTAL_REPORT_DOWNLOAD_RE = /^\/api\/v1\/portal\/reports\/([^/]+)\/download-url$/;
+const PORTAL_CANCEL_APPT_RE = /^\/api\/v1\/portal\/appointments\/([^/]+)\/cancel$/;
 const PORTAL_READONLY_CLINICAL_RE =
   /^\/api\/v1\/portal\/(records|summary|encounters|history|prescriptions|reports|appointments)(\/.*)?$/;
 
@@ -101,6 +109,7 @@ export interface ApiAppDependencies {
   readonly longitudinalRepo: LongitudinalRepository;
   readonly clinicalRepo: ClinicalRepository;
   readonly reportRepo: ReportRepository;
+  readonly bookingRepo?: BookingRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -1174,6 +1183,110 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // GET /api/v1/clinics/:clinicIdOrSlug/doctor/appointments (Track C V2: Doctor active-clinic appointment queue)
+      const docQueueMatch = method === "GET" ? pathname.match(DOCTOR_CLINIC_QUEUE_RE) : null;
+      if (docQueueMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to view clinic appointments.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docQueueMatch[1]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+        const items = deps.bookingRepo
+          ? await deps.bookingRepo.listDoctorClinicQueue({
+              doctorUserId: user.id,
+              clinicId: ws.activeSession.clinic_id,
+            })
+          : [];
+        sendJson(res, 200, { clinic_id: ws.activeSession.clinic_id, items }, requestId);
+        return;
+      }
+
+      // PATCH /api/v1/clinics/:clinicIdOrSlug/doctor/appointments/:appointmentId (Mark completed/cancelled)
+      const docApptStatusMatch =
+        method === "PATCH" ? pathname.match(DOCTOR_CLINIC_APPT_STATUS_RE) : null;
+      if (docApptStatusMatch?.[1] && docApptStatusMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to update appointment status.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docApptStatusMatch[1]);
+        const appointmentId = decodeURIComponent(docApptStatusMatch[2]);
+        if (!UUID_RE.test(appointmentId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "APPOINTMENT_NOT_FOUND",
+            title: "Appointment not found",
+            detail: "Invalid appointment identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+        const raw = await readJsonBody(req);
+        const parsed = UpdateDoctorAppointmentStatusSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.bookingRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "BOOKING_UNAVAILABLE",
+            title: "Booking service unavailable",
+            detail: "Appointment booking repository is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const updated = await deps.bookingRepo.updateDoctorAppointmentStatus({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          appointmentId,
+          status: parsed.data.status,
+          reason: parsed.data.reason,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, updated, requestId);
+        return;
+      }
+
       // POST /api/v1/clinics/:clinicIdOrSlug/doctor/patients/lookup (DOC-02: exact ID, audited, rate-limited, uniform 404)
       const docLookupMatch = method === "POST" ? pathname.match(DOCTOR_PATIENT_LOOKUP_RE) : null;
       if (docLookupMatch?.[1]) {
@@ -1965,6 +2078,128 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         }
       }
 
+      // GET /api/v1/portal/clinics (Track C V2: Participating clinics & verified doctors directory for patient booking)
+      if (pathname === "/api/v1/portal/clinics" && method === "GET") {
+        const clinics = deps.bookingRepo ? await deps.bookingRepo.listParticipatingClinics() : [];
+        sendJson(res, 200, { items: clinics }, requestId);
+        return;
+      }
+
+      // POST /api/v1/portal/appointments (Track C V2: Patient self-service appointment booking)
+      if (pathname === "/api/v1/portal/appointments" && method === "POST") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to book an appointment.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = BookPatientAppointmentSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.bookingRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "BOOKING_UNAVAILABLE",
+            title: "Booking service unavailable",
+            detail: "Appointment booking is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const created = await deps.bookingRepo.bookPatientAppointment({
+          patientUserId: user.id,
+          clinicId: parsed.data.clinic_id,
+          doctorUserId: parsed.data.doctor_user_id,
+          scheduledStartAt: parsed.data.scheduled_start_at,
+          scheduledEndAt: parsed.data.scheduled_end_at,
+          visitType: parsed.data.visit_type,
+          notes: parsed.data.notes,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, created, requestId);
+        return;
+      }
+
+      // POST /api/v1/portal/appointments/:appointmentId/cancel (Track C V2: Patient cancels own scheduled appointment)
+      const patCancelApptMatch = method === "POST" ? pathname.match(PORTAL_CANCEL_APPT_RE) : null;
+      if (patCancelApptMatch?.[1]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to cancel your appointment.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const appointmentId = decodeURIComponent(patCancelApptMatch[1]);
+        if (!UUID_RE.test(appointmentId)) {
+          sendProblem(res, {
+            status: 404,
+            code: "APPOINTMENT_NOT_FOUND",
+            title: "Appointment not found",
+            detail: "Invalid appointment identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = CancelPatientAppointmentSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.bookingRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "BOOKING_UNAVAILABLE",
+            title: "Booking service unavailable",
+            detail: "Appointment booking is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const cancelled = await deps.bookingRepo.cancelPatientAppointment({
+          patientUserId: user.id,
+          appointmentId,
+          reason: parsed.data.reason,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, cancelled, requestId);
+        return;
+      }
+
       // POST /api/v1/portal/reports/:reportId/download-url (Patient audited 60s signed download URL)
       const patRepDlMatch = method === "POST" ? pathname.match(PORTAL_REPORT_DOWNLOAD_RE) : null;
       if (patRepDlMatch?.[1]) {
@@ -2301,6 +2536,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof ClinicalDomainError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof BookingError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

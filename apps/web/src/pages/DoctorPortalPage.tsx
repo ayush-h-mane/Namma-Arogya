@@ -91,6 +91,26 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
     retry: false,
   });
 
+  const clinicQueueQuery = useQuery({
+    queryKey: queryKeys.doctor.clinicAppointments(clinicSlug),
+    queryFn: ({ signal }) => doctorApi.listClinicAppointments(clinicSlug, signal),
+    enabled: Boolean(clinicSlug && workspaceQuery.data?.active_session),
+    retry: false,
+  });
+
+  const updateQueueStatusMutation = useMutation({
+    mutationFn: (payload: { appointmentId: string; status: "completed" | "cancelled" }) =>
+      doctorApi.updateAppointmentStatus(clinicSlug, payload.appointmentId, {
+        status: payload.status,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.doctor.clinicAppointments(clinicSlug),
+      });
+      refreshLongitudinal();
+    },
+  });
+
   const longitudinalQuery = useQuery({
     queryKey: queryKeys.doctor.longitudinalRecord(clinicSlug, activePatient?.patient_id ?? ""),
     queryFn: ({ signal }) =>
@@ -522,6 +542,87 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                 </p>
               )}
             </section>
+
+            {/* Track C (V2): Doctor Active-Clinic Appointment Queue */}
+            {clinicQueueQuery.data && clinicQueueQuery.data.items.length > 0 && (
+              <section className="cs-card" data-testid="doctor-clinic-queue">
+                <div className="cs-section-header">
+                  <div>
+                    <span className="cs-eyebrow">Active Clinic Schedule</span>
+                    <h2>Clinic Appointments ({clinicQueueQuery.data.items.length})</h2>
+                  </div>
+                </div>
+                <div className="cs-record-list">
+                  {clinicQueueQuery.data.items.map((appt) => (
+                    <article key={appt.id} className="cs-record-item">
+                      <div className="cs-record-header">
+                        <div>
+                          <span
+                            className={`cs-badge ${appt.status === "cancelled" ? "cs-badge-warn" : ""}`}
+                          >
+                            {appt.visit_type.replace("_", " ")} · {appt.status}
+                          </span>{" "}
+                          <span className="cs-contour-pill">
+                            {appt.booked_by_role === "patient" ? "Patient-booked" : "Doctor-booked"}
+                          </span>
+                          <h4 style={{ margin: "0.35rem 0 0.15rem" }}>
+                            {appt.patient_name}{" "}
+                            <span className="cs-contour-pill">{appt.patient_namma_arogya_id}</span>
+                          </h4>
+                          <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                            {new Date(appt.scheduled_start_at).toLocaleString()}
+                            {appt.notes ? ` · ${appt.notes}` : ""}
+                          </div>
+                        </div>
+                        <div className="cs-action-row">
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-secondary"
+                            disabled={lookupMutation.isPending}
+                            onClick={() => {
+                              setLookupInput(appt.patient_namma_arogya_id);
+                              lookupMutation.mutate(appt.patient_namma_arogya_id);
+                            }}
+                          >
+                            Open Chart
+                          </button>
+                          {appt.status === "scheduled" && (
+                            <>
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-quiet"
+                                disabled={updateQueueStatusMutation.isPending}
+                                onClick={() =>
+                                  updateQueueStatusMutation.mutate({
+                                    appointmentId: appt.id,
+                                    status: "completed",
+                                  })
+                                }
+                              >
+                                Mark Completed
+                              </button>
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-quiet"
+                                disabled={updateQueueStatusMutation.isPending}
+                                onClick={() =>
+                                  updateQueueStatusMutation.mutate({
+                                    appointmentId: appt.id,
+                                    status: "cancelled",
+                                  })
+                                }
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Slices 3 & 4: Verified Patient Chart, Cross-Provider Longitudinal History & Authoring */}
             {activePatient && (

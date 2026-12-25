@@ -257,6 +257,31 @@ export interface ClinicalAppointment {
   created_at: string;
 }
 
+export interface DirectoryDoctor {
+  doctor_user_id: string;
+  full_name: string;
+  registration_number: string;
+  discipline: "medical" | "dental";
+  specialty: string;
+}
+
+export interface DirectoryClinic {
+  clinic_id: string;
+  clinic_slug: string;
+  clinic_code: string;
+  clinic_name: string;
+  city: string;
+  state: string;
+  doctors: DirectoryDoctor[];
+}
+
+export interface DoctorQueueAppointment extends ClinicalAppointment {
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  booked_by_role: "doctor" | "patient";
+  cancellation_reason: string | null;
+}
+
 export interface RecentEncounterHeadline {
   encounter_id: string;
   encounter_date: string;
@@ -768,6 +793,28 @@ export const portalApi = {
       `/api/v1/portal/reports/${encodeURIComponent(reportId)}/download-url`,
       { method: "POST" },
     ),
+
+  listClinics: (signal?: AbortSignal) =>
+    apiRequest<{ items: DirectoryClinic[] }>("/api/v1/portal/clinics", { signal }),
+
+  bookAppointment: (payload: {
+    clinic_id: string;
+    doctor_user_id: string;
+    scheduled_start_at: string;
+    scheduled_end_at: string;
+    visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
+    notes: string;
+  }) =>
+    apiRequest<ClinicalAppointment>("/api/v1/portal/appointments", {
+      method: "POST",
+      body: payload,
+    }),
+
+  cancelAppointment: (appointmentId: string, reason?: string) =>
+    apiRequest<ClinicalAppointment>(
+      `/api/v1/portal/appointments/${encodeURIComponent(appointmentId)}/cancel`,
+      { method: "POST", body: reason ? { reason } : {} },
+    ),
 };
 
 export const doctorApi = {
@@ -789,6 +836,22 @@ export const doctorApi = {
     apiRequest<DoctorWorkspaceResponse>(
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/workspace`,
       { signal },
+    ),
+
+  listClinicAppointments: (clinicSlugOrId: string, signal?: AbortSignal) =>
+    apiRequest<{ clinic_id: string; items: DoctorQueueAppointment[] }>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/appointments`,
+      { signal },
+    ),
+
+  updateAppointmentStatus: (
+    clinicSlugOrId: string,
+    appointmentId: string,
+    payload: { status: "completed" | "cancelled"; reason?: string },
+  ) =>
+    apiRequest<DoctorQueueAppointment>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/appointments/${encodeURIComponent(appointmentId)}`,
+      { method: "PATCH", body: payload },
     ),
 
   lookupPatient: (clinicSlugOrId: string, nammaArogyaId: string) =>

@@ -398,6 +398,48 @@ export const RetractReportSchema = z
   })
   .strict();
 
+export const BookPatientAppointmentSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select a participating clinic."),
+    doctor_user_id: z.string().min(2, "Select a verified doctor.").max(128),
+    scheduled_start_at: z.string().datetime({ offset: true }),
+    scheduled_end_at: z.string().datetime({ offset: true }),
+    visit_type: z
+      .enum(["consultation", "follow_up", "dental_procedure", "review"])
+      .default("consultation"),
+    notes: z
+      .string()
+      .max(500)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict()
+  .refine(
+    (d) => new Date(d.scheduled_end_at).getTime() > new Date(d.scheduled_start_at).getTime(),
+    { message: "scheduled_end_at must be after scheduled_start_at." },
+  );
+
+export const CancelPatientAppointmentSchema = z
+  .object({
+    reason: z
+      .string()
+      .max(200)
+      .transform((v) => v.trim())
+      .optional(),
+  })
+  .strict();
+
+export const UpdateDoctorAppointmentStatusSchema = z
+  .object({
+    status: z.enum(["completed", "cancelled"]),
+    reason: z
+      .string()
+      .max(200)
+      .transform((v) => v.trim())
+      .optional(),
+  })
+  .strict();
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

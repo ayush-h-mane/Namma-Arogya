@@ -40,6 +40,17 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const [reportError, setReportError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Track C (V2): Patient self-service appointment booking state
+  const [bookClinicId, setBookClinicId] = useState("");
+  const [bookDoctorId, setBookDoctorId] = useState("");
+  const [bookStart, setBookStart] = useState("");
+  const [bookVisitType, setBookVisitType] = useState<
+    "consultation" | "follow_up" | "dental_procedure" | "review"
+  >("consultation");
+  const [bookNotes, setBookNotes] = useState("");
+  const [bookMessage, setBookMessage] = useState<string | null>(null);
+  const [bookError, setBookError] = useState<string | null>(null);
+
   const profileQuery = useQuery({
     queryKey: queryKeys.portal.profile(),
     queryFn: ({ signal }) => portalApi.getProfile(signal),
@@ -58,6 +69,53 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     queryFn: ({ signal }) => portalApi.getAccessLogs(signal),
     enabled: Boolean(profileQuery.data?.patient_id),
     retry: false,
+  });
+
+  const clinicsDirectoryQuery = useQuery({
+    queryKey: queryKeys.portal.clinics(),
+    queryFn: ({ signal }) => portalApi.listClinics(signal),
+    enabled: Boolean(profileQuery.data?.patient_id && activeTab === "appointments"),
+    retry: false,
+  });
+
+  const bookAppointmentMutation = useMutation({
+    mutationFn: () => {
+      const start = new Date(bookStart);
+      const end = new Date(start.getTime() + 30 * 60_000);
+      return portalApi.bookAppointment({
+        clinic_id: bookClinicId,
+        doctor_user_id: bookDoctorId,
+        scheduled_start_at: start.toISOString(),
+        scheduled_end_at: end.toISOString(),
+        visit_type: bookVisitType,
+        notes: bookNotes.trim(),
+      });
+    },
+    onSuccess: () => {
+      setBookError(null);
+      setBookMessage("Appointment booked and added to your clinic's schedule.");
+      setBookStart("");
+      setBookNotes("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portal.records() });
+    },
+    onError: (err) => {
+      setBookMessage(null);
+      setBookError(err instanceof ApiProblemError ? err.detail : "Unable to book appointment.");
+    },
+  });
+
+  const cancelAppointmentMutation = useMutation({
+    mutationFn: (appointmentId: string) =>
+      portalApi.cancelAppointment(appointmentId, "Cancelled by patient"),
+    onSuccess: () => {
+      setBookError(null);
+      setBookMessage("Appointment cancelled.");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portal.records() });
+    },
+    onError: (err) => {
+      setBookMessage(null);
+      setBookError(err instanceof ApiProblemError ? err.detail : "Unable to cancel appointment.");
+    },
   });
 
   const revokeGrantMutation = useMutation({
@@ -645,21 +703,154 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
 
             {activeTab === "appointments" && records && (
               <section className="cs-card" data-testid="patient-appointments-list">
-                <h2>Appointments (Read-Only)</h2>
+                <h2>Book an Appointment</h2>
+                <p className="cs-muted">
+                  Choose a participating Namma Arogya clinic and verified doctor to schedule a
+                  30-minute visit directly.
+                </p>
+
+                <form
+                  className="cs-form"
+                  style={{ marginBottom: "1.5rem" }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setBookMessage(null);
+                    setBookError(null);
+                    bookAppointmentMutation.mutate();
+                  }}
+                >
+                  <div className="cs-grid-2">
+                    <label className="cs-field">
+                      <span>Participating clinic</span>
+                      <select
+                        required
+                        value={bookClinicId}
+                        onChange={(e) => {
+                          setBookClinicId(e.target.value);
+                          setBookDoctorId("");
+                        }}
+                      >
+                        <option value="">Select a clinic...</option>
+                        {(clinicsDirectoryQuery.data?.items ?? []).map((c) => (
+                          <option key={c.clinic_id} value={c.clinic_id}>
+                            {c.clinic_name} — {c.city}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="cs-field">
+                      <span>Verified doctor</span>
+                      <select
+                        required
+                        disabled={!bookClinicId}
+                        value={bookDoctorId}
+                        onChange={(e) => setBookDoctorId(e.target.value)}
+                      >
+                        <option value="">Select a doctor...</option>
+                        {(
+                          (clinicsDirectoryQuery.data?.items ?? []).find(
+                            (c) => c.clinic_id === bookClinicId,
+                          )?.doctors ?? []
+                        ).map((d) => (
+                          <option key={d.doctor_user_id} value={d.doctor_user_id}>
+                            {d.full_name} ({d.specialty})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="cs-field">
+                      <span>Preferred date &amp; time</span>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={bookStart}
+                        onChange={(e) => setBookStart(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="cs-field">
+                      <span>Visit type</span>
+                      <select
+                        value={bookVisitType}
+                        onChange={(e) =>
+                          setBookVisitType(
+                            e.target.value as
+                              | "consultation"
+                              | "follow_up"
+                              | "dental_procedure"
+                              | "review",
+                          )
+                        }
+                      >
+                        <option value="consultation">Consultation</option>
+                        <option value="follow_up">Follow-Up</option>
+                        <option value="dental_procedure">Dental Procedure</option>
+                        <option value="review">Lab / Report Review</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="cs-field">
+                    <span>Reason for visit (optional)</span>
+                    <input
+                      maxLength={500}
+                      placeholder="e.g., General check-up or blood report review"
+                      value={bookNotes}
+                      onChange={(e) => setBookNotes(e.target.value)}
+                    />
+                  </label>
+
+                  {bookError && (
+                    <p className="cs-alert cs-alert-error" role="alert">
+                      {bookError}
+                    </p>
+                  )}
+                  {bookMessage && <p className="cs-alert cs-alert-info">{bookMessage}</p>}
+
+                  <div>
+                    <button
+                      type="submit"
+                      className="cs-btn cs-btn-primary"
+                      disabled={bookAppointmentMutation.isPending || !bookClinicId || !bookDoctorId}
+                    >
+                      {bookAppointmentMutation.isPending ? "Booking..." : "Book Appointment"}
+                    </button>
+                  </div>
+                </form>
+
+                <h3>Your Scheduled &amp; Past Appointments</h3>
                 {records.appointments.length === 0 ? (
                   <p className="cs-muted">No appointments scheduled yet.</p>
                 ) : (
                   <div className="cs-record-list">
                     {records.appointments.map((a) => (
                       <article key={a.id} className="cs-record-item">
-                        <span className="cs-badge">
-                          {a.visit_type.replace("_", " ")} · {a.status}
-                        </span>
-                        <h4 style={{ margin: "0.35rem 0 0.15rem" }}>
-                          {new Date(a.scheduled_start_at).toLocaleString()}
-                        </h4>
-                        <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
-                          {a.doctor_name} ({a.doctor_specialty}) · {a.clinic_name}, {a.clinic_city}
+                        <div className="cs-record-header">
+                          <div>
+                            <span
+                              className={`cs-badge ${a.status === "cancelled" ? "cs-badge-warn" : ""}`}
+                            >
+                              {a.visit_type.replace("_", " ")} · {a.status}
+                            </span>
+                            <h4 style={{ margin: "0.35rem 0 0.15rem" }}>
+                              {new Date(a.scheduled_start_at).toLocaleString()}
+                            </h4>
+                            <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                              {a.doctor_name} ({a.doctor_specialty}) · {a.clinic_name}, {a.clinic_city}
+                            </div>
+                          </div>
+                          {a.status === "scheduled" && (
+                            <button
+                              type="button"
+                              className="cs-btn cs-btn-quiet"
+                              disabled={cancelAppointmentMutation.isPending}
+                              onClick={() => cancelAppointmentMutation.mutate(a.id)}
+                            >
+                              Cancel
+                            </button>
+                          )}
                         </div>
                         {a.notes && <p style={{ margin: "0.4rem 0 0" }}>{a.notes}</p>}
                       </article>

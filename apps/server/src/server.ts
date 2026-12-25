@@ -7,6 +7,7 @@ import http from "node:http";
 
 import { AmplifyAuthGateway } from "./amplifyAuth.js";
 import { createApiRequestHandler } from "./app.js";
+import { PostgresBookingRepository } from "./bookingRepository.js";
 import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
@@ -29,6 +30,7 @@ const longitudinalRepo = new PostgresLongitudinalRepository();
 const clinicalRepo = new PostgresClinicalRepository();
 const reportStorage = new AwsS3ReportStorageGateway();
 const reportRepo = new PostgresReportRepository(reportStorage);
+const bookingRepo = new PostgresBookingRepository();
 const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
@@ -50,6 +52,7 @@ const handler = createApiRequestHandler({
   longitudinalRepo,
   clinicalRepo,
   reportRepo,
+  bookingRepo,
   mfaRepo,
   enforceDoctorMfa,
   rateLimiter,
