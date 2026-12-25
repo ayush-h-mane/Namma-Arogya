@@ -152,7 +152,16 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
         ) : (
           <>
             <section className="cs-card">
-              <span className="cs-badge">{doctor.registration_number}</span>
+              <div className="cs-section-header">
+                <span className="cs-badge">{doctor.registration_number}</span>
+                {meQuery.data.aal === "aal2" ? (
+                  <span className="cs-badge">2FA Verified (AAL2)</span>
+                ) : (
+                  <Link to="/auth/mfa" className="cs-btn cs-btn-quiet cs-link-btn">
+                    Set up 2FA Authenticator
+                  </Link>
+                )}
+              </div>
               <h1>{t("doctor.selectClinicTitle")}</h1>
               <p className="cs-muted">{t("doctor.selectClinicSubtitle")}</p>
               <dl className="cs-meta-grid">

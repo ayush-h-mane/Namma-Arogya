@@ -10,6 +10,7 @@ import { createApiRequestHandler } from "./app.js";
 import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
+import { PostgresMfaRepository } from "./mfaRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
 import { PostgresReportRepository } from "./reportRepository.js";
 import { PostgresPatientRepository } from "./repository.js";
@@ -28,7 +29,9 @@ const longitudinalRepo = new PostgresLongitudinalRepository();
 const clinicalRepo = new PostgresClinicalRepository();
 const reportStorage = new AwsS3ReportStorageGateway();
 const reportRepo = new PostgresReportRepository(reportStorage);
+const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
+const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
 
 async function checkBackendHealth(): Promise<boolean> {
   if (!backendUrl) return false;
@@ -47,6 +50,8 @@ const handler = createApiRequestHandler({
   longitudinalRepo,
   clinicalRepo,
   reportRepo,
+  mfaRepo,
+  enforceDoctorMfa,
   rateLimiter,
   backendHealthCheck: checkBackendHealth,
   appUrl,

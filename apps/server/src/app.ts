@@ -29,11 +29,13 @@ import {
 import {
   AUTH_FORGOT_RULES,
   AUTH_LOGIN_RULES,
+  AUTH_MFA_RULES,
   AUTH_REGISTER_RULES,
   DOCTOR_PATIENT_LOOKUP_RULES,
   FixedWindowRateLimiter,
   type RateLimitDecision,
 } from "./rateLimit.js";
+import { MfaError, type MfaRepository } from "./mfaRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
 import {
   DuplicatePatientError,
@@ -50,6 +52,9 @@ import {
   ForgotPasswordSchema,
   InitiateReportUploadSchema,
   LoginSchema,
+  MfaChallengeSchema,
+  MfaEnrollSchema,
+  MfaVerifySchema,
   PatientRegisterSchema,
   ResetPasswordSchema,
   RetractReportSchema,
@@ -96,6 +101,8 @@ export interface ApiAppDependencies {
   readonly longitudinalRepo: LongitudinalRepository;
   readonly clinicalRepo: ClinicalRepository;
   readonly reportRepo: ReportRepository;
+  readonly mfaRepo?: MfaRepository;
+  readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -127,6 +134,18 @@ function hashSessionCookieToken(cookieHeader: string): string {
 
 function applySecurityHeaders(res: ServerResponse, requestId: string): void {
   res.setHeader("X-Request-Id", requestId);
+  res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  );
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  );
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
   res.setHeader("Cache-Control", "no-store, private");
   res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -461,6 +480,23 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           }
         }
 
+        const issuedTokenHash = hashSessionCookieToken(result.setCookieHeader.split(";")[0] ?? "");
+        const mfaStatus = deps.mfaRepo
+          ? await deps.mfaRepo.getStatus({
+              userId: result.user.id,
+              isVerifiedDoctor,
+              sessionTokenHash: issuedTokenHash,
+              enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+            })
+          : {
+              aal: "aal1" as const,
+              mfa_enforced_by_role: false,
+              mfa_required: false,
+              enrollment_required: false,
+              factors: [],
+              remaining_recovery_codes: 0,
+            };
+
         res.setHeader("Set-Cookie", result.setCookieHeader);
         sendJson(
           res,
@@ -471,8 +507,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             session_binding_token: null,
             token_type: "cookie",
             expires_in: 900,
-            aal: "aal1",
-            mfa_required: false,
+            aal: mfaStatus.aal,
+            mfa_required: mfaStatus.mfa_required,
+            mfa_enrollment_required: mfaStatus.enrollment_required,
             portal_role: isVerifiedDoctor ? "doctor" : "patient",
             active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
             active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
@@ -487,12 +524,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const cookieHeader = getHeader(req, "cookie");
         const user = await deps.auth.getAuthenticatedUser(cookieHeader);
         if (user) {
+          const tokenHash = hashSessionCookieToken(cookieHeader);
           await deps.doctorRepo.endClinicSession({
             userId: user.id,
-            onlyIfTokenHash: hashSessionCookieToken(cookieHeader),
+            onlyIfTokenHash: tokenHash,
             requestId,
             clientIp,
             reason: "logout",
+          });
+          await deps.mfaRepo?.revokeSessionElevation({
+            userId: user.id,
+            sessionTokenHash: tokenHash,
           });
         }
         const cookiesToClear = await deps.auth.signOutSession(cookieHeader);
@@ -512,6 +554,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             clientIp,
             reason: "logout_all",
           });
+          await deps.mfaRepo?.revokeSessionElevation({ userId: user.id });
         }
         const cookiesToClear = user
           ? await deps.auth.revokeAllUserSessions(user.id)
@@ -639,6 +682,243 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // GET /api/v1/auth/mfa/status
+      if (method === "GET" && pathname === "/api/v1/auth/mfa/status") {
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to inspect MFA status.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
+        const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const mfaStatus = deps.mfaRepo
+          ? await deps.mfaRepo.getStatus({
+              userId: user.id,
+              isVerifiedDoctor,
+              sessionTokenHash: hashSessionCookieToken(cookieHeader),
+              enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+            })
+          : {
+              aal: "aal1" as const,
+              mfa_enforced_by_role: false,
+              mfa_required: false,
+              enrollment_required: false,
+              factors: [],
+              remaining_recovery_codes: 0,
+            };
+        sendJson(res, 200, mfaStatus, requestId);
+        return;
+      }
+
+      // POST /api/v1/auth/mfa/enroll (Verified doctors enroll a TOTP authenticator app)
+      if (method === "POST" && pathname === "/api/v1/auth/mfa/enroll") {
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to enroll two-factor authentication.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
+        if (doctorCtx.profile?.verification_status !== "verified") {
+          sendProblem(res, {
+            status: 403,
+            code: "DOCTOR_NOT_VERIFIED",
+            title: "Verified doctor required",
+            detail: "Two-factor authenticator enrollment is available for verified doctor accounts.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.mfaRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "MFA_UNAVAILABLE",
+            title: "MFA service unavailable",
+            detail: "MFA repository is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = MfaEnrollSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const enrolled = await deps.mfaRepo.startEnrollment({
+          userId: user.id,
+          email: user.email,
+          friendlyName: parsed.data.friendly_name,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, enrolled, requestId);
+        return;
+      }
+
+      // POST /api/v1/auth/mfa/challenge (stateless compatibility endpoint for TOTP verification)
+      if (method === "POST" && pathname === "/api/v1/auth/mfa/challenge") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to request an MFA challenge.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = MfaChallengeSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        sendJson(
+          res,
+          200,
+          {
+            challenge_id: randomUUID(),
+            factor_id: parsed.data.factor_id,
+            expires_at: Math.floor(Date.now() / 1000) + 300,
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // POST /api/v1/auth/mfa/verify (rate-limited TOTP or one-time recovery code -> elevates to AAL2)
+      if (method === "POST" && pathname === "/api/v1/auth/mfa/verify") {
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to verify two-factor authentication.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const rlUser = deps.rateLimiter.checkAndIncrement(`user:${user.id}:mfa_verify`, AUTH_MFA_RULES);
+        applyRateLimitHeaders(res, rlUser);
+        if (!rlUser.allowed) {
+          sendProblem(res, {
+            status: rlUser.statusCode,
+            code: rlUser.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many verification attempts",
+            detail: "Wait before retrying two-factor verification.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const rlIp = deps.rateLimiter.checkAndIncrement(`ip:${clientIp}:mfa_verify`, AUTH_MFA_RULES);
+        if (!rlIp.allowed) {
+          applyRateLimitHeaders(res, rlIp);
+          sendProblem(res, {
+            status: rlIp.statusCode,
+            code: rlIp.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many verification attempts",
+            detail: "Wait before retrying two-factor verification.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.mfaRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "MFA_UNAVAILABLE",
+            title: "MFA service unavailable",
+            detail: "MFA repository is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = MfaVerifySchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const verified = await deps.mfaRepo.verifyCode({
+          userId: user.id,
+          factorId: parsed.data.factor_id,
+          code: parsed.data.code,
+          sessionTokenHash: hashSessionCookieToken(cookieHeader),
+          requestId,
+          clientIp,
+        });
+        const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
+        sendJson(
+          res,
+          200,
+          {
+            session_active: true,
+            access_token: null,
+            session_binding_token: null,
+            token_type: "cookie",
+            expires_in: 900,
+            aal: verified.aal,
+            mfa_required: false,
+            mfa_enrollment_required: false,
+            newly_enrolled: verified.newly_enrolled,
+            used_recovery_code: verified.used_recovery_code,
+            ...(verified.recovery_codes ? { recovery_codes: verified.recovery_codes } : {}),
+            remaining_recovery_codes: verified.remaining_recovery_codes,
+            active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
+            active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
+            active_clinic_slug: doctorCtx.activeSession?.clinic_slug ?? null,
+          },
+          requestId,
+        );
+        return;
+      }
+
       // POST /api/v1/auth/doctor/clinic-session/start (DOC-01 atomic single-active-clinic lock!)
       if (method === "POST" && pathname === "/api/v1/auth/doctor/clinic-session/start") {
         const cookieHeader = getHeader(req, "cookie");
@@ -653,6 +933,29 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             requestId,
           });
           return;
+        }
+        if (deps.mfaRepo) {
+          const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
+          if (doctorCtx.profile?.verification_status === "verified") {
+            const mfaStatus = await deps.mfaRepo.getStatus({
+              userId: user.id,
+              isVerifiedDoctor: true,
+              sessionTokenHash: hashSessionCookieToken(cookieHeader),
+              enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+            });
+            if (mfaStatus.mfa_required) {
+              sendProblem(res, {
+                status: 403,
+                code: "MFA_REQUIRED",
+                title: "Two-factor verification required",
+                detail:
+                  "Complete two-factor verification (AAL2) before starting a clinic session.",
+                instance: pathname,
+                requestId,
+              });
+              return;
+            }
+          }
         }
 
         const raw = await readJsonBody(req);
@@ -729,7 +1032,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
       // GET /api/v1/auth/me (patient + verified doctor portal context)
       if (pathname === "/api/v1/auth/me" && method === "GET") {
-        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        const cookieHeader = getHeader(req, "cookie");
+        const user = await deps.auth.getAuthenticatedUser(cookieHeader);
         if (!user) {
           sendProblem(res, {
             status: 401,
@@ -744,6 +1048,21 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
         const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const mfaStatus = deps.mfaRepo
+          ? await deps.mfaRepo.getStatus({
+              userId: user.id,
+              isVerifiedDoctor,
+              sessionTokenHash: hashSessionCookieToken(cookieHeader),
+              enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+            })
+          : {
+              aal: "aal1" as const,
+              mfa_enforced_by_role: false,
+              mfa_required: false,
+              enrollment_required: false,
+              factors: [],
+              remaining_recovery_codes: 0,
+            };
         sendJson(
           res,
           200,
@@ -752,9 +1071,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             email: user.email,
             status: "active",
             is_platform_admin: false,
-            aal: "aal1",
-            mfa_enforced_by_role: false,
-            mfa_required: false,
+            aal: mfaStatus.aal,
+            mfa_enforced_by_role: mfaStatus.mfa_enforced_by_role,
+            mfa_required: mfaStatus.mfa_required,
+            mfa_enrollment_required: mfaStatus.enrollment_required,
             idle_timeout_minutes: 30,
             profile: {
               full_name: doctorCtx.profile?.full_name ?? user.name ?? "",
@@ -788,6 +1108,35 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           requestId,
         );
         return;
+      }
+
+      // Global Doctor Clinical Route AAL2 MFA Guard (applies to every /api/v1/clinics/:slug/doctor/* endpoint)
+      if (deps.mfaRepo && /^\/api\/v1\/clinics\/[^/]+\/doctor(\/|$)/.test(pathname)) {
+        const cookieHeader = getHeader(req, "cookie");
+        const docUser = await deps.auth.getAuthenticatedUser(cookieHeader);
+        if (docUser) {
+          const doctorCtx = await deps.doctorRepo.getDoctorContext(docUser.id);
+          if (doctorCtx.profile?.verification_status === "verified") {
+            const mfaStatus = await deps.mfaRepo.getStatus({
+              userId: docUser.id,
+              isVerifiedDoctor: true,
+              sessionTokenHash: hashSessionCookieToken(cookieHeader),
+              enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+            });
+            if (mfaStatus.mfa_required) {
+              sendProblem(res, {
+                status: 403,
+                code: "MFA_REQUIRED",
+                title: "Two-factor verification required",
+                detail:
+                  "Complete two-factor verification (AAL2) before accessing clinical records.",
+                instance: pathname,
+                requestId,
+              });
+              return;
+            }
+          }
+        }
       }
 
       // GET /api/v1/clinics/:clinicIdOrSlug/doctor/workspace (protected by DOC-01 active clinic lease)
@@ -1952,6 +2301,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof ClinicalDomainError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof MfaError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

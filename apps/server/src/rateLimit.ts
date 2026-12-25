@@ -37,6 +37,11 @@ export const DOCTOR_PATIENT_LOOKUP_RULES: readonly WindowRule[] = [
   { limit: 30, windowSeconds: 3600 },
 ];
 
+export const AUTH_MFA_RULES: readonly WindowRule[] = [
+  { limit: 5, windowSeconds: 60 },
+  { limit: 15, windowSeconds: 900 },
+];
+
 interface BucketEntry {
   count: number;
   expiresAtSec: number;

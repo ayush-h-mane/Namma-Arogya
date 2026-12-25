@@ -60,9 +60,15 @@ export interface AuthTokenResponse {
   expires_in: number | null;
   aal: "aal1" | "aal2";
   mfa_required: boolean;
+  mfa_enrollment_required?: boolean;
   portal_role?: PortalRole | null;
   active_clinic_id: string | null;
   active_clinic_session_version: number;
+  active_clinic_slug?: string | null;
+  newly_enrolled?: boolean;
+  used_recovery_code?: boolean;
+  recovery_codes?: string[];
+  remaining_recovery_codes?: number;
 }
 
 export interface ActiveClinicSwitchResponse {
@@ -653,8 +659,21 @@ export const authApi = {
       aal: "aal1" | "aal2";
       mfa_enforced_by_role: boolean;
       mfa_required: boolean;
+      enrollment_required?: boolean;
+      remaining_recovery_codes?: number;
       factors: Array<{ id: string; factor_type: string; status: string; friendly_name?: string }>;
     }>("/api/v1/auth/mfa/status", { signal }),
+
+  mfaEnroll: (friendly_name?: string) =>
+    apiRequest<{
+      factor_id: string;
+      friendly_name: string;
+      secret_base32: string;
+      otpauth_uri: string;
+    }>("/api/v1/auth/mfa/enroll", {
+      method: "POST",
+      body: friendly_name ? { friendly_name } : {},
+    }),
 
   mfaChallenge: (factor_id: string) =>
     apiRequest<{ challenge_id: string; expires_at: number }>("/api/v1/auth/mfa/challenge", {
@@ -662,10 +681,14 @@ export const authApi = {
       body: { factor_id },
     }),
 
-  mfaVerify: (factor_id: string, challenge_id: string, code: string) =>
+  mfaVerify: (factor_id: string | undefined, challenge_id: string | undefined, code: string) =>
     apiRequest<AuthTokenResponse>("/api/v1/auth/mfa/verify", {
       method: "POST",
-      body: { factor_id, challenge_id, code },
+      body: {
+        ...(factor_id ? { factor_id } : {}),
+        ...(challenge_id ? { challenge_id } : {}),
+        code,
+      },
     }),
 
   me: (signal?: AbortSignal) => apiRequest<AuthMeResponse>("/api/v1/auth/me", { signal }),
