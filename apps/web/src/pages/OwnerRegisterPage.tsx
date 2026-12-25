@@ -2,11 +2,14 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { BrandMark } from "../components/BrandMark";
+import { LanguageToggle } from "../components/LanguageToggle";
+import { PasswordInput } from "../components/PasswordInput";
+import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
 import { ApiProblemError, ownerApi } from "../lib/apiClient";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 
 export function OwnerRegisterPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
 
   const [ownerFullName, setOwnerFullName] = useState("");
@@ -65,27 +68,22 @@ export function OwnerRegisterPage() {
     <main className="cs-auth-layout cs-owner-theme">
       <section className="cs-card cs-register-card">
         <header className="cs-auth-header">
-          <div>
-            <span className="cs-badge">Facility Owner Portal</span>
-            <h1>{t("app.name")}</h1>
-            <p className="cs-muted" style={{ marginBottom: 0 }}>
-              Register your clinic or hospital with its Clinical Establishment / KPME license number.
-            </p>
+          <div className="cs-brand-lockup">
+            <BrandMark />
+            <div>
+              <span className="cs-badge">{t("owner.badge")}</span>
+              <h1>{t("app.name")}</h1>
+              <p className="cs-muted" style={{ marginBottom: 0 }}>
+                Register your clinic or hospital with its Clinical Establishment / KPME license
+                number.
+              </p>
+            </div>
           </div>
-          <label className="cs-lang-picker">
-            <span>{t("app.languageLabel")}</span>
-            <select
-              value={i18n.language}
-              onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-            >
-              <option value="en">English</option>
-              <option value="kn">ಕನ್ನಡ</option>
-            </select>
-          </label>
+          <LanguageToggle />
         </header>
 
         {pendingMessage ? (
-          <div className="cs-form">
+          <div className="cs-form cs-form-animate">
             <h2>Verify your email to open Facility Admin</h2>
             <p className="cs-alert cs-alert-info">{pendingMessage}</p>
             <Link to="/login?portal=owner" className="cs-btn cs-btn-primary cs-link-btn">
@@ -97,52 +95,68 @@ export function OwnerRegisterPage() {
             <h2>Owner &amp; Facility Details</h2>
 
             <div className="cs-grid-2">
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-reg-name">
                 <span>Owner / Medical Director name</span>
                 <input
+                  id="owner-reg-name"
+                  name="owner_full_name"
                   required
                   minLength={2}
+                  autoComplete="name"
                   value={ownerFullName}
                   onChange={(e) => setOwnerFullName(e.target.value)}
                 />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-reg-phone">
                 <span>Owner contact number</span>
                 <input
+                  id="owner-reg-phone"
+                  name="contact_phone"
                   type="tel"
                   required
                   minLength={10}
+                  autoComplete="tel"
                   placeholder="+91 98765 00000"
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value)}
                 />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-reg-email">
                 <span>Owner email address</span>
                 <input
+                  id="owner-reg-email"
+                  name="email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-reg-password">
                 <span>Password (min 12 chars)</span>
-                <input
-                  type="password"
+                <PasswordInput
+                  id="owner-reg-password"
+                  name="password"
                   required
                   minLength={12}
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  showLabel={t("auth.showPassword")}
+                  hideLabel={t("auth.hidePassword")}
                 />
+                <PasswordStrengthHint value={password} />
               </label>
             </div>
 
             <h3 style={{ marginTop: "0.5rem" }}>Licensed Clinic / Hospital</h3>
             <div className="cs-grid-2">
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-fac-name">
                 <span>Facility name</span>
                 <input
+                  id="owner-fac-name"
+                  name="facility_name"
                   required
                   minLength={3}
                   placeholder="e.g., Shanti Multispecialty Clinic"
@@ -150,9 +164,11 @@ export function OwnerRegisterPage() {
                   onChange={(e) => setFacilityName(e.target.value)}
                 />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-fac-type">
                 <span>Facility type</span>
                 <select
+                  id="owner-fac-type"
+                  name="facility_type"
                   value={facilityType}
                   onChange={(e) =>
                     setFacilityType(
@@ -170,9 +186,11 @@ export function OwnerRegisterPage() {
                   <option value="diagnostic_center">Diagnostic Center</option>
                 </select>
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-fac-license">
                 <span>Clinical Establishment / KPME License Number</span>
                 <input
+                  id="owner-fac-license"
+                  name="license_number"
                   required
                   minLength={4}
                   placeholder="e.g., KPME-BLR-2026-00412"
@@ -180,9 +198,11 @@ export function OwnerRegisterPage() {
                   onChange={(e) => setLicenseNumber(e.target.value)}
                 />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-fac-phone">
                 <span>Facility reception phone</span>
                 <input
+                  id="owner-fac-phone"
+                  name="facility_phone"
                   type="tel"
                   required
                   minLength={10}
@@ -191,13 +211,22 @@ export function OwnerRegisterPage() {
                   onChange={(e) => setFacilityPhone(e.target.value)}
                 />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-fac-city">
                 <span>City</span>
-                <input required minLength={2} value={city} onChange={(e) => setCity(e.target.value)} />
+                <input
+                  id="owner-fac-city"
+                  name="city"
+                  required
+                  minLength={2}
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                />
               </label>
-              <label className="cs-field">
+              <label className="cs-field" htmlFor="owner-fac-state">
                 <span>State</span>
                 <input
+                  id="owner-fac-state"
+                  name="state"
                   required
                   minLength={2}
                   value={stateName}
@@ -206,9 +235,11 @@ export function OwnerRegisterPage() {
               </label>
             </div>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="owner-fac-address">
               <span>Facility street address</span>
               <textarea
+                id="owner-fac-address"
+                name="address_line"
                 required
                 minLength={5}
                 rows={2}
@@ -229,7 +260,14 @@ export function OwnerRegisterPage() {
             )}
 
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
-              {submitting ? "Registering facility..." : "Register Clinic / Hospital"}
+              {submitting ? (
+                <>
+                  <span className="cs-spinner" aria-hidden="true" />
+                  Registering facility...
+                </>
+              ) : (
+                "Register Clinic / Hospital"
+              )}
             </button>
 
             <Link to="/login?portal=owner" className="cs-btn cs-btn-link cs-link-btn">

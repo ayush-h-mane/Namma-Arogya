@@ -3,9 +3,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { PortalHeader } from "../components/PortalHeader";
 import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -21,7 +21,7 @@ interface ConflictDetails {
 }
 
 export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -98,41 +98,22 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
 
   return (
     <div className="cs-shell cs-doctor-theme">
-      <header className="cs-topbar">
-        <div className="cs-topbar-brand">
-          <strong>{t("app.name")}</strong>
-          <span className="cs-badge">{t("doctor.badge")}</span>
-        </div>
-        <div className="cs-topbar-actions">
-          <select
-            aria-label={t("app.languageLabel")}
-            value={i18n.language}
-            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="kn">ಕನ್ನಡ</option>
-          </select>
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary"
-            onClick={() => void handleLogout(false)}
-          >
-            {t("auth.signOut")}
-          </button>
-          <button
-            type="button"
-            className="cs-btn cs-btn-danger"
-            onClick={() => void handleLogout(true)}
-          >
-            {t("auth.signOutAll")}
-          </button>
-        </div>
-      </header>
+      <PortalHeader
+        badgeLabel={t("doctor.badge")}
+        subtitle={doctor ? `${doctor.full_name} · ${doctor.registration_number}` : undefined}
+        onSignOut={() => void handleLogout(false)}
+        onSignOutAll={() => void handleLogout(true)}
+      />
 
       <main className="cs-main">
         {meQuery.isLoading ? (
-          <section className="cs-card">
-            <p className="cs-muted">Loading doctor affiliations...</p>
+          <section className="cs-skeleton-card" role="status" aria-live="polite">
+            <div className="cs-skeleton-block" style={{ width: 160, height: 14 }} />
+            <div className="cs-skeleton-block" style={{ width: "56%", height: 28 }} />
+            <div className="cs-skeleton-block" style={{ width: "80%", height: 14 }} />
+            <p className="cs-muted" style={{ margin: "0.25rem 0 0" }}>
+              Loading doctor affiliations...
+            </p>
           </section>
         ) : !meQuery.data?.is_verified_doctor || !doctor ? (
           <section className="cs-card" role="alert" data-testid="doctor-portal-denied">

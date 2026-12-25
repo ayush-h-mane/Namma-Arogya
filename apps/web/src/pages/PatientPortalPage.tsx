@@ -3,7 +3,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { EmptyState } from "../components/EmptyState";
 import { PatientIdQrCard } from "../components/PatientIdQrCard";
+import { PortalHeader } from "../components/PortalHeader";
 import { ApiProblemError, authApi, portalApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
@@ -26,11 +28,12 @@ type PatientTab =
   | "access";
 
 export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<PatientTab>("profile");
+  const [rxSearch, setRxSearch] = useState("");
   const [fullName, setFullName] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
@@ -209,42 +212,26 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
 
   return (
     <div className="cs-shell">
-      <header className="cs-topbar">
-        <div className="cs-topbar-brand">
-          <strong>{t("app.name")}</strong>
-          <span className="cs-badge">{t("portal.badge")}</span>
-          <span className="cs-contour-pill">/portal</span>
-        </div>
-        <div className="cs-topbar-actions">
-          <select
-            aria-label={t("app.languageLabel")}
-            value={i18n.language}
-            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="kn">ಕನ್ನಡ</option>
-          </select>
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary"
-            onClick={() => void handleLogout(false)}
-          >
-            {t("auth.signOut")}
-          </button>
-          <button
-            type="button"
-            className="cs-btn cs-btn-danger"
-            onClick={() => void handleLogout(true)}
-          >
-            {t("auth.signOutAll")}
-          </button>
-        </div>
-      </header>
+      <PortalHeader
+        badgeLabel={t("portal.badge")}
+        subtitle={
+          profileQuery.data
+            ? `${profileQuery.data.full_name} · ${profileQuery.data.namma_arogya_id}`
+            : undefined
+        }
+        onSignOut={() => void handleLogout(false)}
+        onSignOutAll={() => void handleLogout(true)}
+      />
 
       <main className="cs-main">
         {profileQuery.isLoading ? (
-          <section className="cs-card">
-            <p className="cs-muted">{t("portal.loading")}</p>
+          <section className="cs-skeleton-card" role="status" aria-live="polite">
+            <div className="cs-skeleton-block" style={{ width: 160, height: 14 }} />
+            <div className="cs-skeleton-block" style={{ width: "52%", height: 28 }} />
+            <div className="cs-skeleton-block" style={{ width: "78%", height: 14 }} />
+            <p className="cs-muted" style={{ margin: "0.25rem 0 0" }}>
+              {t("portal.loading")}
+            </p>
           </section>
         ) : profileError?.code === "PORTAL_ROLE_MISMATCH" ? (
           <section className="cs-card" role="alert" data-testid="portal-role-mismatch">
@@ -297,7 +284,42 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
 
             {/* Concise Health Summary Banner (OD-04 Deterministic Rollup) */}
             {records && (
-              <section className="cs-card" data-testid="patient-concise-summary">
+              <>
+                <section className="cs-kpi-grid" aria-label="Health record snapshot">
+                  <button
+                    type="button"
+                    className={`cs-kpi-card ${records.summary.active_allergies.length ? "cs-kpi-card-alert" : ""}`}
+                    onClick={() => setActiveTab("history")}
+                  >
+                    <span className="cs-kpi-label">Active Allergies</span>
+                    <span className="cs-kpi-value">{records.summary.active_allergies.length}</span>
+                    <span className="cs-kpi-hint">
+                      {records.summary.active_allergies.length ? "View alerts" : "None recorded"}
+                    </span>
+                  </button>
+                  <button type="button" className="cs-kpi-card" onClick={() => setActiveTab("encounters")}>
+                    <span className="cs-kpi-label">Visits</span>
+                    <span className="cs-kpi-value">{records.encounters.length}</span>
+                    <span className="cs-kpi-hint">Medical &amp; dental</span>
+                  </button>
+                  <button type="button" className="cs-kpi-card" onClick={() => setActiveTab("prescriptions")}>
+                    <span className="cs-kpi-label">Prescriptions</span>
+                    <span className="cs-kpi-value">{records.prescriptions.length}</span>
+                    <span className="cs-kpi-hint">Printable Rx</span>
+                  </button>
+                  <button type="button" className="cs-kpi-card" onClick={() => setActiveTab("reports")}>
+                    <span className="cs-kpi-label">Reports</span>
+                    <span className="cs-kpi-value">{records.reports?.length ?? 0}</span>
+                    <span className="cs-kpi-hint">Verified PDFs</span>
+                  </button>
+                  <button type="button" className="cs-kpi-card" onClick={() => setActiveTab("appointments")}>
+                    <span className="cs-kpi-label">Appointments</span>
+                    <span className="cs-kpi-value">{records.appointments.length}</span>
+                    <span className="cs-kpi-hint">Book or review</span>
+                  </button>
+                </section>
+
+                <section className="cs-card" data-testid="patient-concise-summary">
                 <div className="cs-section-header">
                   <span className="cs-badge">Concise History Summary (Read-Only)</span>
                   <button
@@ -348,6 +370,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   </div>
                 </dl>
               </section>
+              </>
             )}
 
             {/* Patient Portal Navigation Tabs */}
@@ -411,6 +434,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </button>
             </nav>
 
+            <div key={activeTab} className="cs-tab-panel">
             {activeTab === "profile" && (
               <section className="cs-card">
                 <h2>{t("portal.profileTitle")}</h2>
@@ -597,10 +621,34 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               <section className="cs-card" data-testid="patient-prescriptions-list">
                 <h2>Finalized Prescriptions (Read-Only)</h2>
                 {records.prescriptions.length === 0 ? (
-                  <p className="cs-muted">No finalized prescriptions recorded yet.</p>
+                  <EmptyState
+                    title="No finalized prescriptions yet"
+                    description="Prescriptions finalized by your treating doctors will appear here for printing and pharmacy verification."
+                  />
                 ) : (
-                  <div className="cs-record-list">
-                    {records.prescriptions.map((rx) => (
+                  <>
+                    <div className="cs-filter-bar">
+                      <input
+                        type="search"
+                        className="cs-search-input"
+                        aria-label="Filter prescriptions by medicine, doctor, or clinic"
+                        placeholder="Search medicine, doctor, or clinic..."
+                        value={rxSearch}
+                        onChange={(e) => setRxSearch(e.target.value)}
+                      />
+                    </div>
+                    <div className="cs-record-list">
+                      {records.prescriptions
+                        .filter((rx) => {
+                          const q = rxSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            rx.authoring_doctor_name.toLowerCase().includes(q) ||
+                            rx.authoring_clinic_name.toLowerCase().includes(q) ||
+                            rx.items.some((it) => it.medicine_name.toLowerCase().includes(q))
+                          );
+                        })
+                        .map((rx) => (
                       <article key={rx.id} className="cs-record-item">
                         <div className="cs-record-header">
                           <div>
@@ -658,7 +706,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                               {rx.dispense_logs.map((dl) => (
                                 <li key={dl.id} className="cs-member-row">
                                   <div>
-                                    <span className="cs-badge">
+                                    <span className="cs-badge cs-badge-success">
                                       {dl.dispense_status.replace("_", " ")}
                                     </span>{" "}
                                     <strong>{dl.clinic_name}</strong> · {dl.dispensed_by_name}
@@ -682,7 +730,8 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                         )}
                       </article>
                     ))}
-                  </div>
+                    </div>
+                  </>
                 )}
               </section>
             )}
@@ -952,6 +1001,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 )}
               </section>
             )}
+            </div>
 
             <section className="cs-card" data-testid="clinical-readonly-notice">
               <span className="cs-badge cs-badge-warn">Read-Only Policy</span>

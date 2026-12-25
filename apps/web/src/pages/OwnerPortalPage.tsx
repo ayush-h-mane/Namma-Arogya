@@ -3,9 +3,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { EmptyState } from "../components/EmptyState";
+import { PortalHeader } from "../components/PortalHeader";
+import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, ownerApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -14,14 +16,18 @@ interface OwnerPortalPageProps {
 }
 
 type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility";
+type OwnerRoleFilter = "all" | "doctor" | "nurse" | "pharmacist" | "clinic_owner";
 
 export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<OwnerTab>("roster");
+  const [roleFilter, setRoleFilter] = useState<OwnerRoleFilter>("all");
+  const [rosterSearch, setRosterSearch] = useState("");
+  const [copiedLicense, setCopiedLicense] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -201,45 +207,51 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   }
 
   const loadErr = facilitiesQuery.error instanceof ApiProblemError ? facilitiesQuery.error : null;
+  const rosterItems = rosterQuery.data?.items ?? [];
+  const filteredRoster = rosterItems.filter((m) => {
+    if (roleFilter !== "all" && m.role_code !== roleFilter) return false;
+    const q = rosterSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      m.full_name.toLowerCase().includes(q) ||
+      (m.registration_or_license ?? "").toLowerCase().includes(q) ||
+      (m.specialty ?? "").toLowerCase().includes(q)
+    );
+  });
+
+  async function handleCopyLicense(license: string) {
+    if (!navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(license);
+      setCopiedLicense(true);
+      setTimeout(() => setCopiedLicense(false), 2000);
+    } catch {
+      setCopiedLicense(false);
+    }
+  }
 
   return (
     <div className="cs-shell cs-owner-theme">
-      <header className="cs-topbar">
-        <div className="cs-topbar-brand">
-          <strong>{t("app.name")}</strong>
-          <span className="cs-badge">Facility Owner Portal</span>
-          <span className="cs-contour-pill">/owner</span>
-        </div>
-        <div className="cs-topbar-actions">
-          <select
-            aria-label={t("app.languageLabel")}
-            value={i18n.language}
-            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="kn">ಕನ್ನಡ</option>
-          </select>
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary"
-            onClick={() => void handleLogout(false)}
-          >
-            {t("auth.signOut")}
-          </button>
-          <button
-            type="button"
-            className="cs-btn cs-btn-danger"
-            onClick={() => void handleLogout(true)}
-          >
-            {t("auth.signOutAll")}
-          </button>
-        </div>
-      </header>
+      <PortalHeader
+        badgeLabel={t("owner.badge")}
+        subtitle={
+          facilitiesQuery.data
+            ? `${facilitiesQuery.data.owner.full_name} · Zero Patient PHI Access`
+            : undefined
+        }
+        onSignOut={() => void handleLogout(false)}
+        onSignOutAll={() => void handleLogout(true)}
+      />
 
       <main className="cs-main">
         {facilitiesQuery.isLoading ? (
-          <section className="cs-card">
-            <p className="cs-muted">Loading your registered clinics &amp; hospitals...</p>
+          <section className="cs-skeleton-card" role="status" aria-live="polite">
+            <div className="cs-skeleton-block" style={{ width: 170, height: 14 }} />
+            <div className="cs-skeleton-block" style={{ width: "54%", height: 28 }} />
+            <div className="cs-skeleton-block" style={{ width: "80%", height: 14 }} />
+            <p className="cs-muted" style={{ margin: "0.25rem 0 0" }}>
+              Loading your registered clinics &amp; hospitals...
+            </p>
           </section>
         ) : loadErr ? (
           <section className="cs-card" role="alert" data-testid="owner-portal-denied">
@@ -286,8 +298,18 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 <dl className="cs-meta-grid">
                   <div>
                     <dt>Clinical Establishment License</dt>
-                    <dd className="cs-contour-pill">
-                      {activeFacility.license_number ?? "Pending"}
+                    <dd className="cs-contour-pill" style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                      <span>{activeFacility.license_number ?? "Pending"}</span>
+                      {activeFacility.license_number && (
+                        <button
+                          type="button"
+                          className={`cs-btn cs-btn-quiet ${copiedLicense ? "cs-btn-copied" : ""}`}
+                          style={{ minHeight: 26, padding: "0.15rem 0.5rem", fontSize: "0.75rem" }}
+                          onClick={() => void handleCopyLicense(activeFacility.license_number!)}
+                        >
+                          {copiedLicense ? "Copied" : "Copy"}
+                        </button>
+                      )}
                     </dd>
                   </div>
                   <div>
@@ -314,11 +336,11 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
               )}
             </section>
 
-            {feedback && <p className="cs-alert cs-alert-info">{feedback}</p>}
+            {feedback && (
+              <ToastBanner tone="info" message={feedback} onDismiss={() => setFeedback(null)} />
+            )}
             {actionError && (
-              <p className="cs-alert cs-alert-error" role="alert">
-                {actionError}
-              </p>
+              <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
             )}
 
             <nav className="cs-tabs" aria-label="Facility Administration Sections">
@@ -352,6 +374,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
               </button>
             </nav>
 
+            <div key={activeTab} className="cs-tab-panel">
             {activeTab === "roster" && activeFacility && (
               <section className="cs-card" data-testid="owner-roster-section">
                 <h2>Doctors &amp; Staff at {activeFacility.name}</h2>
@@ -362,8 +385,46 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 {rosterQuery.isLoading ? (
                   <p className="cs-muted">Loading staff roster...</p>
                 ) : (
-                  <ul className="cs-member-list">
-                    {(rosterQuery.data?.items ?? []).map((m) => (
+                  <>
+                    <div className="cs-filter-bar">
+                      <div className="cs-filter-chips" role="group" aria-label="Filter roster by role">
+                        {(
+                          [
+                            ["all", `All (${rosterItems.length})`],
+                            ["doctor", "Doctors"],
+                            ["nurse", "Nurses"],
+                            ["pharmacist", "Pharmacists"],
+                            ["clinic_owner", "Owners"],
+                          ] as const
+                        ).map(([roleKey, label]) => (
+                          <button
+                            key={roleKey}
+                            type="button"
+                            className={`cs-chip ${roleFilter === roleKey ? "cs-chip-active" : ""}`}
+                            onClick={() => setRoleFilter(roleKey)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="search"
+                        className="cs-search-input"
+                        aria-label="Search roster by name or license"
+                        placeholder="Filter by name, license, or specialty..."
+                        value={rosterSearch}
+                        onChange={(e) => setRosterSearch(e.target.value)}
+                      />
+                    </div>
+
+                    {filteredRoster.length === 0 ? (
+                      <EmptyState
+                        title="No matching team members"
+                        description="Adjust the role filter or search query to see other facility staff."
+                      />
+                    ) : (
+                      <ul className="cs-member-list">
+                        {filteredRoster.map((m) => (
                       <li key={m.membership_id} className="cs-member-row">
                         <div>
                           <strong>{m.full_name}</strong>{" "}
@@ -413,7 +474,9 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                         )}
                       </li>
                     ))}
-                  </ul>
+                      </ul>
+                    )}
+                  </>
                 )}
               </section>
             )}
@@ -690,6 +753,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 </form>
               </section>
             )}
+            </div>
           </>
         ) : null}
 

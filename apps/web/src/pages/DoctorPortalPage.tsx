@@ -3,6 +3,10 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
+import { EmptyState } from "../components/EmptyState";
+import { PortalHeader } from "../components/PortalHeader";
+import { ToastBanner } from "../components/ToastBanner";
+import { VitalsCards } from "../components/VitalsCards";
 import {
   ApiProblemError,
   authApi,
@@ -11,7 +15,6 @@ import {
   type DoctorPatientHeader,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 import { printHealthSummarySheet, printPrescriptionSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
@@ -23,7 +26,7 @@ interface DoctorPortalPageProps {
 type DoctorTab = "timeline" | "encounter" | "history" | "reports" | "appointments" | "nursing";
 
 export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { clinicSlug = "" } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -447,21 +450,14 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
 
   return (
     <div className="cs-shell cs-doctor-theme">
-      <header className="cs-topbar">
-        <div className="cs-topbar-brand">
-          <strong>{t("app.name")}</strong>
-          <span className="cs-badge">{t("doctor.badge")}</span>
-          <span className="cs-contour-pill">/c/{clinicSlug}/doctor</span>
-        </div>
-        <div className="cs-topbar-actions">
-          <select
-            aria-label={t("app.languageLabel")}
-            value={i18n.language}
-            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="kn">ಕನ್ನಡ</option>
-          </select>
+      <PortalHeader
+        badgeLabel={t("doctor.badge")}
+        subtitle={
+          workspaceQuery.data
+            ? `${workspaceQuery.data.doctor.full_name} · ${workspaceQuery.data.active_session.clinic_name}`
+            : `Clinic: ${clinicSlug}`
+        }
+        extraActions={
           <button
             type="button"
             className="cs-btn cs-btn-secondary"
@@ -470,27 +466,20 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
           >
             {endSessionMutation.isPending ? t("doctor.endingShift") : t("doctor.endActiveShift")}
           </button>
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary"
-            onClick={() => void handleLogout(false)}
-          >
-            {t("auth.signOut")}
-          </button>
-          <button
-            type="button"
-            className="cs-btn cs-btn-danger"
-            onClick={() => void handleLogout(true)}
-          >
-            {t("auth.signOutAll")}
-          </button>
-        </div>
-      </header>
+        }
+        onSignOut={() => void handleLogout(false)}
+        onSignOutAll={() => void handleLogout(true)}
+      />
 
       <main className="cs-main">
         {workspaceQuery.isLoading ? (
-          <section className="cs-card">
-            <p className="cs-muted">Verifying active clinic session...</p>
+          <section className="cs-skeleton-card" role="status" aria-live="polite">
+            <div className="cs-skeleton-block" style={{ width: 170, height: 14 }} />
+            <div className="cs-skeleton-block" style={{ width: "54%", height: 28 }} />
+            <div className="cs-skeleton-block" style={{ width: "78%", height: 14 }} />
+            <p className="cs-muted" style={{ margin: "0.25rem 0 0" }}>
+              Verifying active clinic session...
+            </p>
           </section>
         ) : wsError ? (
           <section className="cs-card" role="alert">
@@ -545,7 +534,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
             <section className="cs-card" data-testid="doctor-patient-lookup">
               <h2>{t("doctor.lookupTitle")}</h2>
               <p className="cs-muted">{t("doctor.lookupSubtitle")}</p>
-              <form onSubmit={handleLookupSubmit} className="cs-inline-form">
+              <form onSubmit={handleLookupSubmit} className="cs-inline-form cs-lookup-bar">
                 <input
                   aria-label="Namma Arogya Patient ID"
                   name="namma_arogya_id"
@@ -695,14 +684,22 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                 </dl>
 
                 {actionMessage && (
-                  <p className="cs-alert cs-alert-info" style={{ marginTop: "0.85rem" }}>
-                    {actionMessage}
-                  </p>
+                  <div style={{ marginTop: "0.85rem" }}>
+                    <ToastBanner
+                      tone="info"
+                      message={actionMessage}
+                      onDismiss={() => setActionMessage(null)}
+                    />
+                  </div>
                 )}
                 {actionError && (
-                  <p className="cs-alert cs-alert-error" role="alert" style={{ marginTop: "0.85rem" }}>
-                    {actionError}
-                  </p>
+                  <div style={{ marginTop: "0.85rem" }}>
+                    <ToastBanner
+                      tone="error"
+                      message={actionError}
+                      onDismiss={() => setActionError(null)}
+                    />
+                  </div>
                 )}
 
                 <div className="cs-tabs" style={{ marginTop: "1rem" }}>
@@ -811,6 +808,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                       </div>
                     </dl>
 
+                    <div key={activeTab} className="cs-tab-panel">
                     {activeTab === "timeline" && (
                       <div style={{ marginTop: "1.25rem" }}>
                         <h3>{t("doctor.longitudinalTitle")}</h3>
@@ -1589,26 +1587,17 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                         <h4 style={{ marginTop: "1.25rem" }}>
                           Nurse-Recorded Vitals ({nurseObsQuery.data?.vitals.length ?? 0})
                         </h4>
-                        <div className="cs-record-list">
-                          {(nurseObsQuery.data?.vitals ?? []).map((v) => (
-                            <article key={v.id} className="cs-record-item">
-                              <div className="cs-record-header">
-                                <strong>{v.clinic_name}</strong>
-                                <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
-                                  {new Date(v.recorded_at).toLocaleString()} · {v.recorded_by_nurse_name}
-                                </span>
-                              </div>
-                              <div style={{ fontSize: "0.9rem" }}>
-                                {v.bp_systolic && v.bp_diastolic ? `BP ${v.bp_systolic}/${v.bp_diastolic} mmHg · ` : ""}
-                                {v.pulse_bpm ? `Pulse ${v.pulse_bpm} bpm · ` : ""}
-                                {v.temperature_c ? `Temp ${v.temperature_c}°C · ` : ""}
-                                {v.spo2_percent ? `SpO2 ${v.spo2_percent}% · ` : ""}
-                                {v.weight_kg ? `Weight ${v.weight_kg} kg` : ""}
-                              </div>
-                              {v.observation_note && <p className="cs-muted">{v.observation_note}</p>}
-                            </article>
-                          ))}
-                        </div>
+                        {(nurseObsQuery.data?.vitals.length ?? 0) === 0 ? (
+                          <EmptyState
+                            title="No nurse vitals recorded yet"
+                            description="Vitals recorded by clinic nurses for this patient appear here in real time."
+                          />
+                        ) : (
+                          <VitalsCards
+                            observations={nurseObsQuery.data?.vitals ?? []}
+                            showPatientHeader={false}
+                          />
+                        )}
 
                         <h4 style={{ marginTop: "1.25rem" }}>
                           Assigned Clinic Care Tasks ({nurseObsQuery.data?.tasks.length ?? 0})
@@ -1632,6 +1621,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                         </div>
                       </div>
                     )}
+                    </div>
                   </>
                 ) : null}
               </section>

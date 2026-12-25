@@ -3,9 +3,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { EmptyState } from "../components/EmptyState";
+import { PortalHeader } from "../components/PortalHeader";
+import { ToastBanner } from "../components/ToastBanner";
+import { VitalsCards } from "../components/VitalsCards";
 import { ApiProblemError, authApi, nurseApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -14,14 +17,16 @@ interface NursePortalPageProps {
 }
 
 type NurseTab = "tasks" | "vitals";
+type NurseTaskFilter = "all" | "pending" | "urgent" | "completed";
 
 export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<NurseTab>("tasks");
+  const [taskFilter, setTaskFilter] = useState<NurseTaskFilter>("all");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -144,45 +149,39 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
   }
 
   const wsError = workspaceQuery.error instanceof ApiProblemError ? workspaceQuery.error : null;
+  const allTasks = workspaceQuery.data?.tasks ?? [];
+  const pendingCount = allTasks.filter((tk) => tk.status === "pending").length;
+  const inProgressCount = allTasks.filter((tk) => tk.status === "in_progress").length;
+  const completedCount = allTasks.filter((tk) => tk.status === "completed").length;
+  const filteredTasks = allTasks.filter((tk) => {
+    if (taskFilter === "pending") return tk.status === "pending" || tk.status === "in_progress";
+    if (taskFilter === "urgent") return tk.priority === "urgent" && tk.status !== "completed";
+    if (taskFilter === "completed") return tk.status === "completed";
+    return true;
+  });
 
   return (
     <div className="cs-shell cs-nurse-theme">
-      <header className="cs-topbar">
-        <div className="cs-topbar-brand">
-          <strong>{t("app.name")}</strong>
-          <span className="cs-badge">Nurse Portal</span>
-          <span className="cs-contour-pill">/nurse</span>
-        </div>
-        <div className="cs-topbar-actions">
-          <select
-            aria-label={t("app.languageLabel")}
-            value={i18n.language}
-            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="kn">ಕನ್ನಡ</option>
-          </select>
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary"
-            onClick={() => void handleLogout(false)}
-          >
-            {t("auth.signOut")}
-          </button>
-          <button
-            type="button"
-            className="cs-btn cs-btn-danger"
-            onClick={() => void handleLogout(true)}
-          >
-            {t("auth.signOutAll")}
-          </button>
-        </div>
-      </header>
+      <PortalHeader
+        badgeLabel={t("nurse.badge")}
+        subtitle={
+          workspaceQuery.data
+            ? `${workspaceQuery.data.nurse.full_name}${workspaceQuery.data.nurse.license_number ? ` · ${workspaceQuery.data.nurse.license_number}` : ""}`
+            : undefined
+        }
+        onSignOut={() => void handleLogout(false)}
+        onSignOutAll={() => void handleLogout(true)}
+      />
 
       <main className="cs-main">
         {workspaceQuery.isLoading ? (
-          <section className="cs-card">
-            <p className="cs-muted">Loading nursing station &amp; assigned tasks...</p>
+          <section className="cs-skeleton-card" role="status" aria-live="polite">
+            <div className="cs-skeleton-block" style={{ width: 180, height: 16 }} />
+            <div className="cs-skeleton-block" style={{ width: "55%", height: 26 }} />
+            <div className="cs-skeleton-block" style={{ width: "85%", height: 14 }} />
+            <p className="cs-muted" style={{ margin: "0.25rem 0 0" }}>
+              Loading nursing station &amp; assigned tasks...
+            </p>
           </section>
         ) : wsError ? (
           <section className="cs-card" role="alert" data-testid="nurse-portal-denied">
@@ -232,11 +231,34 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
               </div>
             </section>
 
-            {feedback && <p className="cs-alert cs-alert-info">{feedback}</p>}
+            <section className="cs-kpi-grid" aria-label="Nursing shift summary">
+              <button type="button" className="cs-kpi-card" onClick={() => { setActiveTab("tasks"); setTaskFilter("pending"); }}>
+                <span className="cs-kpi-label">Pending Tasks</span>
+                <span className="cs-kpi-value">{pendingCount}</span>
+                <span className="cs-kpi-hint">Awaiting action</span>
+              </button>
+              <button type="button" className="cs-kpi-card" onClick={() => { setActiveTab("tasks"); setTaskFilter("pending"); }}>
+                <span className="cs-kpi-label">In Progress</span>
+                <span className="cs-kpi-value">{inProgressCount}</span>
+                <span className="cs-kpi-hint">Active bedside</span>
+              </button>
+              <button type="button" className="cs-kpi-card" onClick={() => { setActiveTab("tasks"); setTaskFilter("completed"); }}>
+                <span className="cs-kpi-label">Completed</span>
+                <span className="cs-kpi-value">{completedCount}</span>
+                <span className="cs-kpi-hint">Synced to chart</span>
+              </button>
+              <button type="button" className="cs-kpi-card" onClick={() => setActiveTab("vitals")}>
+                <span className="cs-kpi-label">Vitals Logged</span>
+                <span className="cs-kpi-value">{workspaceQuery.data.recent_vitals.length}</span>
+                <span className="cs-kpi-hint">Immutable records</span>
+              </button>
+            </section>
+
+            {feedback && (
+              <ToastBanner tone="info" message={feedback} onDismiss={() => setFeedback(null)} />
+            )}
             {actionError && (
-              <p className="cs-alert cs-alert-error" role="alert">
-                {actionError}
-              </p>
+              <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
             )}
 
             <nav className="cs-tabs" aria-label="Nurse Portal Sections">
@@ -257,13 +279,43 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
             </nav>
 
             {activeTab === "tasks" && (
-              <section className="cs-card" data-testid="nurse-task-queue">
+              <section key="nurse-tasks" className="cs-card cs-tab-panel" data-testid="nurse-task-queue">
                 <h2>Doctor-Assigned Care Task Queue</h2>
-                {workspaceQuery.data.tasks.length === 0 ? (
-                  <p className="cs-muted">No care tasks assigned for this clinic yet.</p>
+                {allTasks.length > 0 && (
+                  <div className="cs-filter-bar">
+                    <div className="cs-filter-chips" role="group" aria-label="Filter care tasks">
+                      {(
+                        [
+                          ["all", `All (${allTasks.length})`],
+                          ["pending", `Open (${pendingCount + inProgressCount})`],
+                          ["urgent", "Urgent"],
+                          ["completed", `Completed (${completedCount})`],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`cs-chip ${taskFilter === key ? "cs-chip-active" : ""}`}
+                          onClick={() => setTaskFilter(key)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {filteredTasks.length === 0 ? (
+                  <EmptyState
+                    title={allTasks.length === 0 ? "No care tasks assigned yet" : "No matching care tasks"}
+                    description={
+                      allTasks.length === 0
+                        ? "Care tasks assigned by treating doctors at this clinic will appear here."
+                        : "Try switching the task filter chip above to view all tasks."
+                    }
+                  />
                 ) : (
                   <div className="cs-record-list">
-                    {workspaceQuery.data.tasks.map((task) => (
+                    {filteredTasks.map((task) => (
                       <article key={task.id} className="cs-record-item">
                         <div className="cs-record-header">
                           <div>
@@ -379,7 +431,7 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
             )}
 
             {activeTab === "vitals" && (
-              <section className="cs-card" data-testid="nurse-vitals-section">
+              <section key="nurse-vitals" className="cs-card cs-tab-panel" data-testid="nurse-vitals-section">
                 <h2>Record Patient Vitals &amp; Care Observation</h2>
                 <p className="cs-muted">
                   Vitals observations are append-only and immediately visible to the treating doctor
@@ -496,33 +548,12 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
 
                 <h3 style={{ marginTop: "1.5rem" }}>Recent Clinic Vitals Log</h3>
                 {workspaceQuery.data.recent_vitals.length === 0 ? (
-                  <p className="cs-muted">No vitals recorded at this clinic yet.</p>
+                  <EmptyState
+                    title="No vitals recorded yet"
+                    description="Use the form above to record immutable blood pressure, pulse, temperature, SpO2, or weight."
+                  />
                 ) : (
-                  <div className="cs-record-list">
-                    {workspaceQuery.data.recent_vitals.map((v) => (
-                      <article key={v.id} className="cs-record-item">
-                        <div className="cs-record-header">
-                          <strong>
-                            {v.patient_name}{" "}
-                            <span className="cs-contour-pill">{v.patient_namma_arogya_id}</span>
-                          </strong>
-                          <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
-                            {new Date(v.recorded_at).toLocaleString()} · {v.recorded_by_nurse_name}
-                          </span>
-                        </div>
-                        <div className="cs-muted" style={{ fontSize: "0.88rem" }}>
-                          {v.bp_systolic && v.bp_diastolic ? `BP ${v.bp_systolic}/${v.bp_diastolic} mmHg · ` : ""}
-                          {v.pulse_bpm ? `Pulse ${v.pulse_bpm} bpm · ` : ""}
-                          {v.temperature_c ? `Temp ${v.temperature_c}°C · ` : ""}
-                          {v.spo2_percent ? `SpO2 ${v.spo2_percent}% · ` : ""}
-                          {v.weight_kg ? `Weight ${v.weight_kg} kg` : ""}
-                        </div>
-                        {v.observation_note && (
-                          <p style={{ margin: "0.35rem 0 0" }}>{v.observation_note}</p>
-                        )}
-                      </article>
-                    ))}
-                  </div>
+                  <VitalsCards observations={workspaceQuery.data.recent_vitals} />
                 )}
               </section>
             )}

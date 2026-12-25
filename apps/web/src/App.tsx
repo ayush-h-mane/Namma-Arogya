@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useMemo } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
+import { PortalSkeleton } from "./components/PortalSkeleton";
 import { SecurityGate } from "./components/SecurityGate";
 import { registerApiSecurityHook } from "./lib/apiClient";
 import { createNammaArogyaQueryClient } from "./lib/queryClient";
@@ -46,7 +47,7 @@ const WorkspaceShellPage = lazy(() =>
 );
 
 function RouteLoadingFallback() {
-  return <div className="cs-loading-shell">Loading Namma Arogya...</div>;
+  return <PortalSkeleton label="Loading Namma Arogya..." />;
 }
 
 function AppRoutes() {

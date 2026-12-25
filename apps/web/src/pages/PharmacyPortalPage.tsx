@@ -3,6 +3,10 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { EmptyState } from "../components/EmptyState";
+import { PortalHeader } from "../components/PortalHeader";
+import { PortalSkeleton } from "../components/PortalSkeleton";
+import { ToastBanner } from "../components/ToastBanner";
 import {
   ApiProblemError,
   authApi,
@@ -11,7 +15,6 @@ import {
   type PharmacyPrescription,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -20,7 +23,7 @@ interface PharmacyPortalPageProps {
 }
 
 export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -108,12 +111,12 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
     },
   });
 
-  async function handleSignOut() {
+  async function handleSignOut(redirectPortal = false) {
     await authApi.logout().catch(() => undefined);
     clearAuthMemory();
     queryClient.clear();
     securityChannel.broadcast("LOGOUT");
-    navigate("/login?portal=pharmacist", { replace: true });
+    navigate(redirectPortal ? "/login?portal=pharmacist" : "/login", { replace: true });
   }
 
   function handleLookupSubmit(e: FormEvent) {
@@ -145,7 +148,12 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
   }
 
   if (wsQuery.isLoading) {
-    return <main className="cs-loading-shell cs-pharmacy-theme">Loading Pharmacy Portal...</main>;
+    return (
+      <PortalSkeleton
+        themeClass="cs-pharmacy-theme"
+        label="Loading Pharmacy Portal..."
+      />
+    );
   }
 
   if (wsQuery.isError) {
@@ -156,10 +164,10 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
     return (
       <main className="cs-auth-layout cs-pharmacy-theme">
         <section className="cs-card cs-auth-card">
-          <span className="cs-badge">Pharmacy Portal</span>
+          <span className="cs-badge">{t("pharmacy.badge")}</span>
           <h2>Pharmacist Access Required</h2>
           <p className="cs-muted">{detail}</p>
-          <button type="button" className="cs-btn cs-btn-primary" onClick={() => void handleSignOut()}>
+          <button type="button" className="cs-btn cs-btn-primary" onClick={() => void handleSignOut(true)}>
             Return to Sign In
           </button>
         </section>
@@ -171,25 +179,11 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
 
   return (
     <div className="cs-shell cs-pharmacy-theme">
-      <header className="cs-topbar">
-        <div className="cs-brand-lockup">
-          <span className="cs-brand-mark" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-            </svg>
-          </span>
-          <div>
-            <strong>{t("app.name")}</strong>
-            <div className="cs-muted" style={{ fontSize: "0.78rem", margin: 0 }}>
-              {ws.pharmacist.full_name}
-              {ws.pharmacist.license_number ? ` · Lic: ${ws.pharmacist.license_number}` : ""}
-            </div>
-          </div>
-          <span className="cs-badge">Pharmacy Portal</span>
-        </div>
-
-        <div className="cs-topbar-actions">
-          {ws.clinics.length > 1 && (
+      <PortalHeader
+        badgeLabel={t("pharmacy.badge")}
+        subtitle={`${ws.pharmacist.full_name}${ws.pharmacist.license_number ? ` · Lic: ${ws.pharmacist.license_number}` : ""}`}
+        extraActions={
+          ws.clinics.length > 1 ? (
             <select
               aria-label="Select facility"
               value={activeClinicId}
@@ -204,20 +198,10 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
                 </option>
               ))}
             </select>
-          )}
-          <select
-            aria-label={t("app.languageLabel")}
-            value={i18n.language}
-            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="kn">ಕನ್ನಡ</option>
-          </select>
-          <button type="button" className="cs-btn cs-btn-secondary" onClick={() => void handleSignOut()}>
-            {t("auth.signOut")}
-          </button>
-        </div>
-      </header>
+          ) : undefined
+        }
+        onSignOut={() => void handleSignOut()}
+      />
 
       <main className="cs-main">
         <section className="cs-card" style={{ marginBottom: "1rem" }}>
@@ -253,21 +237,21 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
           </button>
         </nav>
 
-        {actionMsg && <p className="cs-alert cs-alert-info">{actionMsg}</p>}
+        {actionMsg && (
+          <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
+        )}
         {actionErr && (
-          <p className="cs-alert cs-alert-error" role="alert">
-            {actionErr}
-          </p>
+          <ToastBanner tone="error" message={actionErr} onDismiss={() => setActionErr(null)} />
         )}
 
         {activeTab === "lookup" && (
-          <section className="cs-card">
+          <section key="pharmacy-lookup" className="cs-card cs-tab-panel">
             <h2>Look Up Finalized Prescriptions by Patient ID</h2>
             <p className="cs-muted">
               Enter the patient&apos;s Namma Arogya ID (e.g., <code>NA-XXXX-XXXX-C</code>). Every
               lookup is rate-limited and recorded in the immutable audit log.
             </p>
-            <form onSubmit={handleLookupSubmit} className="cs-inline-form">
+            <form onSubmit={handleLookupSubmit} className="cs-inline-form cs-lookup-bar">
               <input
                 type="text"
                 required
@@ -314,12 +298,19 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
                         <div className="cs-record-header">
                           <div>
                             <span className="cs-badge">{rx.status.toUpperCase()}</span>
-                            {rx.dispense_logs.length > 0 && (
+                            {rx.dispense_logs.length > 0 ? (
                               <span
-                                className="cs-badge"
+                                className="cs-badge cs-badge-success"
                                 style={{ marginLeft: "0.4rem" }}
                               >
                                 {rx.dispense_logs[0]!.dispense_status.replace("_", " ").toUpperCase()}
+                              </span>
+                            ) : (
+                              <span
+                                className="cs-badge cs-badge-warn"
+                                style={{ marginLeft: "0.4rem" }}
+                              >
+                                {t("pharmacy.readyToDispense")}
                               </span>
                             )}
                             <div className="cs-muted" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
@@ -488,13 +479,16 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
         )}
 
         {activeTab === "history" && (
-          <section className="cs-card">
+          <section key="pharmacy-history" className="cs-card cs-tab-panel">
             <h2>Recent Audited Dispensing Log</h2>
             <p className="cs-muted">
               Append-only pharmacy dispensing records for your assigned facility.
             </p>
             {ws.recent_dispenses.length === 0 ? (
-              <p className="cs-muted">No prescriptions have been dispensed at this facility yet.</p>
+              <EmptyState
+                title="No prescriptions dispensed yet"
+                description="Audited dispense records for your assigned facility will appear here once recorded."
+              />
             ) : (
               <ul className="cs-member-list">
                 {ws.recent_dispenses.map((dl) => (

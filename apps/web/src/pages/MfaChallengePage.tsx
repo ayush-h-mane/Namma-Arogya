@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { BrandMark } from "../components/BrandMark";
+import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 
@@ -138,16 +140,26 @@ export function MfaChallengePage() {
     navigate("/login?portal=doctor", { replace: true });
   }
 
+  if (loading) {
+    return (
+      <PortalSkeleton
+        themeClass="cs-doctor-theme"
+        label="Checking two-factor verification status..."
+      />
+    );
+  }
+
   return (
     <main className="cs-auth-layout cs-doctor-theme">
       <section className="cs-card cs-auth-card" data-testid="doctor-mfa-card">
-        <span className="cs-badge">{t("doctor.badge")} · AAL2</span>
+        <div className="cs-brand-lockup" style={{ marginBottom: "0.75rem" }}>
+          <BrandMark />
+          <span className="cs-badge">{t("doctor.badge")} · AAL2</span>
+        </div>
         <h1>{hasVerifiedFactor ? t("auth.mfaTitle") : "Set up Authenticator App (2FA)"}</h1>
 
-        {loading ? (
-          <p className="cs-muted">Checking two-factor verification status...</p>
-        ) : recoveryCodes ? (
-          <div className="cs-form" data-testid="mfa-recovery-codes">
+        {recoveryCodes ? (
+          <div className="cs-form cs-form-animate" data-testid="mfa-recovery-codes">
             <p className="cs-alert cs-alert-info">
               Two-factor authentication is now active on your doctor account. Save these 8 one-time
               recovery codes in a secure offline location — they are shown only once.
@@ -216,9 +228,11 @@ export function MfaChallengePage() {
               </p>
             )}
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="mfa-code">
               <span>{t("auth.mfaCode")}</span>
               <input
+                id="mfa-code"
+                name="code"
                 type="text"
                 inputMode="text"
                 autoComplete="one-time-code"
@@ -238,7 +252,14 @@ export function MfaChallengePage() {
             )}
 
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
-              {t("auth.verifyMfa")}
+              {submitting ? (
+                <>
+                  <span className="cs-spinner" aria-hidden="true" />
+                  {t("auth.verifyMfa")}
+                </>
+              ) : (
+                t("auth.verifyMfa")
+              )}
             </button>
             <button
               type="button"
