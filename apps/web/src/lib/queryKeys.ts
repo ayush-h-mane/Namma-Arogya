@@ -34,11 +34,17 @@ export const queryKeys = {
       ["doctor", "workspace", clinicSlug, "appointments"] as const,
     longitudinalRecord: (clinicSlug: string, patientId: string) =>
       ["doctor", "workspace", clinicSlug, "patient", patientId, "longitudinal"] as const,
+    nurseObservations: (clinicSlug: string, patientId: string) =>
+      ["doctor", "workspace", clinicSlug, "patient", patientId, "nurse-observations"] as const,
   },
   owner: {
     all: () => ["owner"] as const,
     facilities: () => ["owner", "facilities"] as const,
     staff: (clinicId: string) => ["owner", "facilities", clinicId, "staff"] as const,
+  },
+  nurse: {
+    all: () => ["nurse"] as const,
+    workspace: (clinicId?: string) => ["nurse", "workspace", clinicId ?? "all"] as const,
   },
   platform: {
     all: () => ["platform"] as const,

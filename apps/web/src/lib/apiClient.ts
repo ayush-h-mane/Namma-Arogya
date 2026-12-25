@@ -50,7 +50,7 @@ export class ApiProblemError extends Error {
   }
 }
 
-export type PortalRole = "patient" | "doctor" | "owner";
+export type PortalRole = "patient" | "doctor" | "owner" | "nurse";
 
 export interface AuthTokenResponse {
   session_active?: boolean;
@@ -949,6 +949,103 @@ export const ownerApi = {
     ),
 };
 
+export interface NurseProfile {
+  user_id: string;
+  full_name: string;
+  staff_role: "nurse";
+  license_number: string | null;
+  verification_status: string;
+}
+
+export interface NurseClinicMembership {
+  membership_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_slug: string;
+  city: string;
+}
+
+export interface NurseCareTask {
+  id: string;
+  clinic_id: string;
+  clinic_name: string;
+  patient_id: string;
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  assigned_by_doctor_user_id: string;
+  assigned_by_doctor_name: string;
+  title: string;
+  task_type: "vitals" | "medication_admin" | "dressing" | "sample_collection" | "observation" | "follow_up";
+  priority: "routine" | "urgent";
+  instructions: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+  completed_by_nurse_name: string | null;
+  completion_notes: string;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface PatientVitalsObservation {
+  id: string;
+  clinic_id: string;
+  clinic_name: string;
+  patient_id: string;
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  recorded_by_nurse_user_id: string;
+  recorded_by_nurse_name: string;
+  task_id: string | null;
+  bp_systolic: number | null;
+  bp_diastolic: number | null;
+  pulse_bpm: number | null;
+  temperature_c: number | null;
+  spo2_percent: number | null;
+  weight_kg: number | null;
+  observation_note: string;
+  recorded_at: string;
+}
+
+export interface NurseWorkspaceResponse {
+  nurse: NurseProfile;
+  clinics: NurseClinicMembership[];
+  tasks: NurseCareTask[];
+  recent_vitals: PatientVitalsObservation[];
+}
+
+export const nurseApi = {
+  getWorkspace: (clinicId?: string, signal?: AbortSignal) =>
+    apiRequest<NurseWorkspaceResponse>(
+      `/api/v1/nurse/workspace${clinicId ? `?clinic_id=${encodeURIComponent(clinicId)}` : ""}`,
+      { signal },
+    ),
+
+  updateTaskStatus: (
+    taskId: string,
+    payload: { status: "in_progress" | "completed" | "cancelled"; completion_notes: string },
+  ) =>
+    apiRequest<NurseCareTask>(`/api/v1/nurse/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  recordVitals: (payload: {
+    clinic_id: string;
+    namma_arogya_id: string;
+    task_id?: string | null;
+    bp_systolic?: number | null;
+    bp_diastolic?: number | null;
+    pulse_bpm?: number | null;
+    temperature_c?: number | null;
+    spo2_percent?: number | null;
+    weight_kg?: number | null;
+    observation_note: string;
+  }) =>
+    apiRequest<PatientVitalsObservation>("/api/v1/nurse/vitals", {
+      method: "POST",
+      body: payload,
+    }),
+};
+
 export const doctorApi = {
   startClinicSession: (payload: { clinic_id?: string; clinic_slug?: string }) =>
     apiRequest<{ status: string; active_session: DoctorActiveClinicSession }>(
@@ -1117,5 +1214,26 @@ export const doctorApi = {
     apiRequest<ClinicalReport>(
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/reports/${encodeURIComponent(reportId)}/retract`,
       { method: "POST", body: { reason } },
+    ),
+
+  assignNurseTask: (
+    clinicSlugOrId: string,
+    patientId: string,
+    payload: {
+      title: string;
+      task_type: "vitals" | "medication_admin" | "dressing" | "sample_collection" | "observation" | "follow_up";
+      priority: "routine" | "urgent";
+      instructions: string;
+    },
+  ) =>
+    apiRequest<NurseCareTask>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/nurse-tasks`,
+      { method: "POST", body: payload },
+    ),
+
+  getPatientNurseObservations: (clinicSlugOrId: string, patientId: string, signal?: AbortSignal) =>
+    apiRequest<{ tasks: NurseCareTask[]; vitals: PatientVitalsObservation[] }>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/nurse-observations`,
+      { signal },
     ),
 };

@@ -135,7 +135,7 @@ export const LoginSchema = z
       .max(254)
       .transform((v) => v.toLowerCase()),
     password: z.string().min(1).max(128),
-    portal_role: z.enum(["patient", "doctor", "owner"]).optional(),
+    portal_role: z.enum(["patient", "doctor", "owner", "nurse"]).optional(),
   })
   .strict();
 
@@ -589,6 +589,66 @@ export const UpdateOwnerMemberStatusSchema = z
     status: z.enum(["active", "suspended", "revoked"]),
   })
   .strict();
+
+export const AssignNurseTaskSchema = z
+  .object({
+    title: z
+      .string()
+      .min(3)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Task title", 3, ctx)),
+    task_type: z
+      .enum(["vitals", "medication_admin", "dressing", "sample_collection", "observation", "follow_up"])
+      .default("vitals"),
+    priority: z.enum(["routine", "urgent"]).default("routine"),
+    instructions: z
+      .string()
+      .max(1000)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const UpdateNurseTaskStatusSchema = z
+  .object({
+    status: z.enum(["in_progress", "completed", "cancelled"]),
+    completion_notes: z
+      .string()
+      .max(1000)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const RecordNurseVitalsSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select your assigned clinic."),
+    namma_arogya_id: z.string().trim().min(5).max(32),
+    task_id: z.string().uuid().nullable().optional(),
+    bp_systolic: z.number().int().min(40).max(300).nullable().optional(),
+    bp_diastolic: z.number().int().min(20).max(200).nullable().optional(),
+    pulse_bpm: z.number().int().min(25).max(250).nullable().optional(),
+    temperature_c: z.number().min(30).max(45).nullable().optional(),
+    spo2_percent: z.number().int().min(50).max(100).nullable().optional(),
+    weight_kg: z.number().min(0.5).max(400).nullable().optional(),
+    observation_note: z
+      .string()
+      .max(1000)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict()
+  .refine(
+    (d) =>
+      d.bp_systolic != null ||
+      d.bp_diastolic != null ||
+      d.pulse_bpm != null ||
+      d.temperature_c != null ||
+      d.spo2_percent != null ||
+      d.weight_kg != null ||
+      d.observation_note.length > 0,
+    { message: "Record at least one vital measurement or care observation note." },
+  );
 
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",

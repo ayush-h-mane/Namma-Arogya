@@ -27,6 +27,10 @@
   --na-owner-hover: #374536;
   --na-owner-soft: #eff3ee;
   --na-owner-border: #cdd7cc;
+  --na-nurse-accent: #5b4656;
+  --na-nurse-hover: #483644;
+  --na-nurse-soft: #f4eff3;
+  --na-nurse-border: #daccd6;
   --na-success: #216347;
   --na-success-bg: #ecf6f1;
   --na-warn: #7c4f16;
@@ -54,6 +58,13 @@
   --na-accent-hover: var(--na-owner-hover);
   --na-accent-soft: var(--na-owner-soft);
   --na-accent-border: var(--na-owner-border);
+}
+
+.cs-nurse-theme {
+  --na-accent: var(--na-nurse-accent);
+  --na-accent-hover: var(--na-nurse-hover);
+  --na-accent-soft: var(--na-nurse-soft);
+  --na-accent-border: var(--na-nurse-border);
 }
 
 * {
@@ -137,7 +148,7 @@ a {
 
 .cs-role-chooser-card {
   width: 100%;
-  max-width: 880px;
+  max-width: 760px;
   box-shadow: var(--na-shadow);
 }
 
@@ -224,7 +235,7 @@ a {
 
 .cs-role-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
 }
 
@@ -257,6 +268,10 @@ a {
   border-color: var(--na-owner-accent);
 }
 
+.cs-role-card-nurse:hover {
+  border-color: var(--na-nurse-accent);
+}
+
 .cs-role-icon {
   width: 40px;
   height: 40px;
@@ -279,6 +294,12 @@ a {
   background: var(--na-owner-soft);
   color: var(--na-owner-accent);
   border-color: var(--na-owner-border);
+}
+
+.cs-role-card-nurse .cs-role-icon {
+  background: var(--na-nurse-soft);
+  color: var(--na-nurse-accent);
+  border-color: var(--na-nurse-border);
 }
 
 .cs-role-title {
@@ -308,6 +329,10 @@ a {
 
 .cs-role-card-owner .cs-role-cta {
   color: var(--na-owner-accent);
+}
+
+.cs-role-card-nurse .cs-role-cta {
+  color: var(--na-nurse-accent);
 }
 
 .cs-back-row {
