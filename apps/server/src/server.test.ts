@@ -56,6 +56,12 @@ import {
   normalizeNammaArogyaPatientId,
 } from "./patientId.js";
 import {
+  BookingError,
+  type BookingRepository,
+  type DirectoryClinicDTO,
+  type DoctorQueueAppointmentDTO,
+} from "./bookingRepository.js";
+import {
   MfaError,
   type MfaEnrollOutcomeDTO,
   type MfaRepository,
@@ -1579,6 +1585,171 @@ class InMemoryMfaRepository implements MfaRepository {
   }
 }
 
+class InMemoryBookingRepository implements BookingRepository {
+  appointments: DoctorQueueAppointmentDTO[] = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+  ) {}
+
+  async listParticipatingClinics(): Promise<DirectoryClinicDTO[]> {
+    const map = new Map<string, DirectoryClinicDTO>();
+    for (const [docId, profile] of this.doctorRepo.profiles.entries()) {
+      if (profile.verification_status !== "verified") continue;
+      for (const m of this.doctorRepo.memberships.get(docId) ?? []) {
+        if (m.clinic_status !== "active" || m.membership_status !== "active") continue;
+        let entry = map.get(m.clinic_id);
+        if (!entry) {
+          entry = {
+            clinic_id: m.clinic_id,
+            clinic_slug: m.clinic_slug,
+            clinic_code: m.clinic_code,
+            clinic_name: m.clinic_name,
+            city: m.city,
+            state: m.state,
+            doctors: [],
+          };
+          map.set(m.clinic_id, entry);
+        }
+        entry.doctors.push({
+          doctor_user_id: docId,
+          full_name: profile.full_name,
+          registration_number: profile.registration_number,
+          discipline: profile.discipline,
+          specialty: profile.specialty,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  async bookPatientAppointment(params: {
+    patientUserId: string;
+    clinicId: string;
+    doctorUserId: string;
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+    visitType: "consultation" | "follow_up" | "dental_procedure" | "review";
+    notes: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<AppointmentDTO & { booked_by_role: "patient" }> {
+    const patient = this.patientRepo.byUserId.get(params.patientUserId);
+    if (!patient) {
+      throw new BookingError(404, "PATIENT_PROFILE_NOT_FOUND", "Not found", "No patient profile.");
+    }
+    const startMs = new Date(params.scheduledStartAt).getTime();
+    const endMs = new Date(params.scheduledEndAt).getTime();
+    if (startMs < Date.now() - 60_000) {
+      throw new BookingError(422, "APPOINTMENT_IN_PAST", "In past", "Must be in future.");
+    }
+    const doc = this.doctorRepo.profiles.get(params.doctorUserId);
+    const mem = (this.doctorRepo.memberships.get(params.doctorUserId) ?? []).find(
+      (m) => m.clinic_id === params.clinicId && m.membership_status === "active",
+    );
+    if (!doc || doc.verification_status !== "verified" || !mem) {
+      throw new BookingError(404, "DOCTOR_OR_CLINIC_NOT_AVAILABLE", "Unavailable", "Not available.");
+    }
+    const conflict = this.appointments.some(
+      (a) =>
+        a.doctor_user_id === params.doctorUserId &&
+        a.status === "scheduled" &&
+        new Date(a.scheduled_start_at).getTime() < endMs &&
+        new Date(a.scheduled_end_at).getTime() > startMs,
+    );
+    if (conflict) {
+      throw new BookingError(409, "APPOINTMENT_SLOT_CONFLICT", "Slot conflict", "Slot already booked.");
+    }
+    const appt: DoctorQueueAppointmentDTO = {
+      id: randomUUID(),
+      patient_id: patient.patient_id,
+      patient_name: patient.full_name,
+      patient_namma_arogya_id: patient.namma_arogya_id,
+      clinic_id: params.clinicId,
+      clinic_name: mem.clinic_name,
+      clinic_city: mem.city,
+      doctor_user_id: params.doctorUserId,
+      doctor_name: doc.full_name,
+      doctor_specialty: doc.specialty,
+      encounter_id: null,
+      scheduled_start_at: params.scheduledStartAt,
+      scheduled_end_at: params.scheduledEndAt,
+      visit_type: params.visitType,
+      status: "scheduled",
+      notes: params.notes,
+      booked_by_role: "patient",
+      cancellation_reason: null,
+      created_at: new Date().toISOString(),
+    };
+    this.appointments.push(appt);
+    return { ...appt, booked_by_role: "patient" };
+  }
+
+  async cancelPatientAppointment(params: {
+    patientUserId: string;
+    appointmentId: string;
+    reason?: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<AppointmentDTO> {
+    const patient = this.patientRepo.byUserId.get(params.patientUserId);
+    const idx = this.appointments.findIndex(
+      (a) => a.id === params.appointmentId && a.patient_id === patient?.patient_id,
+    );
+    if (idx < 0) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "Not found", "Not found.");
+    const cur = this.appointments[idx]!;
+    if (cur.status !== "scheduled") {
+      throw new BookingError(409, "APPOINTMENT_NOT_CANCELLABLE", "Conflict", "Cannot cancel.");
+    }
+    const updated: DoctorQueueAppointmentDTO = {
+      ...cur,
+      status: "cancelled",
+      cancellation_reason: params.reason ?? "Cancelled by patient",
+    };
+    this.appointments[idx] = updated;
+    return updated;
+  }
+
+  async listDoctorClinicQueue(params: {
+    doctorUserId: string;
+    clinicId: string;
+  }): Promise<DoctorQueueAppointmentDTO[]> {
+    return this.appointments.filter(
+      (a) => a.doctor_user_id === params.doctorUserId && a.clinic_id === params.clinicId,
+    );
+  }
+
+  async updateDoctorAppointmentStatus(params: {
+    doctorUserId: string;
+    clinicId: string;
+    appointmentId: string;
+    status: "completed" | "cancelled";
+    reason?: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<DoctorQueueAppointmentDTO> {
+    const idx = this.appointments.findIndex(
+      (a) =>
+        a.id === params.appointmentId &&
+        a.doctor_user_id === params.doctorUserId &&
+        a.clinic_id === params.clinicId,
+    );
+    if (idx < 0) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "Not found", "Not found.");
+    const cur = this.appointments[idx]!;
+    if (cur.status !== "scheduled") {
+      throw new BookingError(409, "APPOINTMENT_ALREADY_FINAL", "Conflict", "Already finalized.");
+    }
+    const updated: DoctorQueueAppointmentDTO = {
+      ...cur,
+      status: params.status,
+      cancellation_reason: params.status === "cancelled" ? (params.reason ?? "Cancelled by doctor") : null,
+    };
+    this.appointments[idx] = updated;
+    return updated;
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -1590,6 +1761,7 @@ async function startTestServer(options?: {
   const longitudinalRepo = new InMemoryLongitudinalRepository(repo, doctorRepo);
   const clinicalRepo = new InMemoryClinicalRepository(repo, doctorRepo, longitudinalRepo);
   const reportRepo = new InMemoryReportRepository(repo, doctorRepo, longitudinalRepo, clinicalRepo);
+  const bookingRepo = new InMemoryBookingRepository(repo, doctorRepo);
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -1599,6 +1771,7 @@ async function startTestServer(options?: {
     longitudinalRepo,
     clinicalRepo,
     reportRepo,
+    bookingRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -1619,6 +1792,7 @@ async function startTestServer(options?: {
     longitudinalRepo,
     clinicalRepo,
     reportRepo,
+    bookingRepo,
     mfaRepo,
   };
 }
@@ -3020,5 +3194,198 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
       }
     }
     expect(saw429).toBe(true);
+  });
+
+  it("supports Track C (V2 Phase 1): participating clinic directory, patient self-booking with conflict protection, cancellation & doctor clinic queue", async () => {
+    const { baseUrl, auth, doctorRepo } = await startTestServer();
+
+    const pat1Reg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Booking Patient One",
+        email: "book1@nammaarogya.example.com",
+        contact_number: "+919876541111",
+        permanent_address: "101 MG Road, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const pat1Cookie = (pat1Reg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const pat2Reg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Booking Patient Two",
+        email: "book2@nammaarogya.example.com",
+        contact_number: "+919876542222",
+        permanent_address: "102 MG Road, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const pat2Cookie = (pat2Reg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const docSignup = await auth.signUpWithEmail({
+      email: "dr.booking@nammaarogya.example.com",
+      password: "DoctorPassword!2026",
+      fullName: "Dr. Booking Queue",
+    });
+    const clinicId = randomUUID();
+    doctorRepo.seedDoctor(
+      {
+        user_id: docSignup.user.id,
+        full_name: "Dr. Booking Queue",
+        registration_number: "KMC-BOOK-01",
+        discipline: "medical",
+        specialty: "Family Medicine",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicId,
+          clinic_slug: "malleshwaram-clinic",
+          clinic_code: "NA-MAL-01",
+          clinic_name: "Malleshwaram Family Clinic",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    // 1. Patient browses participating clinics directory
+    const dirResp = await fetch(`${baseUrl}/api/v1/portal/clinics`, {
+      headers: { cookie: pat1Cookie },
+    });
+    expect(dirResp.status).toBe(200);
+    const dirBody = (await dirResp.json()) as { items: DirectoryClinicDTO[] };
+    expect(dirBody.items).toHaveLength(1);
+    expect(dirBody.items[0]!.doctors[0]!.full_name).toBe("Dr. Booking Queue");
+
+    // 2. Patient 1 books a future 30-min slot -> 201
+    const startIso = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const endIso = new Date(Date.now() + 2.5 * 3600_000).toISOString();
+    const book1 = await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pat1Cookie },
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        doctor_user_id: docSignup.user.id,
+        scheduled_start_at: startIso,
+        scheduled_end_at: endIso,
+        visit_type: "consultation",
+        notes: "Annual health check",
+      }),
+    });
+    expect(book1.status).toBe(201);
+    const appt1 = (await book1.json()) as AppointmentDTO;
+
+    // 3. Patient 2 tries overlapping slot with same doctor -> 409 APPOINTMENT_SLOT_CONFLICT
+    const conflictResp = await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pat2Cookie },
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        doctor_user_id: docSignup.user.id,
+        scheduled_start_at: startIso,
+        scheduled_end_at: endIso,
+        visit_type: "consultation",
+        notes: "Overlapping attempt",
+      }),
+    });
+    expect(conflictResp.status).toBe(409);
+    expect(((await conflictResp.json()) as { code: string }).code).toBe("APPOINTMENT_SLOT_CONFLICT");
+
+    // 4. Doctor signs in, starts shift, sees patient-booked appointment in clinic queue, and marks completed
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.booking@nammaarogya.example.com",
+        password: "DoctorPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_id: clinicId }),
+    });
+
+    // Doctor cannot call patient booking API -> 403 PORTAL_ROLE_MISMATCH
+    const docHitBooking = await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        doctor_user_id: docSignup.user.id,
+        scheduled_start_at: startIso,
+        scheduled_end_at: endIso,
+        visit_type: "consultation",
+        notes: "Forbidden",
+      }),
+    });
+    expect(docHitBooking.status).toBe(403);
+
+    const queueResp = await fetch(`${baseUrl}/api/v1/clinics/malleshwaram-clinic/doctor/appointments`, {
+      headers: { cookie: docCookie },
+    });
+    expect(queueResp.status).toBe(200);
+    const queue = (await queueResp.json()) as { items: DoctorQueueAppointmentDTO[] };
+    expect(queue.items).toHaveLength(1);
+    expect(queue.items[0]!.booked_by_role).toBe("patient");
+
+    const completeResp = await fetch(
+      `${baseUrl}/api/v1/clinics/malleshwaram-clinic/doctor/appointments/${appt1.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({ status: "completed" }),
+      },
+    );
+    expect(completeResp.status).toBe(200);
+    expect(((await completeResp.json()) as { status: string }).status).toBe("completed");
+
+    // 5. Patient 2 books a later slot and cancels it cleanly -> 200
+    const start2 = new Date(Date.now() + 4 * 3600_000).toISOString();
+    const end2 = new Date(Date.now() + 4.5 * 3600_000).toISOString();
+    const book2 = await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pat2Cookie },
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        doctor_user_id: docSignup.user.id,
+        scheduled_start_at: start2,
+        scheduled_end_at: end2,
+        visit_type: "follow_up",
+        notes: "Follow-up",
+      }),
+    });
+    expect(book2.status).toBe(201);
+    const appt2 = (await book2.json()) as AppointmentDTO;
+
+    const cancel2 = await fetch(`${baseUrl}/api/v1/portal/appointments/${appt2.id}/cancel`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pat2Cookie },
+      body: JSON.stringify({ reason: "Rescheduling for next week" }),
+    });
+    expect(cancel2.status).toBe(200);
+    expect(((await cancel2.json()) as { status: string }).status).toBe("cancelled");
+
+    // 6. Clinician-authored clinical records remain strictly read-only for patients (403)
+    const patMutateRx = await fetch(`${baseUrl}/api/v1/portal/prescriptions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pat1Cookie },
+      body: JSON.stringify({ notes: "Illegal" }),
+    });
+    expect(patMutateRx.status).toBe(403);
   });
 });
