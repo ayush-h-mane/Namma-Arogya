@@ -31,12 +31,11 @@ Namma Arogya is a bilingual (**English / ಕನ್ನಡ**) longitudinal healthc
 migrations/                  # Additive PostgreSQL 17 SQL migrations (Amplify Gen 3 managed DB, LF enforced)
 apps/
   server/                    # Node.js 24 TypeScript API (@aws-amplifygen3/adapter-nodejs, pg, Zod, S3 SDK)
-    scripts/                 # Operator CLI for provisioning synthetic clinics & verified doctors
+    scripts/                 # Operator CLI for provisioning synthetic clinics, verified doctors & demo data
   web/                       # React 19 + Vite + TypeScript zero-PHI bilingual SPA (en/kn), Vitest suite
-  api/                       # Legacy Python FastAPI/Supabase reference (excluded via .amplifyignore)
 docs/                        # Namma Arogya V1 requirements & architecture gap analysis
 amplify.jsonc                # AWS Amplify Gen 3 app, auth, build & SPA route configuration
-.github/workflows/ci.yml     # Automated CI (security scan, typecheck, Vitest, Amplify build)
+.github/workflows/ci.yml     # Automated CI (LF migration check, security scan, typecheck, Vitest, Amplify build)
 ```
 
 ---

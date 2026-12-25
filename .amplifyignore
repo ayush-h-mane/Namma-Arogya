@@ -1,11 +1,9 @@
-# Exclude legacy Python/Supabase API, planning docs, infra, and secrets from Amplify Gen 3 uploads
+# Exclude planning docs, CI, Git metadata, presentation files, and secrets from Amplify Gen 3 uploads
 /*.pdf
 /*.pptx
 /*.docx
 /*.png
-apps/api/
 docs/
-infra/
 .github/
 .git/
 .secrets/
@@ -14,11 +12,6 @@ amplify.local.json
 **/.env
 **/.env.*
 !**/.env.example
-**/.venv/
-**/__pycache__/
-**/*.db
-**/*.db-wal
-**/*.db-shm
 **/node_modules/
 apps/web/dist/
 apps/server/dist/
