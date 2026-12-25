@@ -2517,4 +2517,129 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
     );
     expect(dlAfterRetract.status).toBe(404);
   });
+
+  it("enforces strict Patient vs Doctor portal role isolation on login and portal APIs", async () => {
+    const { baseUrl, auth, doctorRepo } = await startTestServer();
+
+    // Register synthetic patient
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Strict Portal Patient",
+        email: "strict.patient@nammaarogya.example.com",
+        contact_number: "+919876540001",
+        permanent_address: "100 Calm Street, Bengaluru 560001",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    expect(patReg.status).toBe(201);
+    const patCookie = (patReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    // Seed verified doctor
+    const docSignup = await auth.signUpWithEmail({
+      email: "strict.doctor@nammaarogya.example.com",
+      password: "DoctorPassword!2026",
+      fullName: "Dr. Strict Portal",
+    });
+    const clinicId = randomUUID();
+    doctorRepo.seedDoctor(
+      {
+        user_id: docSignup.user.id,
+        full_name: "Dr. Strict Portal",
+        registration_number: "KMC-STRICT-001",
+        discipline: "medical",
+        specialty: "General Medicine",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicId,
+          clinic_slug: "calm-clinic",
+          clinic_code: "NA-CALM-01",
+          clinic_name: "Calm Care Clinic",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    // 1. Patient trying to log into Doctor portal -> 403 PORTAL_ROLE_MISMATCH + session revoked
+    const patAsDoc = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "strict.patient@nammaarogya.example.com",
+        password: "SyntheticPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    expect(patAsDoc.status).toBe(403);
+    const patAsDocBody = (await patAsDoc.json()) as { code: string };
+    expect(patAsDocBody.code).toBe("PORTAL_ROLE_MISMATCH");
+    expect(patAsDoc.headers.get("set-cookie") ?? "").toContain("Max-Age=0");
+
+    // 2. Doctor trying to log into Patient portal -> 403 PORTAL_ROLE_MISMATCH + session revoked
+    const docAsPat = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "strict.doctor@nammaarogya.example.com",
+        password: "DoctorPassword!2026",
+        portal_role: "patient",
+      }),
+    });
+    expect(docAsPat.status).toBe(403);
+    const docAsPatBody = (await docAsPat.json()) as { code: string };
+    expect(docAsPatBody.code).toBe("PORTAL_ROLE_MISMATCH");
+    expect(docAsPat.headers.get("set-cookie") ?? "").toContain("Max-Age=0");
+
+    // 3. Matching portal logins succeed cleanly with explicit portal_role
+    const patLoginOk = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "strict.patient@nammaarogya.example.com",
+        password: "SyntheticPassword!2026",
+        portal_role: "patient",
+      }),
+    });
+    expect(patLoginOk.status).toBe(200);
+    expect(((await patLoginOk.json()) as { portal_role: string }).portal_role).toBe("patient");
+
+    const docLoginOk = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "strict.doctor@nammaarogya.example.com",
+        password: "DoctorPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    expect(docLoginOk.status).toBe(200);
+    const docCookie = (docLoginOk.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(((await docLoginOk.json()) as { portal_role: string }).portal_role).toBe("doctor");
+
+    // 4. Authenticated doctor calling /api/v1/portal/* is rejected with 403 PORTAL_ROLE_MISMATCH
+    const docHitPortal = await fetch(`${baseUrl}/api/v1/portal/profile`, {
+      headers: { cookie: docCookie },
+    });
+    expect(docHitPortal.status).toBe(403);
+    expect(((await docHitPortal.json()) as { code: string }).code).toBe("PORTAL_ROLE_MISMATCH");
+
+    // 5. Authenticated patient calling doctor endpoints is rejected with 403 DOCTOR_NOT_VERIFIED
+    const patHitDoctor = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: patCookie },
+      body: JSON.stringify({ clinic_id: clinicId }),
+    });
+    expect(patHitDoctor.status).toBe(403);
+    expect(((await patHitDoctor.json()) as { code: string }).code).toBe("DOCTOR_NOT_VERIFIED");
+  });
 });

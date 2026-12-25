@@ -3,9 +3,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { PatientIdQrCard } from "../components/PatientIdQrCard";
 import { ApiProblemError, authApi, portalApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import { printHealthSummarySheet, printPrescriptionSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -186,16 +188,34 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
           <section className="cs-card">
             <p className="cs-muted">{t("portal.loading")}</p>
           </section>
+        ) : profileError?.code === "PORTAL_ROLE_MISMATCH" ? (
+          <section className="cs-card" role="alert" data-testid="portal-role-mismatch">
+            <h2>{t("portal.noProfileTitle")}</h2>
+            <p className="cs-alert cs-alert-error">{profileError.detail}</p>
+            <div className="cs-topbar-actions" style={{ marginTop: "1rem" }}>
+              <button
+                type="button"
+                className="cs-btn cs-btn-primary"
+                onClick={() => void handleLogout(false)}
+              >
+                {t("auth.signOut")}
+              </button>
+            </div>
+          </section>
         ) : profileError?.code === "PATIENT_PROFILE_NOT_FOUND" ? (
           <section className="cs-card">
             <h2>{t("portal.noProfileTitle")}</h2>
             <p className="cs-muted">{t("portal.noProfileBody")}</p>
             <div className="cs-topbar-actions">
-              <Link to="/register" className="cs-btn cs-btn-primary cs-link-btn">
+              <button
+                type="button"
+                className="cs-btn cs-btn-primary"
+                onClick={() => void handleLogout(false)}
+              >
+                {t("auth.signOut")}
+              </button>
+              <Link to="/register" className="cs-btn cs-btn-secondary cs-link-btn">
                 {t("register.title")}
-              </Link>
-              <Link to="/login" className="cs-btn cs-btn-secondary cs-link-btn">
-                {t("auth.backToSignIn")}
               </Link>
             </div>
           </section>
@@ -210,31 +230,34 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
           </section>
         ) : profileQuery.data ? (
           <>
-            <section className="cs-card cs-patient-id-card" aria-label="Namma Arogya Patient ID">
-              <div className="cs-patient-id-header">
-                <div>
-                  <span className="cs-badge">{t("portal.patientIdTitle")}</span>
-                  <h1 className="cs-patient-id-value" data-testid="portal-namma-arogya-id">
-                    {profileQuery.data.namma_arogya_id}
-                  </h1>
-                </div>
-                <button
-                  type="button"
-                  className="cs-btn cs-btn-secondary"
-                  onClick={() => void handleCopyId()}
-                >
-                  {copied ? t("portal.copiedId") : t("portal.copyId")}
-                </button>
-              </div>
-              <p className="cs-muted">{t("portal.patientIdHint")}</p>
-            </section>
+            <PatientIdQrCard
+              patientId={profileQuery.data.namma_arogya_id}
+              fullName={profileQuery.data.full_name}
+              copied={copied}
+              onCopy={() => void handleCopyId()}
+            />
 
             {/* Concise Health Summary Banner (OD-04 Deterministic Rollup) */}
             {records && (
               <section className="cs-card" data-testid="patient-concise-summary">
-                <span className="cs-badge">Concise History Summary (Read-Only)</span>
+                <div className="cs-section-header">
+                  <span className="cs-badge">Concise History Summary (Read-Only)</span>
+                  <button
+                    type="button"
+                    className="cs-btn cs-btn-quiet"
+                    onClick={() =>
+                      printHealthSummarySheet({
+                        patient: profileQuery.data!,
+                        summary: records.summary,
+                        prescriptions: records.prescriptions,
+                      })
+                    }
+                  >
+                    {t("portal.printSummary")}
+                  </button>
+                </div>
                 <dl className="cs-meta-grid">
-                  <div>
+                  <div className={records.summary.active_allergies.length ? "cs-meta-allergy" : ""}>
                     <dt>Active Allergies</dt>
                     <dd>
                       {records.summary.active_allergies.length
@@ -521,34 +544,53 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   <div className="cs-record-list">
                     {records.prescriptions.map((rx) => (
                       <article key={rx.id} className="cs-record-item">
-                        <span className="cs-badge">{rx.status.toUpperCase()}</span>
-                        <div className="cs-muted" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
-                          {rx.authoring_doctor_name} ({rx.authoring_doctor_specialty}) ·{" "}
-                          {rx.authoring_clinic_name}, {rx.authoring_clinic_city}
+                        <div className="cs-record-header">
+                          <div>
+                            <span className="cs-badge">{rx.status.toUpperCase()}</span>
+                            <div className="cs-muted" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
+                              {rx.authoring_doctor_name} ({rx.authoring_doctor_specialty}) ·{" "}
+                              {rx.authoring_clinic_name}, {rx.authoring_clinic_city}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-quiet"
+                            onClick={() =>
+                              printPrescriptionSheet({
+                                prescription: rx,
+                                patientName: profileQuery.data!.full_name,
+                                patientId: profileQuery.data!.namma_arogya_id,
+                              })
+                            }
+                          >
+                            {t("portal.printPrescription")}
+                          </button>
                         </div>
                         {rx.notes && <p>{rx.notes}</p>}
-                        <table className="cs-rx-table">
-                          <thead>
-                            <tr>
-                              <th>Medicine</th>
-                              <th>Dosage</th>
-                              <th>Frequency</th>
-                              <th>Duration</th>
-                              <th>Instructions</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {rx.items.map((it) => (
-                              <tr key={it.id}>
-                                <td>{it.medicine_name}</td>
-                                <td>{it.dosage}</td>
-                                <td>{it.frequency}</td>
-                                <td>{it.duration}</td>
-                                <td>{it.instructions || "—"}</td>
+                        <div className="cs-table-wrap">
+                          <table className="cs-rx-table">
+                            <thead>
+                              <tr>
+                                <th>Medicine</th>
+                                <th>Dosage</th>
+                                <th>Frequency</th>
+                                <th>Duration</th>
+                                <th>Instructions</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody>
+                              {rx.items.map((it) => (
+                                <tr key={it.id}>
+                                  <td>{it.medicine_name}</td>
+                                  <td>{it.dosage}</td>
+                                  <td>{it.frequency}</td>
+                                  <td>{it.duration}</td>
+                                  <td>{it.instructions || "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </article>
                     ))}
                   </div>

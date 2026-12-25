@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { Suspense, lazy, useEffect, useMemo } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
 import { SecurityGate } from "./components/SecurityGate";
@@ -8,14 +8,34 @@ import { createNammaArogyaQueryClient } from "./lib/queryClient";
 import { queryKeys } from "./lib/queryKeys";
 import { createReconnectManager } from "./lib/reconnectManager";
 import { createSecurityChannelController } from "./lib/securityChannel";
-import { DoctorClinicSelectPage } from "./pages/DoctorClinicSelectPage";
-import { DoctorPortalPage } from "./pages/DoctorPortalPage";
 import { LoginPage } from "./pages/LoginPage";
-import { MfaChallengePage } from "./pages/MfaChallengePage";
-import { PatientPortalPage } from "./pages/PatientPortalPage";
-import { PatientRegisterPage } from "./pages/PatientRegisterPage";
-import { ResetPasswordPage } from "./pages/ResetPasswordPage";
-import { WorkspaceShellPage } from "./pages/WorkspaceShellPage";
+
+// Route-based code splitting (Track B): keeps initial role-chooser/login bundle lean & mobile-fast
+const PatientRegisterPage = lazy(() =>
+  import("./pages/PatientRegisterPage").then((m) => ({ default: m.PatientRegisterPage })),
+);
+const PatientPortalPage = lazy(() =>
+  import("./pages/PatientPortalPage").then((m) => ({ default: m.PatientPortalPage })),
+);
+const DoctorClinicSelectPage = lazy(() =>
+  import("./pages/DoctorClinicSelectPage").then((m) => ({ default: m.DoctorClinicSelectPage })),
+);
+const DoctorPortalPage = lazy(() =>
+  import("./pages/DoctorPortalPage").then((m) => ({ default: m.DoctorPortalPage })),
+);
+const MfaChallengePage = lazy(() =>
+  import("./pages/MfaChallengePage").then((m) => ({ default: m.MfaChallengePage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import("./pages/ResetPasswordPage").then((m) => ({ default: m.ResetPasswordPage })),
+);
+const WorkspaceShellPage = lazy(() =>
+  import("./pages/WorkspaceShellPage").then((m) => ({ default: m.WorkspaceShellPage })),
+);
+
+function RouteLoadingFallback() {
+  return <div className="cs-loading-shell">Loading Namma Arogya...</div>;
+}
 
 function AppRoutes() {
   const navigate = useNavigate();
@@ -53,30 +73,32 @@ function AppRoutes() {
         controller={securityChannel}
         onReturnToSignIn={() => navigate("/login", { replace: true })}
       >
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<PatientRegisterPage />} />
-          <Route path="/auth/mfa" element={<MfaChallengePage />} />
-          <Route path="/auth/reset-callback" element={<ResetPasswordPage />} />
-          {/* Doctor Portal V1 clinic-shift selection & active-clinic workspace (DOC-01) */}
-          <Route
-            path="/doctor/select-clinic"
-            element={<DoctorClinicSelectPage securityChannel={securityChannel} />}
-          />
-          <Route
-            path="/c/:clinicSlug/*"
-            element={<DoctorPortalPage securityChannel={securityChannel} />}
-          />
-          <Route
-            path="/portal/*"
-            element={<PatientPortalPage securityChannel={securityChannel} />}
-          />
-          <Route
-            path="/platform/*"
-            element={<WorkspaceShellPage contour="platform" securityChannel={securityChannel} />}
-          />
-          <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<PatientRegisterPage />} />
+            <Route path="/auth/mfa" element={<MfaChallengePage />} />
+            <Route path="/auth/reset-callback" element={<ResetPasswordPage />} />
+            {/* Doctor Portal V1 clinic-shift selection & active-clinic workspace (DOC-01) */}
+            <Route
+              path="/doctor/select-clinic"
+              element={<DoctorClinicSelectPage securityChannel={securityChannel} />}
+            />
+            <Route
+              path="/c/:clinicSlug/*"
+              element={<DoctorPortalPage securityChannel={securityChannel} />}
+            />
+            <Route
+              path="/portal/*"
+              element={<PatientPortalPage securityChannel={securityChannel} />}
+            />
+            <Route
+              path="/platform/*"
+              element={<WorkspaceShellPage contour="platform" securityChannel={securityChannel} />}
+            />
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        </Suspense>
       </SecurityGate>
     </QueryClientProvider>
   );
