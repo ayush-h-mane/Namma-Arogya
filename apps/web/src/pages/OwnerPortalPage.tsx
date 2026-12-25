@@ -1,0 +1,700 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+
+import { ApiProblemError, authApi, ownerApi } from "../lib/apiClient";
+import { clearAuthMemory } from "../lib/authMemory";
+import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import { queryKeys } from "../lib/queryKeys";
+import type { SecurityChannelController } from "../lib/securityChannel";
+
+interface OwnerPortalPageProps {
+  securityChannel: SecurityChannelController;
+}
+
+type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility";
+
+export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [selectedClinicId, setSelectedClinicId] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<OwnerTab>("roster");
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Doctor onboarding state
+  const [docName, setDocName] = useState("");
+  const [docEmail, setDocEmail] = useState("");
+  const [docPassword, setDocPassword] = useState("");
+  const [docRegNo, setDocRegNo] = useState("");
+  const [docDiscipline, setDocDiscipline] = useState<"medical" | "dental">("medical");
+  const [docSpecialty, setDocSpecialty] = useState("General Medicine");
+
+  // Staff onboarding state (Nurse, Pharmacist, Clinic Admin, Receptionist)
+  const [staffName, setStaffName] = useState("");
+  const [staffEmail, setStaffEmail] = useState("");
+  const [staffPassword, setStaffPassword] = useState("");
+  const [staffRole, setStaffRole] = useState<"nurse" | "pharmacist" | "clinic_admin" | "receptionist">(
+    "nurse",
+  );
+  const [staffLicense, setStaffLicense] = useState("");
+
+  // Additional branch state
+  const [facName, setFacName] = useState("");
+  const [facType, setFacType] = useState<
+    "clinic" | "hospital" | "dental_clinic" | "diagnostic_center"
+  >("clinic");
+  const [facLicense, setFacLicense] = useState("");
+  const [facCity, setFacCity] = useState("Bengaluru");
+  const [facState, setFacState] = useState("Karnataka");
+  const [facAddress, setFacAddress] = useState("");
+  const [facPhone, setFacPhone] = useState("");
+
+  const facilitiesQuery = useQuery({
+    queryKey: queryKeys.owner.facilities(),
+    queryFn: ({ signal }) => ownerApi.listFacilities(signal),
+    retry: false,
+  });
+
+  useEffect(() => {
+    const first = facilitiesQuery.data?.items[0];
+    if (first && !selectedClinicId) {
+      setSelectedClinicId(first.clinic_id);
+    }
+  }, [facilitiesQuery.data, selectedClinicId]);
+
+  const activeFacility =
+    facilitiesQuery.data?.items.find((f) => f.clinic_id === selectedClinicId) ??
+    facilitiesQuery.data?.items[0] ??
+    null;
+
+  const rosterQuery = useQuery({
+    queryKey: queryKeys.owner.staff(activeFacility?.clinic_id ?? ""),
+    queryFn: ({ signal }) => ownerApi.listStaff(activeFacility!.clinic_id, signal),
+    enabled: Boolean(activeFacility?.clinic_id),
+    retry: false,
+  });
+
+  const refreshFacilityData = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.owner.facilities() });
+    if (activeFacility?.clinic_id) {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.owner.staff(activeFacility.clinic_id),
+      });
+    }
+  };
+
+  const onboardDoctorMutation = useMutation({
+    mutationFn: () =>
+      ownerApi.onboardDoctor(activeFacility!.clinic_id, {
+        full_name: docName.trim(),
+        email: docEmail.trim(),
+        initial_password: docPassword,
+        registration_number: docRegNo.trim(),
+        discipline: docDiscipline,
+        specialty: docSpecialty.trim(),
+      }),
+    onSuccess: (member) => {
+      setActionError(null);
+      setFeedback(
+        `Verified doctor ${member.full_name} (${member.registration_or_license}) onboarded to ${activeFacility?.name}.`,
+      );
+      setDocName("");
+      setDocEmail("");
+      setDocPassword("");
+      setDocRegNo("");
+      setActiveTab("roster");
+      refreshFacilityData();
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to onboard doctor.");
+    },
+  });
+
+  const onboardStaffMutation = useMutation({
+    mutationFn: () =>
+      ownerApi.onboardStaff(activeFacility!.clinic_id, {
+        full_name: staffName.trim(),
+        email: staffEmail.trim(),
+        initial_password: staffPassword,
+        staff_role: staffRole,
+        ...(staffLicense.trim() ? { license_number: staffLicense.trim() } : {}),
+      }),
+    onSuccess: (member) => {
+      setActionError(null);
+      setFeedback(`${member.full_name} onboarded as ${member.role_code.replace("_", " ")}.`);
+      setStaffName("");
+      setStaffEmail("");
+      setStaffPassword("");
+      setStaffLicense("");
+      setActiveTab("roster");
+      refreshFacilityData();
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to onboard staff member.");
+    },
+  });
+
+  const addFacilityMutation = useMutation({
+    mutationFn: () =>
+      ownerApi.createFacility({
+        facility_name: facName.trim(),
+        facility_type: facType,
+        license_number: facLicense.trim(),
+        city: facCity.trim(),
+        state: facState.trim(),
+        address_line: facAddress.trim(),
+        facility_phone: facPhone.trim(),
+      }),
+    onSuccess: (created) => {
+      setActionError(null);
+      setFeedback(`Registered branch ${created.name} (${created.license_number}).`);
+      setSelectedClinicId(created.clinic_id);
+      setFacName("");
+      setFacLicense("");
+      setFacAddress("");
+      setFacPhone("");
+      setActiveTab("roster");
+      refreshFacilityData();
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to add facility branch.");
+    },
+  });
+
+  const updateMemberMutation = useMutation({
+    mutationFn: (payload: { membershipId: string; status: "active" | "suspended" | "revoked" }) =>
+      ownerApi.updateMemberStatus(activeFacility!.clinic_id, payload.membershipId, payload.status),
+    onSuccess: (updated) => {
+      setActionError(null);
+      setFeedback(`Updated ${updated.full_name} status to ${updated.status}.`);
+      refreshFacilityData();
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to update member status.");
+    },
+  });
+
+  async function handleLogout(allDevices: boolean) {
+    try {
+      if (allDevices) {
+        await authApi.logoutAll();
+        securityChannel.broadcast("LOGOUT_ALL");
+      } else {
+        await authApi.logout();
+        securityChannel.broadcast("LOGOUT");
+      }
+    } catch {
+      // Always clear local state
+    } finally {
+      clearAuthMemory();
+      queryClient.clear();
+      navigate("/login", { replace: true });
+    }
+  }
+
+  const loadErr = facilitiesQuery.error instanceof ApiProblemError ? facilitiesQuery.error : null;
+
+  return (
+    <div className="cs-shell cs-owner-theme">
+      <header className="cs-topbar">
+        <div className="cs-topbar-brand">
+          <strong>{t("app.name")}</strong>
+          <span className="cs-badge">Facility Owner Portal</span>
+          <span className="cs-contour-pill">/owner</span>
+        </div>
+        <div className="cs-topbar-actions">
+          <select
+            aria-label={t("app.languageLabel")}
+            value={i18n.language}
+            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
+          >
+            <option value="en">English</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+          <button
+            type="button"
+            className="cs-btn cs-btn-secondary"
+            onClick={() => void handleLogout(false)}
+          >
+            {t("auth.signOut")}
+          </button>
+          <button
+            type="button"
+            className="cs-btn cs-btn-danger"
+            onClick={() => void handleLogout(true)}
+          >
+            {t("auth.signOutAll")}
+          </button>
+        </div>
+      </header>
+
+      <main className="cs-main">
+        {facilitiesQuery.isLoading ? (
+          <section className="cs-card">
+            <p className="cs-muted">Loading your registered clinics &amp; hospitals...</p>
+          </section>
+        ) : loadErr ? (
+          <section className="cs-card" role="alert" data-testid="owner-portal-denied">
+            <h2>Facility Owner Account Required</h2>
+            <p className="cs-alert cs-alert-error">{loadErr.detail}</p>
+            <div className="cs-topbar-actions" style={{ marginTop: "1rem" }}>
+              <button
+                type="button"
+                className="cs-btn cs-btn-primary"
+                onClick={() => void handleLogout(false)}
+              >
+                {t("auth.signOut")}
+              </button>
+            </div>
+          </section>
+        ) : facilitiesQuery.data ? (
+          <>
+            <section className="cs-card cs-patient-id-card" data-testid="owner-facility-overview">
+              <div className="cs-section-header">
+                <div>
+                  <span className="cs-eyebrow">
+                    Owner: {facilitiesQuery.data.owner.full_name} · Zero Patient PHI Access
+                  </span>
+                  <h1>{activeFacility?.name ?? "Your Facilities"}</h1>
+                </div>
+                {facilitiesQuery.data.items.length > 1 && (
+                  <label className="cs-lang-picker">
+                    <span>Selected Facility</span>
+                    <select
+                      value={activeFacility?.clinic_id ?? ""}
+                      onChange={(e) => setSelectedClinicId(e.target.value)}
+                    >
+                      {facilitiesQuery.data.items.map((f) => (
+                        <option key={f.clinic_id} value={f.clinic_id}>
+                          {f.name} ({f.city})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {activeFacility && (
+                <dl className="cs-meta-grid">
+                  <div>
+                    <dt>Clinical Establishment License</dt>
+                    <dd className="cs-contour-pill">
+                      {activeFacility.license_number ?? "Pending"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Facility Type &amp; Code</dt>
+                    <dd>
+                      {activeFacility.facility_type.replace("_", " ")} · {activeFacility.clinic_code}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Location &amp; Contact</dt>
+                    <dd>
+                      {activeFacility.city}, {activeFacility.state}
+                      {activeFacility.contact_phone ? ` · ${activeFacility.contact_phone}` : ""}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Active Clinical Team</dt>
+                    <dd>
+                      {activeFacility.active_doctors_count} doctors ·{" "}
+                      {activeFacility.active_staff_count} total members
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </section>
+
+            {feedback && <p className="cs-alert cs-alert-info">{feedback}</p>}
+            {actionError && (
+              <p className="cs-alert cs-alert-error" role="alert">
+                {actionError}
+              </p>
+            )}
+
+            <nav className="cs-tabs" aria-label="Facility Administration Sections">
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "roster" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("roster")}
+              >
+                Doctors &amp; Staff Roster ({rosterQuery.data?.items.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "onboard_doctor" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("onboard_doctor")}
+              >
+                + Onboard Verified Doctor
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "onboard_staff" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("onboard_staff")}
+              >
+                + Onboard Nurse / Pharmacist / Staff
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "add_facility" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("add_facility")}
+              >
+                + Register Another Branch
+              </button>
+            </nav>
+
+            {activeTab === "roster" && activeFacility && (
+              <section className="cs-card" data-testid="owner-roster-section">
+                <h2>Doctors &amp; Staff at {activeFacility.name}</h2>
+                <p className="cs-muted">
+                  Suspending a doctor immediately terminates their active clinic session at this
+                  facility. Every facility must keep at least one active clinic owner.
+                </p>
+                {rosterQuery.isLoading ? (
+                  <p className="cs-muted">Loading staff roster...</p>
+                ) : (
+                  <ul className="cs-member-list">
+                    {(rosterQuery.data?.items ?? []).map((m) => (
+                      <li key={m.membership_id} className="cs-member-row">
+                        <div>
+                          <strong>{m.full_name}</strong>{" "}
+                          <span className="cs-badge">{m.role_code.replace("_", " ")}</span>{" "}
+                          <span
+                            className={`cs-badge ${m.status !== "active" ? "cs-badge-warn" : ""}`}
+                          >
+                            {m.status}
+                          </span>
+                          <div className="cs-muted" style={{ fontSize: "0.84rem", marginTop: "0.2rem" }}>
+                            {m.registration_or_license ? `Reg/License: ${m.registration_or_license}` : ""}
+                            {m.specialty ? ` · ${m.specialty}` : ""}
+                          </div>
+                        </div>
+                        {m.role_code !== "clinic_owner" && (
+                          <div className="cs-action-row">
+                            {m.status === "active" ? (
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-quiet"
+                                disabled={updateMemberMutation.isPending}
+                                onClick={() =>
+                                  updateMemberMutation.mutate({
+                                    membershipId: m.membership_id,
+                                    status: "suspended",
+                                  })
+                                }
+                              >
+                                Suspend Access
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-secondary"
+                                disabled={updateMemberMutation.isPending}
+                                onClick={() =>
+                                  updateMemberMutation.mutate({
+                                    membershipId: m.membership_id,
+                                    status: "active",
+                                  })
+                                }
+                              >
+                                Reactivate
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {activeTab === "onboard_doctor" && activeFacility && (
+              <section className="cs-card">
+                <h2>Onboard Verified Doctor to {activeFacility.name}</h2>
+                <p className="cs-muted">
+                  Provisions a verified Namma Arogya doctor account linked directly to this facility.
+                  The doctor can immediately sign in through the Doctor Portal.
+                </p>
+                <form
+                  className="cs-form"
+                  onSubmit={(e: FormEvent) => {
+                    e.preventDefault();
+                    onboardDoctorMutation.mutate();
+                  }}
+                >
+                  <div className="cs-grid-2">
+                    <label className="cs-field">
+                      <span>Doctor full name</span>
+                      <input
+                        required
+                        minLength={2}
+                        placeholder="Dr. Kavitha Nair"
+                        value={docName}
+                        onChange={(e) => setDocName(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>KMC / DCI Registration Number</span>
+                      <input
+                        required
+                        minLength={4}
+                        placeholder="KMC-2026-44109"
+                        value={docRegNo}
+                        onChange={(e) => setDocRegNo(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Doctor email address</span>
+                      <input
+                        type="email"
+                        required
+                        value={docEmail}
+                        onChange={(e) => setDocEmail(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Initial password (min 12 chars)</span>
+                      <input
+                        type="password"
+                        required
+                        minLength={12}
+                        value={docPassword}
+                        onChange={(e) => setDocPassword(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Discipline</span>
+                      <select
+                        value={docDiscipline}
+                        onChange={(e) => setDocDiscipline(e.target.value as "medical" | "dental")}
+                      >
+                        <option value="medical">Medical</option>
+                        <option value="dental">Dental</option>
+                      </select>
+                    </label>
+                    <label className="cs-field">
+                      <span>Specialty</span>
+                      <input
+                        required
+                        minLength={2}
+                        value={docSpecialty}
+                        onChange={(e) => setDocSpecialty(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div>
+                    <button
+                      type="submit"
+                      className="cs-btn cs-btn-primary"
+                      disabled={onboardDoctorMutation.isPending}
+                    >
+                      {onboardDoctorMutation.isPending ? "Onboarding..." : "Onboard Verified Doctor"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+
+            {activeTab === "onboard_staff" && activeFacility && (
+              <section className="cs-card">
+                <h2>Onboard Nurse, Pharmacist, or Clinic Staff</h2>
+                <p className="cs-muted">
+                  Provision clinic-scoped accounts for nurses, pharmacists, or clinic administrators.
+                </p>
+                <form
+                  className="cs-form"
+                  onSubmit={(e: FormEvent) => {
+                    e.preventDefault();
+                    onboardStaffMutation.mutate();
+                  }}
+                >
+                  <div className="cs-grid-2">
+                    <label className="cs-field">
+                      <span>Staff full name</span>
+                      <input
+                        required
+                        minLength={2}
+                        value={staffName}
+                        onChange={(e) => setStaffName(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Role</span>
+                      <select
+                        value={staffRole}
+                        onChange={(e) =>
+                          setStaffRole(
+                            e.target.value as
+                              | "nurse"
+                              | "pharmacist"
+                              | "clinic_admin"
+                              | "receptionist",
+                          )
+                        }
+                      >
+                        <option value="nurse">Nurse</option>
+                        <option value="pharmacist">Pharmacist / Chemist</option>
+                        <option value="clinic_admin">Clinic Administrator</option>
+                        <option value="receptionist">Receptionist</option>
+                      </select>
+                    </label>
+                    <label className="cs-field">
+                      <span>Email address</span>
+                      <input
+                        type="email"
+                        required
+                        value={staffEmail}
+                        onChange={(e) => setStaffEmail(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Initial password (min 12 chars)</span>
+                      <input
+                        type="password"
+                        required
+                        minLength={12}
+                        value={staffPassword}
+                        onChange={(e) => setStaffPassword(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label className="cs-field">
+                    <span>Nursing / Pharmacy license number (optional)</span>
+                    <input
+                      maxLength={80}
+                      placeholder="e.g., KNC-2026-8812 or KSPC-2026-1904"
+                      value={staffLicense}
+                      onChange={(e) => setStaffLicense(e.target.value)}
+                    />
+                  </label>
+                  <div>
+                    <button
+                      type="submit"
+                      className="cs-btn cs-btn-primary"
+                      disabled={onboardStaffMutation.isPending}
+                    >
+                      {onboardStaffMutation.isPending ? "Onboarding..." : "Onboard Staff Member"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+
+            {activeTab === "add_facility" && (
+              <section className="cs-card">
+                <h2>Register Another Clinic or Hospital Branch</h2>
+                <form
+                  className="cs-form"
+                  onSubmit={(e: FormEvent) => {
+                    e.preventDefault();
+                    addFacilityMutation.mutate();
+                  }}
+                >
+                  <div className="cs-grid-2">
+                    <label className="cs-field">
+                      <span>Facility name</span>
+                      <input
+                        required
+                        minLength={3}
+                        value={facName}
+                        onChange={(e) => setFacName(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Facility type</span>
+                      <select
+                        value={facType}
+                        onChange={(e) =>
+                          setFacType(
+                            e.target.value as
+                              | "clinic"
+                              | "hospital"
+                              | "dental_clinic"
+                              | "diagnostic_center",
+                          )
+                        }
+                      >
+                        <option value="clinic">Outpatient Clinic</option>
+                        <option value="hospital">Hospital</option>
+                        <option value="dental_clinic">Dental Clinic</option>
+                        <option value="diagnostic_center">Diagnostic Center</option>
+                      </select>
+                    </label>
+                    <label className="cs-field">
+                      <span>Clinical Establishment License Number</span>
+                      <input
+                        required
+                        minLength={4}
+                        value={facLicense}
+                        onChange={(e) => setFacLicense(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Facility phone</span>
+                      <input
+                        type="tel"
+                        required
+                        minLength={10}
+                        value={facPhone}
+                        onChange={(e) => setFacPhone(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>City</span>
+                      <input
+                        required
+                        minLength={2}
+                        value={facCity}
+                        onChange={(e) => setFacCity(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>State</span>
+                      <input
+                        required
+                        minLength={2}
+                        value={facState}
+                        onChange={(e) => setFacState(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label className="cs-field">
+                    <span>Address</span>
+                    <textarea
+                      required
+                      minLength={5}
+                      rows={2}
+                      value={facAddress}
+                      onChange={(e) => setFacAddress(e.target.value)}
+                    />
+                  </label>
+                  <div>
+                    <button
+                      type="submit"
+                      className="cs-btn cs-btn-primary"
+                      disabled={addFacilityMutation.isPending}
+                    >
+                      {addFacilityMutation.isPending ? "Registering..." : "Register Facility Branch"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+          </>
+        ) : null}
+
+        <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
+      </main>
+    </div>
+  );
+}

@@ -50,7 +50,7 @@ export class ApiProblemError extends Error {
   }
 }
 
-export type PortalRole = "patient" | "doctor";
+export type PortalRole = "patient" | "doctor" | "owner";
 
 export interface AuthTokenResponse {
   session_active?: boolean;
@@ -432,6 +432,8 @@ export interface AuthMeResponse {
   };
   memberships: UserClinicMembership[];
   is_verified_doctor?: boolean;
+  is_clinic_owner?: boolean;
+  owner_profile?: ClinicOwnerProfile | null;
   portal_role?: PortalRole | null;
   doctor_profile?: DoctorProfile | null;
   doctor_memberships?: DoctorClinicMembership[];
@@ -814,6 +816,136 @@ export const portalApi = {
     apiRequest<ClinicalAppointment>(
       `/api/v1/portal/appointments/${encodeURIComponent(appointmentId)}/cancel`,
       { method: "POST", body: reason ? { reason } : {} },
+    ),
+};
+
+export interface ClinicOwnerProfile {
+  user_id: string;
+  full_name: string;
+  contact_phone: string;
+  status: "active" | "suspended";
+}
+
+export interface OwnedFacility {
+  clinic_id: string;
+  slug: string;
+  clinic_code: string;
+  name: string;
+  facility_type: "clinic" | "hospital" | "dental_clinic" | "diagnostic_center";
+  license_number: string | null;
+  city: string;
+  state: string;
+  address_line: string;
+  contact_phone: string;
+  status: string;
+  active_doctors_count: number;
+  active_staff_count: number;
+  created_at: string;
+}
+
+export interface FacilityRosterMember {
+  membership_id: string;
+  clinic_id: string;
+  user_id: string;
+  full_name: string;
+  role_code: string;
+  status: "active" | "suspended" | "revoked";
+  registration_or_license: string | null;
+  discipline: string | null;
+  specialty: string | null;
+  joined_at: string;
+}
+
+export const ownerApi = {
+  register: (payload: {
+    owner_full_name: string;
+    email: string;
+    contact_phone: string;
+    password: string;
+    facility_name: string;
+    facility_type: "clinic" | "hospital" | "dental_clinic" | "diagnostic_center";
+    license_number: string;
+    city: string;
+    state: string;
+    address_line: string;
+    facility_phone: string;
+  }) =>
+    apiRequest<{
+      session_active: boolean;
+      email_verification_required: boolean;
+      owner: ClinicOwnerProfile;
+      facility: OwnedFacility;
+      message: string;
+    }>("/api/v1/auth/owner/register", {
+      method: "POST",
+      body: payload,
+      skipAuthHeader: true,
+    }),
+
+  listFacilities: (signal?: AbortSignal) =>
+    apiRequest<{ owner: ClinicOwnerProfile; items: OwnedFacility[] }>("/api/v1/owner/facilities", {
+      signal,
+    }),
+
+  createFacility: (payload: {
+    facility_name: string;
+    facility_type: "clinic" | "hospital" | "dental_clinic" | "diagnostic_center";
+    license_number: string;
+    city: string;
+    state: string;
+    address_line: string;
+    facility_phone: string;
+  }) =>
+    apiRequest<OwnedFacility>("/api/v1/owner/facilities", {
+      method: "POST",
+      body: payload,
+    }),
+
+  listStaff: (clinicId: string, signal?: AbortSignal) =>
+    apiRequest<{ clinic_id: string; items: FacilityRosterMember[] }>(
+      `/api/v1/owner/facilities/${encodeURIComponent(clinicId)}/staff`,
+      { signal },
+    ),
+
+  onboardDoctor: (
+    clinicId: string,
+    payload: {
+      full_name: string;
+      email: string;
+      initial_password: string;
+      registration_number: string;
+      discipline: "medical" | "dental";
+      specialty: string;
+    },
+  ) =>
+    apiRequest<FacilityRosterMember>(
+      `/api/v1/owner/facilities/${encodeURIComponent(clinicId)}/doctors`,
+      { method: "POST", body: payload },
+    ),
+
+  onboardStaff: (
+    clinicId: string,
+    payload: {
+      full_name: string;
+      email: string;
+      initial_password: string;
+      staff_role: "nurse" | "pharmacist" | "clinic_admin" | "receptionist";
+      license_number?: string;
+    },
+  ) =>
+    apiRequest<FacilityRosterMember>(
+      `/api/v1/owner/facilities/${encodeURIComponent(clinicId)}/staff`,
+      { method: "POST", body: payload },
+    ),
+
+  updateMemberStatus: (
+    clinicId: string,
+    membershipId: string,
+    status: "active" | "suspended" | "revoked",
+  ) =>
+    apiRequest<FacilityRosterMember>(
+      `/api/v1/owner/facilities/${encodeURIComponent(clinicId)}/members/${encodeURIComponent(membershipId)}`,
+      { method: "PATCH", body: { status } },
     ),
 };
 
