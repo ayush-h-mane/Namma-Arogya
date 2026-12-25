@@ -317,8 +317,8 @@ export class PostgresBookingRepository implements BookingRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'patient', $2::uuid, $3::uuid, 'patient.appointment.book', 'appointment', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('patient_portal', $1, $2::uuid, $3::uuid, 'patient.appointment.book', 'appointment', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.patientUserId,
           params.clinicId,
@@ -430,8 +430,8 @@ export class PostgresBookingRepository implements BookingRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'patient', $2::uuid, $3::uuid, 'patient.appointment.cancel', 'appointment', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('patient_portal', $1, $2::uuid, $3::uuid, 'patient.appointment.cancel', 'appointment', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.patientUserId,
           row.clinic_id,
@@ -613,8 +613,8 @@ export class PostgresBookingRepository implements BookingRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'doctor', $2::uuid, $3::uuid, 'doctor.appointment.status_update', 'appointment', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'doctor.appointment.status_update', 'appointment', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.doctorUserId,
           params.clinicId,

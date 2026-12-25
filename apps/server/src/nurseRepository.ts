@@ -383,8 +383,8 @@ export class PostgresNurseRepository implements NurseRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'doctor', $2::uuid, $3::uuid, 'doctor.nurse_task.assign', 'nurse_care_task', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'doctor.nurse_task.assign', 'nurse_care_task', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.doctorUserId,
           params.clinicId,
@@ -496,8 +496,8 @@ export class PostgresNurseRepository implements NurseRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'nurse', $2::uuid, $3::uuid, 'nurse.care_task.update', 'nurse_care_task', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'nurse.care_task.update', 'nurse_care_task', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.nurseUserId,
           row.clinic_id,
@@ -607,8 +607,8 @@ export class PostgresNurseRepository implements NurseRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'nurse', $2::uuid, $3::uuid, 'nurse.vitals.record', 'patient_vitals_observation', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'nurse.vitals.record', 'patient_vitals_observation', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.nurseUserId,
           params.clinicId,

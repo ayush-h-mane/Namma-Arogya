@@ -298,8 +298,8 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
     if (!patient) {
       await pool.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, action, resource_type, outcome, request_id, ip_address, metadata)
-         values ($1, 'pharmacist', $2::uuid, 'pharmacy.prescription.lookup', 'patient_prescriptions', 'not_found', $3::uuid, $4, $5::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, action, resource_type, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'pharmacy.prescription.lookup', 'patient_prescriptions', 'denied', $3, $4, $5::jsonb)`,
         [
           params.pharmacistUserId,
           params.clinicId,
@@ -369,8 +369,8 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
 
     await pool.query(
       `insert into public.audit_logs
-         (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-       values ($1, 'pharmacist', $2::uuid, $3::uuid, 'pharmacy.prescription.lookup', 'patient_prescriptions', $3, 'success', $4::uuid, $5, $6::jsonb)`,
+         (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+       values ('tenant_staff', $1, $2::uuid, $3::uuid, 'pharmacy.prescription.lookup', 'patient_prescriptions', $3, 'success', $4, $5, $6::jsonb)`,
       [
         params.pharmacistUserId,
         params.clinicId,
@@ -511,8 +511,8 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'pharmacist', $2::uuid, $3::uuid, 'pharmacy.prescription.dispense', 'prescription_dispense_log', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'pharmacy.prescription.dispense', 'prescription_dispense_log', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.pharmacistUserId,
           params.clinicId,
