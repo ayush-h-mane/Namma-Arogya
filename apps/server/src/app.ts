@@ -37,6 +37,7 @@ import {
   type RateLimitDecision,
 } from "./rateLimit.js";
 import { MfaError, type MfaRepository } from "./mfaRepository.js";
+import { NursePortalError, type NurseRepository } from "./nurseRepository.js";
 import { OwnerPortalError, type OwnerRepository } from "./ownerRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
 import {
@@ -45,6 +46,7 @@ import {
   type PatientRepository,
 } from "./repository.js";
 import {
+  AssignNurseTaskSchema,
   BookPatientAppointmentSchema,
   CancelPatientAppointmentSchema,
   CreateAddendumSchema,
@@ -64,11 +66,13 @@ import {
   OnboardStaffSchema,
   OwnerRegisterSchema,
   PatientRegisterSchema,
+  RecordNurseVitalsSchema,
   ResetPasswordSchema,
   RetractReportSchema,
   StartDoctorClinicSessionSchema,
   UpdateDoctorAppointmentStatusSchema,
   UpdateDraftEncounterSchema,
+  UpdateNurseTaskStatusSchema,
   UpdateOwnerMemberStatusSchema,
   UpdatePatientProfileSchema,
 } from "./schemas.js";
@@ -98,6 +102,11 @@ const DOCTOR_HISTORY_ENTRY_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/history-entries$/;
 const DOCTOR_APPOINTMENT_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/appointments$/;
+const DOCTOR_NURSE_TASKS_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/nurse-tasks$/;
+const DOCTOR_NURSE_OBS_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/nurse-observations$/;
+const NURSE_TASK_PATCH_RE = /^\/api\/v1\/nurse\/tasks\/([^/]+)$/;
 const DOCTOR_CLINIC_QUEUE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments$/;
 const DOCTOR_CLINIC_APPT_STATUS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments\/([^/]+)$/;
@@ -120,6 +129,7 @@ export interface ApiAppDependencies {
   readonly reportRepo: ReportRepository;
   readonly bookingRepo?: BookingRepository;
   readonly ownerRepo?: OwnerRepository;
+  readonly nurseRepo?: NurseRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -531,7 +541,37 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           ? await deps.ownerRepo.getOwnerProfile(result.user.id)
           : null;
         const isActiveOwner = ownerProfile?.status === "active";
+        const nurseCtx = deps.nurseRepo
+          ? await deps.nurseRepo.getNurseContext(result.user.id)
+          : { profile: null, clinics: [] };
+        const isActiveNurse =
+          nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0;
         const requestedPortal = parsed.data.portal_role;
+
+        if (requestedPortal === "nurse" && !isActiveNurse) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "nurse",
+              actual_portal: isVerifiedDoctor ? "doctor" : isActiveOwner ? "owner" : "patient",
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Nurse portal access denied",
+            detail:
+              "This account does not have an active clinic nurse assignment. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "owner" && !isActiveOwner) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -585,7 +625,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
         if (requestedPortal === "patient") {
           const patientProfile =
-            isVerifiedDoctor || isActiveOwner
+            isVerifiedDoctor || isActiveOwner || isActiveNurse
               ? null
               : await deps.repo.getPatientProfile({
                   userId: result.user.id,
@@ -593,7 +633,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                   requestId,
                   clientIp,
                 });
-          if (isVerifiedDoctor || isActiveOwner || !patientProfile) {
+          if (isVerifiedDoctor || isActiveOwner || isActiveNurse || !patientProfile) {
             const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
             const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
             res.setHeader("Set-Cookie", clearCookies);
@@ -607,7 +647,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                   ? "doctor"
                   : isActiveOwner
                     ? "owner"
-                    : "unregistered",
+                    : isActiveNurse
+                      ? "nurse"
+                      : "unregistered",
               }),
             );
             sendProblem(res, {
@@ -618,7 +660,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                 ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
                 : isActiveOwner
                   ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
-                  : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+                  : isActiveNurse
+                    ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
+                    : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -656,7 +700,13 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             aal: mfaStatus.aal,
             mfa_required: mfaStatus.mfa_required,
             mfa_enrollment_required: mfaStatus.enrollment_required,
-            portal_role: isVerifiedDoctor ? "doctor" : isActiveOwner ? "owner" : "patient",
+            portal_role: isVerifiedDoctor
+              ? "doctor"
+              : isActiveOwner
+                ? "owner"
+                : isActiveNurse
+                  ? "nurse"
+                  : "patient",
             active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
             active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
           },
@@ -1427,6 +1477,123 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           clientIp,
         });
         sendJson(res, 200, updated, requestId);
+        return;
+      }
+
+      // POST /api/v1/clinics/:slug/doctor/patients/:patientId/nurse-tasks (Module 2: Doctor assigns clinic nurse care task)
+      const docNurseTaskMatch = method === "POST" ? pathname.match(DOCTOR_NURSE_TASKS_RE) : null;
+      if (docNurseTaskMatch?.[1] && docNurseTaskMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to assign nurse care tasks.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docNurseTaskMatch[1]);
+        const patientIdParam = decodeURIComponent(docNurseTaskMatch[2]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Patient not found",
+            detail: "Invalid patient identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = AssignNurseTaskSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.nurseRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "NURSE_PORTAL_UNAVAILABLE",
+            title: "Nurse portal unavailable",
+            detail: "Nurse task repository is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const created = await deps.nurseRepo.assignCareTaskFromDoctor({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+          title: parsed.data.title,
+          taskType: parsed.data.task_type,
+          priority: parsed.data.priority,
+          instructions: parsed.data.instructions,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, created, requestId);
+        return;
+      }
+
+      // GET /api/v1/clinics/:slug/doctor/patients/:patientId/nurse-observations (Doctor reads nurse vitals & tasks)
+      const docNurseObsMatch = method === "GET" ? pathname.match(DOCTOR_NURSE_OBS_RE) : null;
+      if (docNurseObsMatch?.[1] && docNurseObsMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to view patient vitals and care tasks.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docNurseObsMatch[1]);
+        const patientIdParam = decodeURIComponent(docNurseObsMatch[2]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Patient not found",
+            detail: "Invalid patient identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const data = deps.nurseRepo
+          ? await deps.nurseRepo.listPatientVitalsAndTasksForDoctor({
+              clinicId: ws.activeSession.clinic_id,
+              patientId: patientIdParam,
+            })
+          : { tasks: [], vitals: [] };
+        sendJson(res, 200, data, requestId);
         return;
       }
 
@@ -2210,7 +2377,14 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const ownerProfile = deps.ownerRepo
           ? await deps.ownerRepo.getOwnerProfile(portalUser.id)
           : null;
-        if (doctorCtx.profile?.verification_status === "verified" || ownerProfile?.status === "active") {
+        const nurseCtx = deps.nurseRepo
+          ? await deps.nurseRepo.getNurseContext(portalUser.id)
+          : { profile: null, clinics: [] };
+        if (
+          doctorCtx.profile?.verification_status === "verified" ||
+          ownerProfile?.status === "active" ||
+          (nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0)
+        ) {
           sendProblem(res, {
             status: 403,
             code: "PORTAL_ROLE_MISMATCH",
@@ -2222,6 +2396,138 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
+      }
+
+      // Strict Nurse Portal Guard & Endpoints (/api/v1/nurse/* — clinic-scoped vitals & care tasks only!)
+      if (pathname.startsWith("/api/v1/nurse/")) {
+        const nurseUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!nurseUser) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to your Nurse Portal to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.nurseRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "NURSE_PORTAL_UNAVAILABLE",
+            title: "Nurse portal unavailable",
+            detail: "Nurse portal service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const nurseCtx = await deps.nurseRepo.getNurseContext(nurseUser.id);
+        if (!nurseCtx.profile || nurseCtx.profile.verification_status !== "verified" || nurseCtx.clinics.length === 0) {
+          sendProblem(res, {
+            status: 403,
+            code: "NURSE_ACCOUNT_REQUIRED",
+            title: "Verified clinic nurse required",
+            detail:
+              "Only active clinic nurses provisioned by a facility owner can access the Nurse Portal.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        // GET /api/v1/nurse/workspace
+        if (pathname === "/api/v1/nurse/workspace" && method === "GET") {
+          const clinicIdParam = urlObj.searchParams.get("clinic_id") || undefined;
+          const ws = await deps.nurseRepo.getNurseWorkspace(nurseUser.id, clinicIdParam);
+          sendJson(res, 200, ws, requestId);
+          return;
+        }
+
+        // PATCH /api/v1/nurse/tasks/:taskId
+        const taskPatchMatch = method === "PATCH" ? pathname.match(NURSE_TASK_PATCH_RE) : null;
+        if (taskPatchMatch?.[1]) {
+          const taskId = decodeURIComponent(taskPatchMatch[1]);
+          if (!UUID_RE.test(taskId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "TASK_NOT_FOUND",
+              title: "Task not found",
+              detail: "Invalid care task identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = UpdateNurseTaskStatusSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const updated = await deps.nurseRepo.updateTaskStatusByNurse({
+            nurseUserId: nurseUser.id,
+            taskId,
+            status: parsed.data.status,
+            completionNotes: parsed.data.completion_notes,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, updated, requestId);
+          return;
+        }
+
+        // POST /api/v1/nurse/vitals
+        if (pathname === "/api/v1/nurse/vitals" && method === "POST") {
+          const raw = await readJsonBody(req);
+          const parsed = RecordNurseVitalsSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const recorded = await deps.nurseRepo.recordVitalsByNurse({
+            nurseUserId: nurseUser.id,
+            clinicId: parsed.data.clinic_id,
+            nammaArogyaId: parsed.data.namma_arogya_id,
+            taskId: parsed.data.task_id,
+            bpSystolic: parsed.data.bp_systolic,
+            bpDiastolic: parsed.data.bp_diastolic,
+            pulseBpm: parsed.data.pulse_bpm,
+            temperatureC: parsed.data.temperature_c,
+            spo2Percent: parsed.data.spo2_percent,
+            weightKg: parsed.data.weight_kg,
+            observationNote: parsed.data.observation_note,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 201, recorded, requestId);
+          return;
+        }
+
+        sendProblem(res, {
+          status: 404,
+          code: "NOT_FOUND",
+          title: "Not found",
+          detail: "The requested Nurse Portal endpoint does not exist.",
+          instance: pathname,
+          requestId,
+        });
+        return;
       }
 
       // Strict Owner Portal Guard & Endpoints (/api/v1/owner/* — ZERO patient PHI access!)
@@ -2946,6 +3252,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof ClinicalDomainError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof NursePortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

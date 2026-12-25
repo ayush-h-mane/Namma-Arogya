@@ -78,6 +78,16 @@ import {
   verifyTotpCode,
 } from "./mfaTotp.js";
 import {
+  NursePortalError,
+  type NurseCareTaskDTO,
+  type NurseClinicMembershipDTO,
+  type NurseProfileDTO,
+  type NurseRepository,
+  type NurseTaskType,
+  type NurseWorkspaceDTO,
+  type PatientVitalsObservationDTO,
+} from "./nurseRepository.js";
+import {
   OwnerPortalError,
   type ClinicOwnerProfileDTO,
   type FacilityRosterMemberDTO,
@@ -2039,6 +2049,187 @@ class InMemoryOwnerRepository implements OwnerRepository {
   }
 }
 
+class InMemoryNurseRepository implements NurseRepository {
+  tasks: NurseCareTaskDTO[] = [];
+  vitals: PatientVitalsObservationDTO[] = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+    private readonly ownerRepo: InMemoryOwnerRepository,
+  ) {}
+
+  async getNurseContext(userId: string): Promise<{
+    profile: NurseProfileDTO | null;
+    clinics: NurseClinicMembershipDTO[];
+  }> {
+    const memberships = this.ownerRepo.roster.filter(
+      (r) => r.user_id === userId && r.role_code === "nurse" && r.status === "active",
+    );
+    if (memberships.length === 0) return { profile: null, clinics: [] };
+    const first = memberships[0]!;
+    return {
+      profile: {
+        user_id: userId,
+        full_name: first.full_name,
+        staff_role: "nurse",
+        license_number: first.registration_or_license,
+        verification_status: "verified",
+      },
+      clinics: memberships.map((m) => {
+        const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === m.clinic_id);
+        return {
+          membership_id: m.membership_id,
+          clinic_id: m.clinic_id,
+          clinic_name: fac?.name ?? "Clinic",
+          clinic_slug: fac?.slug ?? "clinic",
+          city: fac?.city ?? "Bengaluru",
+        };
+      }),
+    };
+  }
+
+  async getNurseWorkspace(userId: string, clinicId?: string): Promise<NurseWorkspaceDTO> {
+    const ctx = await this.getNurseContext(userId);
+    if (!ctx.profile || ctx.clinics.length === 0) {
+      throw new NursePortalError(403, "NURSE_ACCOUNT_REQUIRED", "Denied", "Nurse required.");
+    }
+    const allowed = new Set(ctx.clinics.map((c) => c.clinic_id));
+    if (clinicId && !allowed.has(clinicId)) {
+      throw new NursePortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    const scoped = clinicId ? new Set([clinicId]) : allowed;
+    return {
+      nurse: ctx.profile,
+      clinics: ctx.clinics,
+      tasks: this.tasks.filter((t) => scoped.has(t.clinic_id)),
+      recent_vitals: this.vitals.filter((v) => scoped.has(v.clinic_id)),
+    };
+  }
+
+  async assignCareTaskFromDoctor(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    title: string;
+    taskType: NurseTaskType;
+    priority: "routine" | "urgent";
+    instructions: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<NurseCareTaskDTO> {
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.patient_id === params.patientId,
+    );
+    if (!patient) throw new NursePortalError(404, "PATIENT_NOT_FOUND", "Not found", "No patient.");
+    const doc = this.doctorRepo.profiles.get(params.doctorUserId);
+    const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === params.clinicId);
+    const task: NurseCareTaskDTO = {
+      id: randomUUID(),
+      clinic_id: params.clinicId,
+      clinic_name: fac?.name ?? "Clinic",
+      patient_id: patient.patient_id,
+      patient_name: patient.full_name,
+      patient_namma_arogya_id: patient.namma_arogya_id,
+      assigned_by_doctor_user_id: params.doctorUserId,
+      assigned_by_doctor_name: doc?.full_name ?? "Doctor",
+      title: params.title,
+      task_type: params.taskType,
+      priority: params.priority,
+      instructions: params.instructions,
+      status: "pending",
+      completed_by_nurse_name: null,
+      completion_notes: "",
+      completed_at: null,
+      created_at: new Date().toISOString(),
+    };
+    this.tasks.push(task);
+    return task;
+  }
+
+  async updateTaskStatusByNurse(params: {
+    nurseUserId: string;
+    taskId: string;
+    status: "in_progress" | "completed" | "cancelled";
+    completionNotes: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<NurseCareTaskDTO> {
+    const ctx = await this.getNurseContext(params.nurseUserId);
+    const allowed = new Set(ctx.clinics.map((c) => c.clinic_id));
+    const idx = this.tasks.findIndex((t) => t.id === params.taskId && allowed.has(t.clinic_id));
+    if (idx < 0) throw new NursePortalError(404, "TASK_NOT_FOUND", "Not found", "Task not found.");
+    const cur = this.tasks[idx]!;
+    const updated: NurseCareTaskDTO = {
+      ...cur,
+      status: params.status,
+      completion_notes: params.completionNotes,
+      completed_by_nurse_name: params.status === "completed" ? ctx.profile!.full_name : null,
+      completed_at: params.status === "completed" ? new Date().toISOString() : null,
+    };
+    this.tasks[idx] = updated;
+    return updated;
+  }
+
+  async recordVitalsByNurse(params: {
+    nurseUserId: string;
+    clinicId: string;
+    nammaArogyaId: string;
+    taskId?: string | null;
+    bpSystolic?: number | null;
+    bpDiastolic?: number | null;
+    pulseBpm?: number | null;
+    temperatureC?: number | null;
+    spo2Percent?: number | null;
+    weightKg?: number | null;
+    observationNote: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PatientVitalsObservationDTO> {
+    const ctx = await this.getNurseContext(params.nurseUserId);
+    const clinic = ctx.clinics.find((c) => c.clinic_id === params.clinicId);
+    if (!ctx.profile || !clinic) {
+      throw new NursePortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Not assigned.");
+    }
+    const normalized = normalizeNammaArogyaPatientId(params.nammaArogyaId);
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.namma_arogya_id === normalized,
+    );
+    if (!patient) throw new NursePortalError(404, "PATIENT_NOT_FOUND", "Not found", "No patient.");
+    const obs: PatientVitalsObservationDTO = {
+      id: randomUUID(),
+      clinic_id: params.clinicId,
+      clinic_name: clinic.clinic_name,
+      patient_id: patient.patient_id,
+      patient_name: patient.full_name,
+      patient_namma_arogya_id: patient.namma_arogya_id,
+      recorded_by_nurse_user_id: params.nurseUserId,
+      recorded_by_nurse_name: ctx.profile.full_name,
+      task_id: params.taskId ?? null,
+      bp_systolic: params.bpSystolic ?? null,
+      bp_diastolic: params.bpDiastolic ?? null,
+      pulse_bpm: params.pulseBpm ?? null,
+      temperature_c: params.temperatureC ?? null,
+      spo2_percent: params.spo2Percent ?? null,
+      weight_kg: params.weightKg ?? null,
+      observation_note: params.observationNote,
+      recorded_at: new Date().toISOString(),
+    };
+    this.vitals.push(obs);
+    return obs;
+  }
+
+  async listPatientVitalsAndTasksForDoctor(params: {
+    clinicId: string;
+    patientId: string;
+  }): Promise<{ tasks: NurseCareTaskDTO[]; vitals: PatientVitalsObservationDTO[] }> {
+    return {
+      tasks: this.tasks.filter((t) => t.clinic_id === params.clinicId && t.patient_id === params.patientId),
+      vitals: this.vitals.filter((v) => v.patient_id === params.patientId),
+    };
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -2052,6 +2243,7 @@ async function startTestServer(options?: {
   const reportRepo = new InMemoryReportRepository(repo, doctorRepo, longitudinalRepo, clinicalRepo);
   const bookingRepo = new InMemoryBookingRepository(repo, doctorRepo);
   const ownerRepo = new InMemoryOwnerRepository(doctorRepo);
+  const nurseRepo = new InMemoryNurseRepository(repo, doctorRepo, ownerRepo);
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -2063,6 +2255,7 @@ async function startTestServer(options?: {
     reportRepo,
     bookingRepo,
     ownerRepo,
+    nurseRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -2085,6 +2278,7 @@ async function startTestServer(options?: {
     reportRepo,
     bookingRepo,
     ownerRepo,
+    nurseRepo,
     mfaRepo,
   };
 }
@@ -3825,5 +4019,171 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
     );
     expect(suspendDoc.status).toBe(200);
     expect(((await suspendDoc.json()) as { status: string }).status).toBe("suspended");
+  });
+
+  it("supports Track C Module 2: Nurse Portal care task queue, append-only vitals & strict 4-way portal isolation", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Register patient, facility owner, doctor, and nurse
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Vitals Patient",
+        email: "vitals.pat@nammaarogya.example.com",
+        contact_number: "+919845099991",
+        permanent_address: "10 Jayanagar, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (patReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const patProfile = ((await patReg.json()) as { patient: PatientProfileDTO }).patient;
+
+    const ownerReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Lakshmi Rao",
+        email: "owner.nurse@nammaarogya.example.com",
+        contact_phone: "+919845099992",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Jayanagar Care Center",
+        facility_type: "clinic",
+        license_number: "KPME-BLR-2026-4402",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "12 4th Block, Jayanagar",
+        facility_phone: "+918026661111",
+      }),
+    });
+    const ownerCookie = (ownerReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const facility = ((await ownerReg.json()) as { facility: OwnedFacilityDTO }).facility;
+
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${facility.clinic_id}/doctors`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        full_name: "Dr. Mahesh Hegde",
+        email: "dr.mahesh@nammaarogya.example.com",
+        initial_password: "DoctorStrongPassword!2026",
+        registration_number: "KMC-2026-8802",
+        discipline: "medical",
+        specialty: "General Medicine",
+      }),
+    });
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${facility.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        full_name: "Priya Nursing",
+        email: "nurse.priya@nammaarogya.example.com",
+        initial_password: "NurseStrongPassword!2026",
+        staff_role: "nurse",
+        license_number: "KNC-2026-5501",
+      }),
+    });
+
+    // 2. Doctor signs in, starts shift, and assigns urgent vitals care task
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.mahesh@nammaarogya.example.com",
+        password: "DoctorStrongPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_id: facility.clinic_id }),
+    });
+
+    const assignResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${facility.slug}/doctor/patients/${patProfile.patient_id}/nurse-tasks`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          title: "Pre-consult BP & SpO2 check",
+          task_type: "vitals",
+          priority: "urgent",
+          instructions: "Record seated BP and pulse oximetry",
+        }),
+      },
+    );
+    expect(assignResp.status).toBe(201);
+    const task = (await assignResp.json()) as NurseCareTaskDTO;
+
+    // 3. Nurse signs in through Nurse portal -> 200, sees task, records vitals & completes task
+    const nurseLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "nurse.priya@nammaarogya.example.com",
+        password: "NurseStrongPassword!2026",
+        portal_role: "nurse",
+      }),
+    });
+    expect(nurseLogin.status).toBe(200);
+    const nurseCookie = (nurseLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const wsResp = await fetch(`${baseUrl}/api/v1/nurse/workspace`, {
+      headers: { cookie: nurseCookie },
+    });
+    expect(wsResp.status).toBe(200);
+    const ws = (await wsResp.json()) as NurseWorkspaceDTO;
+    expect(ws.tasks).toHaveLength(1);
+    expect(ws.tasks[0]!.priority).toBe("urgent");
+
+    const vitalsResp = await fetch(`${baseUrl}/api/v1/nurse/vitals`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: nurseCookie },
+      body: JSON.stringify({
+        clinic_id: facility.clinic_id,
+        namma_arogya_id: patProfile.namma_arogya_id,
+        task_id: task.id,
+        bp_systolic: 122,
+        bp_diastolic: 78,
+        pulse_bpm: 74,
+        temperature_c: 36.8,
+        spo2_percent: 99,
+        weight_kg: 63.5,
+        observation_note: "Patient seated and comfortable.",
+      }),
+    });
+    expect(vitalsResp.status).toBe(201);
+
+    const completeResp = await fetch(`${baseUrl}/api/v1/nurse/tasks/${task.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: nurseCookie },
+      body: JSON.stringify({
+        status: "completed",
+        completion_notes: "Vitals logged prior to doctor consult.",
+      }),
+    });
+    expect(completeResp.status).toBe(200);
+    expect(((await completeResp.json()) as NurseCareTaskDTO).status).toBe("completed");
+
+    // 4. Doctor reads nurse-recorded vitals & completed task on patient chart
+    const docObs = (await (
+      await fetch(
+        `${baseUrl}/api/v1/clinics/${facility.slug}/doctor/patients/${patProfile.patient_id}/nurse-observations`,
+        { headers: { cookie: docCookie } },
+      )
+    ).json()) as { tasks: NurseCareTaskDTO[]; vitals: PatientVitalsObservationDTO[] };
+    expect(docObs.vitals).toHaveLength(1);
+    expect(docObs.vitals[0]!.bp_systolic).toBe(122);
+    expect(docObs.tasks[0]!.status).toBe("completed");
+
+    // 5. Strict 4-way isolation: Nurse blocked from Patient, Doctor, and Owner portals; Patient blocked from Nurse portal
+    expect((await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: nurseCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/owner/facilities`, { headers: { cookie: nurseCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/clinics/${facility.slug}/doctor/workspace`, { headers: { cookie: nurseCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: patCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: docCookie } })).status).toBe(403);
   });
 });

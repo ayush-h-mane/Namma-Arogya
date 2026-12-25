@@ -20,7 +20,7 @@ interface DoctorPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type DoctorTab = "timeline" | "encounter" | "history" | "reports" | "appointments";
+type DoctorTab = "timeline" | "encounter" | "history" | "reports" | "appointments" | "nursing";
 
 export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const { t, i18n } = useTranslation();
@@ -84,6 +84,14 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const [retractReportId, setRetractReportId] = useState<string | null>(null);
   const [retractReason, setRetractReason] = useState("");
 
+  // Track C Module 2: Assign nurse care task state
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskType, setTaskType] = useState<
+    "vitals" | "medication_admin" | "dressing" | "sample_collection" | "observation" | "follow_up"
+  >("vitals");
+  const [taskPriority, setTaskPriority] = useState<"routine" | "urgent">("routine");
+  const [taskInstructions, setTaskInstructions] = useState("");
+
   const workspaceQuery = useQuery({
     queryKey: queryKeys.doctor.workspace(clinicSlug),
     queryFn: ({ signal }) => doctorApi.getWorkspace(clinicSlug, signal),
@@ -117,6 +125,39 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
       doctorApi.getLongitudinalRecord(clinicSlug, activePatient!.patient_id, signal),
     enabled: Boolean(clinicSlug && activePatient?.patient_id),
     retry: false,
+  });
+
+  const nurseObsQuery = useQuery({
+    queryKey: queryKeys.doctor.nurseObservations(clinicSlug, activePatient?.patient_id ?? ""),
+    queryFn: ({ signal }) =>
+      doctorApi.getPatientNurseObservations(clinicSlug, activePatient!.patient_id, signal),
+    enabled: Boolean(clinicSlug && activePatient?.patient_id && activeTab === "nursing"),
+    retry: false,
+  });
+
+  const assignNurseTaskMutation = useMutation({
+    mutationFn: () =>
+      doctorApi.assignNurseTask(clinicSlug, activePatient!.patient_id, {
+        title: taskTitle.trim(),
+        task_type: taskType,
+        priority: taskPriority,
+        instructions: taskInstructions.trim(),
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      setActionMessage("Care task assigned to your clinic's nursing station.");
+      setTaskTitle("");
+      setTaskInstructions("");
+      if (activePatient) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.doctor.nurseObservations(clinicSlug, activePatient.patient_id),
+        });
+      }
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to assign nurse task.");
+    },
   });
 
   const refreshLongitudinal = () => {
@@ -700,6 +741,13 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     onClick={() => setActiveTab("appointments")}
                   >
                     Appointments ({record?.appointments.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "nursing" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("nursing")}
+                  >
+                    Vitals &amp; Nurse Tasks
                   </button>
                 </div>
 
@@ -1455,6 +1503,130 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                 {a.clinic_name} ({a.doctor_name})
                               </div>
                               {a.notes && <p className="cs-muted">{a.notes}</p>}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === "nursing" && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <form
+                          className="cs-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            assignNurseTaskMutation.mutate();
+                          }}
+                        >
+                          <h3>Assign Care Task to Clinic Nursing Station</h3>
+                          <div className="cs-grid-2">
+                            <label className="cs-field">
+                              <span>Task title</span>
+                              <input
+                                required
+                                minLength={3}
+                                placeholder="e.g., Check BP, SpO2 & temperature"
+                                value={taskTitle}
+                                onChange={(e) => setTaskTitle(e.target.value)}
+                              />
+                            </label>
+                            <label className="cs-field">
+                              <span>Task type</span>
+                              <select
+                                value={taskType}
+                                onChange={(e) =>
+                                  setTaskType(
+                                    e.target.value as
+                                      | "vitals"
+                                      | "medication_admin"
+                                      | "dressing"
+                                      | "sample_collection"
+                                      | "observation"
+                                      | "follow_up",
+                                  )
+                                }
+                              >
+                                <option value="vitals">Vitals Check</option>
+                                <option value="medication_admin">Medication / Injection</option>
+                                <option value="dressing">Wound Dressing</option>
+                                <option value="sample_collection">Sample Collection</option>
+                                <option value="observation">Care Observation</option>
+                                <option value="follow_up">Follow-Up Check</option>
+                              </select>
+                            </label>
+                            <label className="cs-field">
+                              <span>Priority</span>
+                              <select
+                                value={taskPriority}
+                                onChange={(e) =>
+                                  setTaskPriority(e.target.value as "routine" | "urgent")
+                                }
+                              >
+                                <option value="routine">Routine</option>
+                                <option value="urgent">Urgent</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label className="cs-field">
+                            <span>Nursing instructions</span>
+                            <input
+                              value={taskInstructions}
+                              onChange={(e) => setTaskInstructions(e.target.value)}
+                              placeholder="Optional clinical directions for the nurse"
+                            />
+                          </label>
+                          <div>
+                            <button
+                              type="submit"
+                              className="cs-btn cs-btn-primary"
+                              disabled={assignNurseTaskMutation.isPending}
+                            >
+                              {assignNurseTaskMutation.isPending ? "Assigning..." : "Assign Nurse Task"}
+                            </button>
+                          </div>
+                        </form>
+
+                        <h4 style={{ marginTop: "1.25rem" }}>
+                          Nurse-Recorded Vitals ({nurseObsQuery.data?.vitals.length ?? 0})
+                        </h4>
+                        <div className="cs-record-list">
+                          {(nurseObsQuery.data?.vitals ?? []).map((v) => (
+                            <article key={v.id} className="cs-record-item">
+                              <div className="cs-record-header">
+                                <strong>{v.clinic_name}</strong>
+                                <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
+                                  {new Date(v.recorded_at).toLocaleString()} · {v.recorded_by_nurse_name}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: "0.9rem" }}>
+                                {v.bp_systolic && v.bp_diastolic ? `BP ${v.bp_systolic}/${v.bp_diastolic} mmHg · ` : ""}
+                                {v.pulse_bpm ? `Pulse ${v.pulse_bpm} bpm · ` : ""}
+                                {v.temperature_c ? `Temp ${v.temperature_c}°C · ` : ""}
+                                {v.spo2_percent ? `SpO2 ${v.spo2_percent}% · ` : ""}
+                                {v.weight_kg ? `Weight ${v.weight_kg} kg` : ""}
+                              </div>
+                              {v.observation_note && <p className="cs-muted">{v.observation_note}</p>}
+                            </article>
+                          ))}
+                        </div>
+
+                        <h4 style={{ marginTop: "1.25rem" }}>
+                          Assigned Clinic Care Tasks ({nurseObsQuery.data?.tasks.length ?? 0})
+                        </h4>
+                        <div className="cs-record-list">
+                          {(nurseObsQuery.data?.tasks ?? []).map((tk) => (
+                            <article key={tk.id} className="cs-record-item">
+                              <span className={`cs-badge ${tk.priority === "urgent" ? "cs-badge-warn" : ""}`}>
+                                {tk.priority.toUpperCase()} · {tk.status.replace("_", " ")}
+                              </span>
+                              <div style={{ marginTop: "0.3rem" }}>
+                                <strong>{tk.title}</strong>
+                              </div>
+                              {tk.completion_notes && (
+                                <p className="cs-muted">
+                                  Completed by {tk.completed_by_nurse_name}: {tk.completion_notes}
+                                </p>
+                              )}
                             </article>
                           ))}
                         </div>
