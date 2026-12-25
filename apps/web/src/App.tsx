@@ -23,6 +23,12 @@ const DoctorClinicSelectPage = lazy(() =>
 const DoctorPortalPage = lazy(() =>
   import("./pages/DoctorPortalPage").then((m) => ({ default: m.DoctorPortalPage })),
 );
+const OwnerRegisterPage = lazy(() =>
+  import("./pages/OwnerRegisterPage").then((m) => ({ default: m.OwnerRegisterPage })),
+);
+const OwnerPortalPage = lazy(() =>
+  import("./pages/OwnerPortalPage").then((m) => ({ default: m.OwnerPortalPage })),
+);
 const MfaChallengePage = lazy(() =>
   import("./pages/MfaChallengePage").then((m) => ({ default: m.MfaChallengePage })),
 );
@@ -91,6 +97,11 @@ function AppRoutes() {
             <Route
               path="/portal/*"
               element={<PatientPortalPage securityChannel={securityChannel} />}
+            />
+            <Route path="/owner/register" element={<OwnerRegisterPage />} />
+            <Route
+              path="/owner/*"
+              element={<OwnerPortalPage securityChannel={securityChannel} />}
             />
             <Route
               path="/platform/*"

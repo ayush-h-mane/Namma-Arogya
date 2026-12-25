@@ -39,6 +39,17 @@ function DoctorIcon() {
   );
 }
 
+function OwnerIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M4 21V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v15" strokeLinecap="round" />
+        <path d="M9 21v-5h6v5M12 8v4M10 10h4" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
 export function LoginPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -46,7 +57,9 @@ export function LoginPage() {
 
   const initialPortalParam = searchParams.get("portal");
   const initialPortal: PortalRole | null =
-    initialPortalParam === "patient" || initialPortalParam === "doctor"
+    initialPortalParam === "patient" ||
+    initialPortalParam === "doctor" ||
+    initialPortalParam === "owner"
       ? initialPortalParam
       : null;
 
@@ -102,8 +115,14 @@ export function LoginPage() {
       }
 
       if (selectedPortal === "patient") {
-        // Strict Patient-only route — never cross-connects to Doctor workspace
+        // Strict Patient-only route — never cross-connects to Doctor or Owner workspace
         navigate("/portal/profile", { replace: true });
+        return;
+      }
+
+      if (selectedPortal === "owner") {
+        // Strict Facility Owner-only route — zero patient PHI access
+        navigate("/owner", { replace: true });
         return;
       }
 
@@ -157,10 +176,15 @@ export function LoginPage() {
     }
   }
 
-  const isDoctorSelected = selectedPortal === "doctor";
+  const themeClass =
+    selectedPortal === "doctor"
+      ? "cs-doctor-theme"
+      : selectedPortal === "owner"
+        ? "cs-owner-theme"
+        : "";
 
   return (
-    <main className={`cs-auth-layout ${isDoctorSelected ? "cs-doctor-theme" : ""}`}>
+    <main className={`cs-auth-layout ${themeClass}`}>
       <section
         className={`cs-card ${selectedPortal ? "cs-auth-card" : "cs-role-chooser-card"}`}
       >
@@ -219,13 +243,29 @@ export function LoginPage() {
                 <p className="cs-role-desc">{t("auth.doctorOptionDesc")}</p>
                 <span className="cs-role-cta">{t("auth.doctorOptionAction")} &rarr;</span>
               </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-owner"
+                data-testid="choose-owner-portal"
+                onClick={() => choosePortal("owner")}
+              >
+                <OwnerIcon />
+                <span className="cs-role-title">{t("auth.ownerOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.ownerOptionDesc")}</p>
+                <span className="cs-role-cta">{t("auth.ownerOptionAction")} &rarr;</span>
+              </button>
             </div>
           </div>
         ) : mode === "login" ? (
           <form onSubmit={handleLogin} className="cs-form" data-testid={`${selectedPortal}-login-form`}>
             <div className="cs-back-row">
               <span className="cs-badge">
-                {selectedPortal === "patient" ? t("portal.badge") : t("doctor.badge")}
+                {selectedPortal === "patient"
+                  ? t("portal.badge")
+                  : selectedPortal === "doctor"
+                    ? t("doctor.badge")
+                    : "Facility Owner Portal"}
               </span>
               <button
                 type="button"
@@ -240,12 +280,16 @@ export function LoginPage() {
               <h2>
                 {selectedPortal === "patient"
                   ? t("auth.patientSignInTitle")
-                  : t("auth.doctorSignInTitle")}
+                  : selectedPortal === "doctor"
+                    ? t("auth.doctorSignInTitle")
+                    : t("auth.ownerSignInTitle")}
               </h2>
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 {selectedPortal === "patient"
                   ? t("auth.patientSignInHint")
-                  : t("auth.doctorSignInHint")}
+                  : selectedPortal === "doctor"
+                    ? t("auth.doctorSignInHint")
+                    : t("auth.ownerSignInHint")}
               </p>
             </div>
 
@@ -294,6 +338,10 @@ export function LoginPage() {
             {selectedPortal === "patient" ? (
               <Link to="/register" className="cs-btn cs-btn-secondary cs-link-btn">
                 {t("auth.createPatientAccount")}
+              </Link>
+            ) : selectedPortal === "owner" ? (
+              <Link to="/owner/register" className="cs-btn cs-btn-secondary cs-link-btn">
+                {t("auth.createOwnerAccount")}
               </Link>
             ) : (
               <p className="cs-alert cs-alert-subtle" data-testid="doctor-verification-note">

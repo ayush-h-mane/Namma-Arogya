@@ -37,6 +37,7 @@ import {
   type RateLimitDecision,
 } from "./rateLimit.js";
 import { MfaError, type MfaRepository } from "./mfaRepository.js";
+import { OwnerPortalError, type OwnerRepository } from "./ownerRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
 import {
   DuplicatePatientError,
@@ -49,6 +50,7 @@ import {
   CreateAddendumSchema,
   CreateAppointmentSchema,
   CreateEncounterSchema,
+  CreateFacilitySchema,
   CreateHistoryEntrySchema,
   CreatePrescriptionSchema,
   DoctorPatientLookupSchema,
@@ -58,12 +60,16 @@ import {
   MfaChallengeSchema,
   MfaEnrollSchema,
   MfaVerifySchema,
+  OnboardDoctorSchema,
+  OnboardStaffSchema,
+  OwnerRegisterSchema,
   PatientRegisterSchema,
   ResetPasswordSchema,
   RetractReportSchema,
   StartDoctorClinicSessionSchema,
   UpdateDoctorAppointmentStatusSchema,
   UpdateDraftEncounterSchema,
+  UpdateOwnerMemberStatusSchema,
   UpdatePatientProfileSchema,
 } from "./schemas.js";
 
@@ -99,6 +105,9 @@ const DOCTOR_ADDENDA_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/addenda$/;
 const PORTAL_REVOKE_GRANT_RE = /^\/api\/v1\/portal\/access-grants\/([^/]+)\/revoke$/;
 const PORTAL_REPORT_DOWNLOAD_RE = /^\/api\/v1\/portal\/reports\/([^/]+)\/download-url$/;
 const PORTAL_CANCEL_APPT_RE = /^\/api\/v1\/portal\/appointments\/([^/]+)\/cancel$/;
+const OWNER_FACILITY_STAFF_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/staff$/;
+const OWNER_FACILITY_DOCTORS_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/doctors$/;
+const OWNER_FACILITY_MEMBER_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/members\/([^/]+)$/;
 const PORTAL_READONLY_CLINICAL_RE =
   /^\/api\/v1\/portal\/(records|summary|encounters|history|prescriptions|reports|appointments)(\/.*)?$/;
 
@@ -110,6 +119,7 @@ export interface ApiAppDependencies {
   readonly clinicalRepo: ClinicalRepository;
   readonly reportRepo: ReportRepository;
   readonly bookingRepo?: BookingRepository;
+  readonly ownerRepo?: OwnerRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -390,6 +400,97 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // POST /api/v1/auth/owner/register (Track C Module 1: Clinic/Hospital Owner + first licensed facility)
+      if (method === "POST" && pathname === "/api/v1/auth/owner/register") {
+        const rl = deps.rateLimiter.checkAndIncrement(
+          `ip:${clientIp}:auth_register`,
+          AUTH_REGISTER_RULES,
+        );
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendProblem(res, {
+            status: rl.statusCode,
+            code: rl.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many requests",
+            detail: "Rate limit exceeded. Wait for Retry-After seconds before retrying.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = OwnerRegisterSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.ownerRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "OWNER_PORTAL_UNAVAILABLE",
+            title: "Facility registration unavailable",
+            detail: "Facility owner service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const input = parsed.data;
+        const signup = await deps.auth.signUpWithEmail({
+          email: input.email,
+          password: input.password,
+          fullName: input.owner_full_name,
+        });
+
+        let registered;
+        try {
+          registered = await deps.ownerRepo.registerOwnerAndFirstFacility({
+            ownerUserId: signup.user.id,
+            ownerFullName: input.owner_full_name,
+            ownerPhone: input.contact_phone,
+            facilityName: input.facility_name,
+            facilityType: input.facility_type,
+            licenseNumber: input.license_number,
+            city: input.city,
+            state: input.state,
+            addressLine: input.address_line,
+            facilityPhone: input.facility_phone,
+            requestId,
+            clientIp,
+          });
+        } catch (err) {
+          await deps.auth.deleteUserBestEffort(signup.user.id);
+          throw err;
+        }
+
+        if (signup.setCookieHeader) {
+          res.setHeader("Set-Cookie", signup.setCookieHeader);
+        }
+        sendJson(
+          res,
+          201,
+          {
+            session_active: signup.sessionActive,
+            email_verification_required: !signup.sessionActive,
+            portal_role: "owner",
+            owner: registered.owner,
+            facility: registered.facility,
+            message: signup.sessionActive
+              ? "Clinic / hospital registered successfully. Opening your Facility Owner Portal."
+              : "Registration complete. Confirm your email before signing into the Owner Portal.",
+          },
+          requestId,
+        );
+        return;
+      }
+
       // POST /api/v1/auth/login
       if (method === "POST" && pathname === "/api/v1/auth/login") {
         const rl = deps.rateLimiter.checkAndIncrement(`ip:${clientIp}:auth_login`, AUTH_LOGIN_RULES);
@@ -426,7 +527,36 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         });
         const doctorCtx = await deps.doctorRepo.getDoctorContext(result.user.id);
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const ownerProfile = deps.ownerRepo
+          ? await deps.ownerRepo.getOwnerProfile(result.user.id)
+          : null;
+        const isActiveOwner = ownerProfile?.status === "active";
         const requestedPortal = parsed.data.portal_role;
+
+        if (requestedPortal === "owner" && !isActiveOwner) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "owner",
+              actual_portal: isVerifiedDoctor ? "doctor" : "patient",
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Clinic owner portal access denied",
+            detail:
+              "This account is not registered as a Clinic or Hospital Owner. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "doctor" && !isVerifiedDoctor) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -438,7 +568,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               event: "auth_portal_role_mismatch",
               request_id: requestId,
               requested_portal: "doctor",
-              actual_portal: "patient",
+              actual_portal: isActiveOwner ? "owner" : "patient",
             }),
           );
           sendProblem(res, {
@@ -446,7 +576,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             code: "PORTAL_ROLE_MISMATCH",
             title: "Doctor portal access denied",
             detail:
-              "This account is not a verified Namma Arogya doctor. Please select Patient to sign in to the Patient Portal.",
+              "This account is not a verified Namma Arogya doctor. Please select your assigned portal to sign in.",
             instance: pathname,
             requestId,
           });
@@ -454,15 +584,16 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         }
 
         if (requestedPortal === "patient") {
-          const patientProfile = isVerifiedDoctor
-            ? null
-            : await deps.repo.getPatientProfile({
-                userId: result.user.id,
-                email: result.user.email,
-                requestId,
-                clientIp,
-              });
-          if (isVerifiedDoctor || !patientProfile) {
+          const patientProfile =
+            isVerifiedDoctor || isActiveOwner
+              ? null
+              : await deps.repo.getPatientProfile({
+                  userId: result.user.id,
+                  email: result.user.email,
+                  requestId,
+                  clientIp,
+                });
+          if (isVerifiedDoctor || isActiveOwner || !patientProfile) {
             const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
             const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
             res.setHeader("Set-Cookie", clearCookies);
@@ -472,7 +603,11 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                 event: "auth_portal_role_mismatch",
                 request_id: requestId,
                 requested_portal: "patient",
-                actual_portal: isVerifiedDoctor ? "doctor" : "unregistered",
+                actual_portal: isVerifiedDoctor
+                  ? "doctor"
+                  : isActiveOwner
+                    ? "owner"
+                    : "unregistered",
               }),
             );
             sendProblem(res, {
@@ -481,7 +616,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               title: "Patient portal access denied",
               detail: isVerifiedDoctor
                 ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
-                : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+                : isActiveOwner
+                  ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
+                  : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -519,7 +656,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             aal: mfaStatus.aal,
             mfa_required: mfaStatus.mfa_required,
             mfa_enrollment_required: mfaStatus.enrollment_required,
-            portal_role: isVerifiedDoctor ? "doctor" : "patient",
+            portal_role: isVerifiedDoctor ? "doctor" : isActiveOwner ? "owner" : "patient",
             active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
             active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
           },
@@ -708,6 +845,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         }
         const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const ownerProfile = deps.ownerRepo ? await deps.ownerRepo.getOwnerProfile(user.id) : null;
+        const isClinicOwner = ownerProfile?.status === "active";
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1057,6 +1196,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
         const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const ownerProfile = deps.ownerRepo ? await deps.ownerRepo.getOwnerProfile(user.id) : null;
+        const isClinicOwner = ownerProfile?.status === "active";
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1109,7 +1250,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               permissions: [],
             })),
             is_verified_doctor: isVerifiedDoctor,
-            portal_role: isVerifiedDoctor ? "doctor" : "patient",
+            is_clinic_owner: isClinicOwner,
+            owner_profile: ownerProfile,
+            portal_role: isVerifiedDoctor ? "doctor" : isClinicOwner ? "owner" : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -2049,7 +2192,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
-      // Strict Portal Isolation Guard: Verified doctor accounts can NEVER call /api/v1/portal/*
+      // Strict Portal Isolation Guard: Clinic Owners & Verified Doctors can NEVER call /api/v1/portal/*
       if (pathname.startsWith("/api/v1/portal/")) {
         const portalUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
         if (!portalUser) {
@@ -2064,18 +2207,285 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           return;
         }
         const doctorCtx = await deps.doctorRepo.getDoctorContext(portalUser.id);
-        if (doctorCtx.profile?.verification_status === "verified") {
+        const ownerProfile = deps.ownerRepo
+          ? await deps.ownerRepo.getOwnerProfile(portalUser.id)
+          : null;
+        if (doctorCtx.profile?.verification_status === "verified" || ownerProfile?.status === "active") {
           sendProblem(res, {
             status: 403,
             code: "PORTAL_ROLE_MISMATCH",
             title: "Patient portal access denied",
             detail:
-              "Verified doctor accounts cannot access Patient Portal endpoints. Use the Doctor Portal instead.",
+              "Non-patient accounts cannot access Patient Portal endpoints. Use your assigned portal instead.",
             instance: pathname,
             requestId,
           });
           return;
         }
+      }
+
+      // Strict Owner Portal Guard & Endpoints (/api/v1/owner/* — ZERO patient PHI access!)
+      if (pathname.startsWith("/api/v1/owner/")) {
+        const ownerUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!ownerUser) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to your Clinic / Hospital Owner Portal to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.ownerRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "OWNER_PORTAL_UNAVAILABLE",
+            title: "Owner portal unavailable",
+            detail: "Facility owner service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const ownerProfile = await deps.ownerRepo.getOwnerProfile(ownerUser.id);
+        if (!ownerProfile || ownerProfile.status !== "active") {
+          sendProblem(res, {
+            status: 403,
+            code: "OWNER_ACCOUNT_REQUIRED",
+            title: "Clinic owner account required",
+            detail:
+              "Only active Clinic or Hospital Owner accounts can access Facility Admin endpoints.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        // GET /api/v1/owner/facilities
+        if (pathname === "/api/v1/owner/facilities" && method === "GET") {
+          const items = await deps.ownerRepo.listOwnedFacilities(ownerUser.id);
+          sendJson(res, 200, { owner: ownerProfile, items }, requestId);
+          return;
+        }
+
+        // POST /api/v1/owner/facilities (register additional branch)
+        if (pathname === "/api/v1/owner/facilities" && method === "POST") {
+          const raw = await readJsonBody(req);
+          const parsed = CreateFacilitySchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const created = await deps.ownerRepo.createAdditionalFacility({
+            ownerUserId: ownerUser.id,
+            facilityName: parsed.data.facility_name,
+            facilityType: parsed.data.facility_type,
+            licenseNumber: parsed.data.license_number,
+            city: parsed.data.city,
+            state: parsed.data.state,
+            addressLine: parsed.data.address_line,
+            facilityPhone: parsed.data.facility_phone,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 201, created, requestId);
+          return;
+        }
+
+        // GET /api/v1/owner/facilities/:clinicId/staff
+        const staffListMatch = method === "GET" ? pathname.match(OWNER_FACILITY_STAFF_RE) : null;
+        if (staffListMatch?.[1]) {
+          const clinicId = decodeURIComponent(staffListMatch[1]);
+          if (!UUID_RE.test(clinicId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "FACILITY_NOT_FOUND",
+              title: "Facility not found",
+              detail: "Invalid facility identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const items = await deps.ownerRepo.listFacilityRoster({
+            ownerUserId: ownerUser.id,
+            clinicId,
+          });
+          sendJson(res, 200, { clinic_id: clinicId, items }, requestId);
+          return;
+        }
+
+        // POST /api/v1/owner/facilities/:clinicId/doctors (onboard verified doctor)
+        const docOnboardMatch =
+          method === "POST" ? pathname.match(OWNER_FACILITY_DOCTORS_RE) : null;
+        if (docOnboardMatch?.[1]) {
+          const clinicId = decodeURIComponent(docOnboardMatch[1]);
+          if (!UUID_RE.test(clinicId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "FACILITY_NOT_FOUND",
+              title: "Facility not found",
+              detail: "Invalid facility identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = OnboardDoctorSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const provisioned = await deps.auth.provisionVerifiedUser({
+            email: parsed.data.email,
+            password: parsed.data.initial_password,
+            fullName: parsed.data.full_name,
+          });
+          try {
+            const member = await deps.ownerRepo.onboardDoctorToFacility({
+              ownerUserId: ownerUser.id,
+              clinicId,
+              doctorUserId: provisioned.user.id,
+              fullName: parsed.data.full_name,
+              registrationNumber: parsed.data.registration_number,
+              discipline: parsed.data.discipline,
+              specialty: parsed.data.specialty,
+              requestId,
+              clientIp,
+            });
+            sendJson(res, 201, member, requestId);
+          } catch (err) {
+            if (provisioned.created) {
+              await deps.auth.deleteUserBestEffort(provisioned.user.id);
+            }
+            throw err;
+          }
+          return;
+        }
+
+        // POST /api/v1/owner/facilities/:clinicId/staff (onboard nurse, pharmacist, admin, receptionist)
+        const staffOnboardMatch =
+          method === "POST" ? pathname.match(OWNER_FACILITY_STAFF_RE) : null;
+        if (staffOnboardMatch?.[1]) {
+          const clinicId = decodeURIComponent(staffOnboardMatch[1]);
+          if (!UUID_RE.test(clinicId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "FACILITY_NOT_FOUND",
+              title: "Facility not found",
+              detail: "Invalid facility identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = OnboardStaffSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const provisioned = await deps.auth.provisionVerifiedUser({
+            email: parsed.data.email,
+            password: parsed.data.initial_password,
+            fullName: parsed.data.full_name,
+          });
+          try {
+            const member = await deps.ownerRepo.onboardStaffToFacility({
+              ownerUserId: ownerUser.id,
+              clinicId,
+              staffUserId: provisioned.user.id,
+              fullName: parsed.data.full_name,
+              staffRole: parsed.data.staff_role,
+              licenseNumber: parsed.data.license_number || null,
+              requestId,
+              clientIp,
+            });
+            sendJson(res, 201, member, requestId);
+          } catch (err) {
+            if (provisioned.created) {
+              await deps.auth.deleteUserBestEffort(provisioned.user.id);
+            }
+            throw err;
+          }
+          return;
+        }
+
+        // PATCH /api/v1/owner/facilities/:clinicId/members/:membershipId
+        const memberPatchMatch =
+          method === "PATCH" ? pathname.match(OWNER_FACILITY_MEMBER_RE) : null;
+        if (memberPatchMatch?.[1] && memberPatchMatch[2]) {
+          const clinicId = decodeURIComponent(memberPatchMatch[1]);
+          const membershipId = decodeURIComponent(memberPatchMatch[2]);
+          if (!UUID_RE.test(clinicId) || !UUID_RE.test(membershipId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "MEMBERSHIP_NOT_FOUND",
+              title: "Not found",
+              detail: "Invalid facility or membership identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = UpdateOwnerMemberStatusSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const updated = await deps.ownerRepo.updateFacilityMemberStatus({
+            ownerUserId: ownerUser.id,
+            clinicId,
+            membershipId,
+            status: parsed.data.status,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, updated, requestId);
+          return;
+        }
+
+        sendProblem(res, {
+          status: 404,
+          code: "NOT_FOUND",
+          title: "Not found",
+          detail: "The requested Owner Portal endpoint does not exist.",
+          instance: pathname,
+          requestId,
+        });
+        return;
       }
 
       // GET /api/v1/portal/clinics (Track C V2: Participating clinics & verified doctors directory for patient booking)
@@ -2536,6 +2946,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof ClinicalDomainError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof OwnerPortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

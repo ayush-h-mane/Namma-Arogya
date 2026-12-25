@@ -53,6 +53,11 @@ export interface AuthGateway {
   requestPasswordReset(input: { email: string; redirectTo: string }): Promise<void>;
   resetPassword(input: { token: string; newPassword: string }): Promise<void>;
   updateUserName(userId: string, fullName: string): Promise<void>;
+  provisionVerifiedUser(input: {
+    email: string;
+    password: string;
+    fullName: string;
+  }): Promise<{ user: AuthUserIdentity; created: boolean }>;
   deleteUserBestEffort(userId: string): Promise<void>;
 }
 
@@ -385,6 +390,57 @@ export class AmplifyAuthGateway implements AuthGateway {
       await this.admin.updateUser({ userId, data: { name: fullName } });
     } catch {
       // Non-fatal sync; `patients.full_name` remains authoritative
+    }
+  }
+
+  async provisionVerifiedUser(input: {
+    email: string;
+    password: string;
+    fullName: string;
+  }): Promise<{ user: AuthUserIdentity; created: boolean }> {
+    try {
+      const created = (await this.admin.createUser({
+        email: input.email,
+        password: input.password,
+        name: input.fullName,
+        data: { emailVerified: true },
+      })) as { user?: { id?: string; email?: string; name?: string | null }; id?: string };
+      const u = created.user ?? created;
+      const id = typeof u?.id === "string" ? u.id : "";
+      if (!id) {
+        throw new AuthGatewayError(
+          503,
+          "AUTH_PROVISION_FAILED",
+          "Account provisioning failed",
+          "Authentication provider did not return a user ID.",
+        );
+      }
+      return {
+        user: {
+          id,
+          email: input.email.toLowerCase(),
+          name: input.fullName,
+          emailVerified: true,
+        },
+        created: true,
+      };
+    } catch (err) {
+      if (err instanceof AuthGatewayError) throw err;
+      const msg = err instanceof Error ? err.message.toLowerCase() : "";
+      if (msg.includes("already") || msg.includes("exists") || msg.includes("409")) {
+        throw new AuthGatewayError(
+          409,
+          "EMAIL_ALREADY_REGISTERED",
+          "Account already exists",
+          "An account with this email address already exists on Namma Arogya.",
+        );
+      }
+      throw new AuthGatewayError(
+        503,
+        "AUTH_PROVISION_FAILED",
+        "Unable to provision clinician account",
+        "Authentication service could not create the clinician account. Retry shortly.",
+      );
     }
   }
 

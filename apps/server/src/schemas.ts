@@ -135,7 +135,7 @@ export const LoginSchema = z
       .max(254)
       .transform((v) => v.toLowerCase()),
     password: z.string().min(1).max(128),
-    portal_role: z.enum(["patient", "doctor"]).optional(),
+    portal_role: z.enum(["patient", "doctor", "owner"]).optional(),
   })
   .strict();
 
@@ -437,6 +437,156 @@ export const UpdateDoctorAppointmentStatusSchema = z
       .max(200)
       .transform((v) => v.trim())
       .optional(),
+  })
+  .strict();
+
+const FACILITY_TYPE_ENUM = z.enum(["clinic", "hospital", "dental_clinic", "diagnostic_center"]);
+
+export const OwnerRegisterSchema = z
+  .object({
+    owner_full_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Owner full name", 2, ctx)),
+    email: z
+      .string()
+      .trim()
+      .email("Provide a valid email address.")
+      .max(254)
+      .transform((v) => v.toLowerCase()),
+    contact_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx)),
+    password: StrongPasswordSchema,
+    facility_name: z
+      .string()
+      .min(3)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Facility name", 3, ctx)),
+    facility_type: FACILITY_TYPE_ENUM.default("clinic"),
+    license_number: z
+      .string()
+      .min(4)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Facility license number", 4, ctx)),
+    city: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "City", 2, ctx)),
+    state: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "State", 2, ctx))
+      .default("Karnataka"),
+    address_line: z
+      .string()
+      .min(5)
+      .max(300)
+      .transform((v, ctx) => normalizeNonBlank(v, "Facility address", 5, ctx)),
+    facility_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx)),
+  })
+  .strict();
+
+export const CreateFacilitySchema = z
+  .object({
+    facility_name: z
+      .string()
+      .min(3)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Facility name", 3, ctx)),
+    facility_type: FACILITY_TYPE_ENUM.default("clinic"),
+    license_number: z
+      .string()
+      .min(4)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Facility license number", 4, ctx)),
+    city: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "City", 2, ctx)),
+    state: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "State", 2, ctx))
+      .default("Karnataka"),
+    address_line: z
+      .string()
+      .min(5)
+      .max(300)
+      .transform((v, ctx) => normalizeNonBlank(v, "Facility address", 5, ctx)),
+    facility_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx)),
+  })
+  .strict();
+
+export const OnboardDoctorSchema = z
+  .object({
+    full_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Doctor full name", 2, ctx)),
+    email: z
+      .string()
+      .trim()
+      .email("Provide a valid doctor email address.")
+      .max(254)
+      .transform((v) => v.toLowerCase()),
+    initial_password: StrongPasswordSchema,
+    registration_number: z
+      .string()
+      .min(4)
+      .max(64)
+      .transform((v, ctx) => normalizeNonBlank(v, "Registration number", 4, ctx)),
+    discipline: z.enum(["medical", "dental"]).default("medical"),
+    specialty: z
+      .string()
+      .min(2)
+      .max(100)
+      .transform((v, ctx) => normalizeNonBlank(v, "Specialty", 2, ctx)),
+  })
+  .strict();
+
+export const OnboardStaffSchema = z
+  .object({
+    full_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Staff full name", 2, ctx)),
+    email: z
+      .string()
+      .trim()
+      .email("Provide a valid staff email address.")
+      .max(254)
+      .transform((v) => v.toLowerCase()),
+    initial_password: StrongPasswordSchema,
+    staff_role: z.enum(["nurse", "pharmacist", "clinic_admin", "receptionist"]),
+    license_number: z
+      .string()
+      .max(80)
+      .transform((v) => v.trim())
+      .optional(),
+  })
+  .strict();
+
+export const UpdateOwnerMemberStatusSchema = z
+  .object({
+    status: z.enum(["active", "suspended", "revoked"]),
   })
   .strict();
 

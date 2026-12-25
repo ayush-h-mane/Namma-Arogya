@@ -77,6 +77,15 @@ import {
   verifyRecoveryCodeHash,
   verifyTotpCode,
 } from "./mfaTotp.js";
+import {
+  OwnerPortalError,
+  type ClinicOwnerProfileDTO,
+  type FacilityRosterMemberDTO,
+  type FacilityType,
+  type OnboardableStaffRole,
+  type OwnedFacilityDTO,
+  type OwnerRepository,
+} from "./ownerRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
 import type {
   ClinicalReportDTO,
@@ -182,6 +191,27 @@ class FakeAuthGateway implements AuthGateway {
   async requestPasswordReset(): Promise<void> {}
   async resetPassword(): Promise<void> {}
   async updateUserName(): Promise<void> {}
+  async provisionVerifiedUser(input: {
+    email: string;
+    password: string;
+    fullName: string;
+  }): Promise<{ user: AuthUserIdentity; created: boolean }> {
+    const email = input.email.toLowerCase();
+    if (this.usersByEmail.has(email)) {
+      throw new AuthGatewayError(
+        409,
+        "EMAIL_ALREADY_REGISTERED",
+        "Account already exists",
+        "An account with this email address already exists.",
+      );
+    }
+    const id = `usr_${randomUUID()}`;
+    this.usersByEmail.set(email, { id, email, password: input.password, name: input.fullName });
+    return {
+      user: { id, email, name: input.fullName, emailVerified: true },
+      created: true,
+    };
+  }
   async deleteUserBestEffort(userId: string): Promise<void> {
     for (const [email, rec] of this.usersByEmail.entries()) {
       if (rec.id === userId) this.usersByEmail.delete(email);
@@ -1750,6 +1780,265 @@ class InMemoryBookingRepository implements BookingRepository {
   }
 }
 
+class InMemoryOwnerRepository implements OwnerRepository {
+  owners = new Map<string, ClinicOwnerProfileDTO>();
+  facilities: OwnedFacilityDTO[] = [];
+  roster: FacilityRosterMemberDTO[] = [];
+
+  constructor(private readonly doctorRepo: InMemoryDoctorRepository) {}
+
+  async getOwnerProfile(userId: string): Promise<ClinicOwnerProfileDTO | null> {
+    return this.owners.get(userId) ?? null;
+  }
+
+  private assertOwner(ownerUserId: string, clinicId: string) {
+    const ok = this.roster.some(
+      (r) =>
+        r.clinic_id === clinicId &&
+        r.user_id === ownerUserId &&
+        r.role_code === "clinic_owner" &&
+        r.status === "active",
+    );
+    if (!ok) {
+      throw new OwnerPortalError(403, "FACILITY_OWNER_ACCESS_DENIED", "Denied", "Not owner.");
+    }
+  }
+
+  async registerOwnerAndFirstFacility(params: {
+    ownerUserId: string;
+    ownerFullName: string;
+    ownerPhone: string;
+    facilityName: string;
+    facilityType: FacilityType;
+    licenseNumber: string;
+    city: string;
+    state: string;
+    addressLine: string;
+    facilityPhone: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{ owner: ClinicOwnerProfileDTO; facility: OwnedFacilityDTO }> {
+    if (
+      this.facilities.some(
+        (f) => f.license_number?.toLowerCase() === params.licenseNumber.toLowerCase(),
+      )
+    ) {
+      throw new OwnerPortalError(
+        409,
+        "LICENSE_ALREADY_REGISTERED",
+        "Duplicate license",
+        "License already registered.",
+      );
+    }
+    const owner: ClinicOwnerProfileDTO = {
+      user_id: params.ownerUserId,
+      full_name: params.ownerFullName,
+      contact_phone: params.ownerPhone,
+      status: "active",
+    };
+    this.owners.set(owner.user_id, owner);
+    const clinicId = randomUUID();
+    const facility: OwnedFacilityDTO = {
+      clinic_id: clinicId,
+      slug: `fac-${clinicId.slice(0, 8)}`,
+      clinic_code: `NA-${clinicId.slice(0, 4).toUpperCase()}`,
+      name: params.facilityName,
+      facility_type: params.facilityType,
+      license_number: params.licenseNumber,
+      city: params.city,
+      state: params.state,
+      address_line: params.addressLine,
+      contact_phone: params.facilityPhone,
+      status: "active",
+      active_doctors_count: 0,
+      active_staff_count: 1,
+      created_at: new Date().toISOString(),
+    };
+    this.facilities.push(facility);
+    this.roster.push({
+      membership_id: randomUUID(),
+      clinic_id: clinicId,
+      user_id: owner.user_id,
+      full_name: owner.full_name,
+      role_code: "clinic_owner",
+      status: "active",
+      registration_or_license: null,
+      discipline: null,
+      specialty: null,
+      joined_at: new Date().toISOString(),
+    });
+    return { owner, facility };
+  }
+
+  async listOwnedFacilities(ownerUserId: string): Promise<OwnedFacilityDTO[]> {
+    const ownedIds = new Set(
+      this.roster
+        .filter(
+          (r) =>
+            r.user_id === ownerUserId && r.role_code === "clinic_owner" && r.status === "active",
+        )
+        .map((r) => r.clinic_id),
+    );
+    return this.facilities.filter((f) => ownedIds.has(f.clinic_id));
+  }
+
+  async createAdditionalFacility(params: {
+    ownerUserId: string;
+    facilityName: string;
+    facilityType: FacilityType;
+    licenseNumber: string;
+    city: string;
+    state: string;
+    addressLine: string;
+    facilityPhone: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<OwnedFacilityDTO> {
+    const owner = this.owners.get(params.ownerUserId);
+    if (!owner) throw new OwnerPortalError(403, "OWNER_ACCOUNT_REQUIRED", "Denied", "Not owner.");
+    const res = await this.registerOwnerAndFirstFacility({
+      ...params,
+      ownerFullName: owner.full_name,
+      ownerPhone: owner.contact_phone,
+    });
+    return res.facility;
+  }
+
+  async listFacilityRoster(params: {
+    ownerUserId: string;
+    clinicId: string;
+  }): Promise<FacilityRosterMemberDTO[]> {
+    this.assertOwner(params.ownerUserId, params.clinicId);
+    return this.roster.filter((r) => r.clinic_id === params.clinicId);
+  }
+
+  async onboardDoctorToFacility(params: {
+    ownerUserId: string;
+    clinicId: string;
+    doctorUserId: string;
+    fullName: string;
+    registrationNumber: string;
+    discipline: "medical" | "dental";
+    specialty: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<FacilityRosterMemberDTO> {
+    this.assertOwner(params.ownerUserId, params.clinicId);
+    const fac = this.facilities.find((f) => f.clinic_id === params.clinicId)!;
+    const membershipId = randomUUID();
+    this.doctorRepo.seedDoctor(
+      {
+        user_id: params.doctorUserId,
+        full_name: params.fullName,
+        registration_number: params.registrationNumber,
+        discipline: params.discipline,
+        specialty: params.specialty,
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: membershipId,
+          clinic_id: fac.clinic_id,
+          clinic_slug: fac.slug,
+          clinic_code: fac.clinic_code,
+          clinic_name: fac.name,
+          city: fac.city,
+          state: fac.state,
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+    const member: FacilityRosterMemberDTO = {
+      membership_id: membershipId,
+      clinic_id: params.clinicId,
+      user_id: params.doctorUserId,
+      full_name: params.fullName,
+      role_code: "doctor",
+      status: "active",
+      registration_or_license: params.registrationNumber,
+      discipline: params.discipline,
+      specialty: params.specialty,
+      joined_at: new Date().toISOString(),
+    };
+    this.roster.push(member);
+    return member;
+  }
+
+  async onboardStaffToFacility(params: {
+    ownerUserId: string;
+    clinicId: string;
+    staffUserId: string;
+    fullName: string;
+    staffRole: OnboardableStaffRole;
+    licenseNumber: string | null;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<FacilityRosterMemberDTO> {
+    this.assertOwner(params.ownerUserId, params.clinicId);
+    const member: FacilityRosterMemberDTO = {
+      membership_id: randomUUID(),
+      clinic_id: params.clinicId,
+      user_id: params.staffUserId,
+      full_name: params.fullName,
+      role_code: params.staffRole,
+      status: "active",
+      registration_or_license: params.licenseNumber,
+      discipline: null,
+      specialty: null,
+      joined_at: new Date().toISOString(),
+    };
+    this.roster.push(member);
+    return member;
+  }
+
+  async updateFacilityMemberStatus(params: {
+    ownerUserId: string;
+    clinicId: string;
+    membershipId: string;
+    status: "active" | "suspended" | "revoked";
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<FacilityRosterMemberDTO> {
+    this.assertOwner(params.ownerUserId, params.clinicId);
+    const idx = this.roster.findIndex(
+      (r) => r.membership_id === params.membershipId && r.clinic_id === params.clinicId,
+    );
+    if (idx < 0) {
+      throw new OwnerPortalError(404, "MEMBERSHIP_NOT_FOUND", "Not found", "Membership not found.");
+    }
+    const target = this.roster[idx]!;
+    if (target.role_code === "clinic_owner" && params.status !== "active") {
+      const activeOwners = this.roster.filter(
+        (r) =>
+          r.clinic_id === params.clinicId &&
+          r.role_code === "clinic_owner" &&
+          r.status === "active",
+      );
+      if (activeOwners.length <= 1) {
+        throw new OwnerPortalError(
+          409,
+          "LAST_ACTIVE_OWNER_REQUIRED",
+          "Cannot remove last active owner",
+          "Facility must keep at least one active owner.",
+        );
+      }
+    }
+    const updated: FacilityRosterMemberDTO = { ...target, status: params.status };
+    this.roster[idx] = updated;
+    if (target.role_code === "doctor" && params.status !== "active") {
+      await this.doctorRepo.endClinicSession({
+        userId: target.user_id,
+        requestId: params.requestId,
+        clientIp: params.clientIp,
+        reason: "owner_suspended",
+      });
+    }
+    return updated;
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -1762,6 +2051,7 @@ async function startTestServer(options?: {
   const clinicalRepo = new InMemoryClinicalRepository(repo, doctorRepo, longitudinalRepo);
   const reportRepo = new InMemoryReportRepository(repo, doctorRepo, longitudinalRepo, clinicalRepo);
   const bookingRepo = new InMemoryBookingRepository(repo, doctorRepo);
+  const ownerRepo = new InMemoryOwnerRepository(doctorRepo);
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -1772,6 +2062,7 @@ async function startTestServer(options?: {
     clinicalRepo,
     reportRepo,
     bookingRepo,
+    ownerRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -1793,6 +2084,7 @@ async function startTestServer(options?: {
     clinicalRepo,
     reportRepo,
     bookingRepo,
+    ownerRepo,
     mfaRepo,
   };
 }
@@ -3387,5 +3679,151 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
       body: JSON.stringify({ notes: "Illegal" }),
     });
     expect(patMutateRx.status).toBe(403);
+  });
+
+  it("supports Track C Module 1: Clinic/Hospital Owner registration, license uniqueness, doctor/staff onboarding, last-owner protection & 3-way portal isolation", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Register Facility Owner + licensed clinic
+    const regResp = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Ramesh Shetty",
+        email: "owner@shanticlinic.example.com",
+        contact_phone: "+919845011111",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Shanti Care Hospital",
+        facility_type: "hospital",
+        license_number: "KPME-BLR-2026-9901",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "22 4th Block, Koramangala, Bengaluru",
+        facility_phone: "+918025551234",
+      }),
+    });
+    expect(regResp.status).toBe(201);
+    const ownerCookie = (regResp.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const regBody = (await regResp.json()) as { facility: OwnedFacilityDTO };
+    const clinicId = regBody.facility.clinic_id;
+
+    // 2. Duplicate clinical establishment license number is rejected (409)
+    const dupLicResp = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Another Owner",
+        email: "owner2@shanticlinic.example.com",
+        contact_phone: "+919845022222",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Duplicate License Clinic",
+        facility_type: "clinic",
+        license_number: "kpme-blr-2026-9901",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "45 Main Road, Bengaluru",
+        facility_phone: "+918025550000",
+      }),
+    });
+    expect(dupLicResp.status).toBe(409);
+    expect(((await dupLicResp.json()) as { code: string }).code).toBe("LICENSE_ALREADY_REGISTERED");
+
+    // 3. Owner onboards a verified doctor & a nurse cleanly from UI API
+    const docOnboard = await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicId}/doctors`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        full_name: "Dr. Kavitha Nair",
+        email: "dr.kavitha@shanticlinic.example.com",
+        initial_password: "DoctorStrongPassword!2026",
+        registration_number: "KMC-2026-7711",
+        discipline: "medical",
+        specialty: "Pediatrics",
+      }),
+    });
+    expect(docOnboard.status).toBe(201);
+    const docMember = (await docOnboard.json()) as FacilityRosterMemberDTO;
+
+    const nurseOnboard = await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicId}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        full_name: "Suma Gowda",
+        email: "nurse.suma@shanticlinic.example.com",
+        initial_password: "NurseStrongPassword!2026",
+        staff_role: "nurse",
+        license_number: "KNC-2026-3301",
+      }),
+    });
+    expect(nurseOnboard.status).toBe(201);
+
+    // 4. Strict 3-way portal isolation:
+    // Owner cannot access Patient Portal (/api/v1/portal/* -> 403 PORTAL_ROLE_MISMATCH)
+    const ownerHitPortal = await fetch(`${baseUrl}/api/v1/portal/profile`, {
+      headers: { cookie: ownerCookie },
+    });
+    expect(ownerHitPortal.status).toBe(403);
+    expect(((await ownerHitPortal.json()) as { code: string }).code).toBe("PORTAL_ROLE_MISMATCH");
+
+    // Owner cannot sign in through Doctor or Patient portal_role
+    const ownerAsDoc = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "owner@shanticlinic.example.com",
+        password: "OwnerStrongPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    expect(ownerAsDoc.status).toBe(403);
+
+    // Onboarded doctor signs in through Doctor portal -> 200, but CANNOT access Owner Portal!
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.kavitha@shanticlinic.example.com",
+        password: "DoctorStrongPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    expect(docLogin.status).toBe(200);
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const docHitOwner = await fetch(`${baseUrl}/api/v1/owner/facilities`, {
+      headers: { cookie: docCookie },
+    });
+    expect(docHitOwner.status).toBe(403);
+    expect(((await docHitOwner.json()) as { code: string }).code).toBe("OWNER_ACCOUNT_REQUIRED");
+
+    // 5. Last-active-owner protection prevents self-suspension (409), while suspending doctor succeeds (200)
+    const rosterRes = (await (
+      await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicId}/staff`, {
+        headers: { cookie: ownerCookie },
+      })
+    ).json()) as { items: FacilityRosterMemberDTO[] };
+    const ownerMem = rosterRes.items.find((m) => m.role_code === "clinic_owner")!;
+
+    const selfSuspend = await fetch(
+      `${baseUrl}/api/v1/owner/facilities/${clinicId}/members/${ownerMem.membership_id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json", cookie: ownerCookie },
+        body: JSON.stringify({ status: "suspended" }),
+      },
+    );
+    expect(selfSuspend.status).toBe(409);
+    expect(((await selfSuspend.json()) as { code: string }).code).toBe("LAST_ACTIVE_OWNER_REQUIRED");
+
+    const suspendDoc = await fetch(
+      `${baseUrl}/api/v1/owner/facilities/${clinicId}/members/${docMember.membership_id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json", cookie: ownerCookie },
+        body: JSON.stringify({ status: "suspended" }),
+      },
+    );
+    expect(suspendDoc.status).toBe(200);
+    expect(((await suspendDoc.json()) as { status: string }).status).toBe("suspended");
   });
 });
