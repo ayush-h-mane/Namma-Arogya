@@ -2,7 +2,7 @@
  * Cross-Tab Zero-PHI Cache Invalidation & Hidden-Tab Pre-Display Barrier (PATCH-F1).
  *
  * Invariants:
- * - Uses `BroadcastChannel('clinicsphere:security-events')` with strict Zod `.strict()` schema.
+ * - Uses `BroadcastChannel('namma-arogya:security-events')` with strict Zod `.strict()` schema.
  * - Payload NEVER contains tokens, emails, patient IDs, names, or clinic names!
  * - Any received event IMMEDIATELY cancels in-flight queries and wipes cached memory.
  * - Under Owner-modified ADR-03, `CLINIC_SWITCH` clears clinic-scoped data AND invalidates
@@ -16,7 +16,7 @@ import { z } from "zod";
 
 import { clearAuthMemory } from "./authMemory";
 
-export const SECURITY_CHANNEL_NAME = "clinicsphere:security-events";
+export const SECURITY_CHANNEL_NAME = "namma-arogya:security-events";
 
 export const SecurityEventTypeSchema = z.enum([
   "LOGOUT",

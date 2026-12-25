@@ -62,7 +62,7 @@ npm run build:amplify
 ---
 
 ## Security & Architecture Guardrails
-- **Zero-PHI Browser Storage:** Auth cookies are strictly `HttpOnly; Secure`; React Query runs strictly in RAM with `BroadcastChannel('clinicsphere:security-events')` cross-tab instant wipe (`SecurityGate`); enforced in CI by [check_no_secrets.mjs](apps/web/scripts/check_no_secrets.mjs).
+- **Zero-PHI Browser Storage:** Auth cookies are strictly `HttpOnly; Secure`; React Query runs strictly in RAM with `BroadcastChannel('namma-arogya:security-events')` cross-tab instant wipe (`SecurityGate`); enforced in CI by [check_no_secrets.mjs](apps/web/scripts/check_no_secrets.mjs).
 - **Zero Aadhaar:** Strictly excluded from UI, Zod `.strict()` schemas (`422`), and PostgreSQL tables.
 - **Database Enforcement:** All 12 application tables have Row Level Security enabled, `private.*` trigger functions pin `SET search_path = ''`, finalized encounters/prescriptions/reports/audit logs are enforced immutable at the PostgreSQL 17 trigger layer (`SQLSTATE 55000`), and `.gitattributes` locks LF line endings on all `*.sql` migrations.
 - **Private S3 Reports Vault:** Account-regional bucket in `ap-south-1`, Block Public Access enabled, ACLs disabled (`BucketOwnerEnforced`), SSE-S3 `AES256` + Bucket Keys + `SSE-C` blocked, Versioning enabled, HTTPS-only `DenyInsecureTransport` policy, ABAC enabled, S3 Server Access Logs delivered to CloudWatch, and least-privilege Amplify IAM integration (zero static AWS keys).

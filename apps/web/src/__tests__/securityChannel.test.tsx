@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { SecurityGate } from "../components/SecurityGate";
 import { getAccessToken, setAuthSessionState } from "../lib/authMemory";
 import { initI18n } from "../lib/i18n";
-import { createClinicSphereQueryClient } from "../lib/queryClient";
+import { createNammaArogyaQueryClient } from "../lib/queryClient";
 import { queryKeys } from "../lib/queryKeys";
 import { createSecurityChannelController } from "../lib/securityChannel";
 
@@ -48,8 +48,8 @@ describe("Cross-tab BroadcastChannel invalidation & hidden-tab pre-display barri
   it("immediately wipes cache and engages opaque barrier in a hidden tab on LOGOUT_ALL", async () => {
     initI18n();
     const bus = new InMemoryBroadcastBus();
-    const tab1Qc = createClinicSphereQueryClient();
-    const tab2Qc = createClinicSphereQueryClient();
+    const tab1Qc = createNammaArogyaQueryClient();
+    const tab2Qc = createNammaArogyaQueryClient();
 
     // Seed protected query data & RAM token in Tab 2
     tab2Qc.setQueryData(queryKeys.clinic.sessionCheck("clinic-a"), { sensitive: "cached" });
@@ -114,8 +114,8 @@ describe("Cross-tab BroadcastChannel invalidation & hidden-tab pre-display barri
 
   it("clears clinic-scoped queries and locks sibling tab on CLINIC_SWITCH (ADR-03)", async () => {
     const bus = new InMemoryBroadcastBus();
-    const tab1Qc = createClinicSphereQueryClient();
-    const tab2Qc = createClinicSphereQueryClient();
+    const tab1Qc = createNammaArogyaQueryClient();
+    const tab2Qc = createNammaArogyaQueryClient();
 
     tab2Qc.setQueryData(queryKeys.clinic.sessionCheck("clinic-a"), { clinic: "A" });
     setAuthSessionState({ accessToken: "ram-jwt-clinic-a", activeClinicId: "clinic-a" });

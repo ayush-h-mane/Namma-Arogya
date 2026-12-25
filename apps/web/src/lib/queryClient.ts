@@ -22,7 +22,7 @@ export function shouldRetryRequest(failureCount: number, error: unknown): boolea
   return failureCount < 1;
 }
 
-export function createClinicSphereQueryClient(): QueryClient {
+export function createNammaArogyaQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {

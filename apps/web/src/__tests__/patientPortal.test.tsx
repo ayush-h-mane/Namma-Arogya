@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 import { initI18n } from "../lib/i18n";
-import { createClinicSphereQueryClient } from "../lib/queryClient";
+import { createNammaArogyaQueryClient } from "../lib/queryClient";
 import { createSecurityChannelController } from "../lib/securityChannel";
 import { PatientPortalPage } from "../pages/PatientPortalPage";
 import { PatientRegisterPage } from "../pages/PatientRegisterPage";
@@ -212,7 +212,7 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
       return new Response("{}", { status: 404 });
     });
 
-    const qc = createClinicSphereQueryClient();
+    const qc = createNammaArogyaQueryClient();
     const channel = createSecurityChannelController(qc);
 
     const { container } = render(
