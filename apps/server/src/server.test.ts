@@ -55,6 +55,22 @@ import {
   isValidNammaArogyaPatientId,
   normalizeNammaArogyaPatientId,
 } from "./patientId.js";
+import {
+  MfaError,
+  type MfaEnrollOutcomeDTO,
+  type MfaRepository,
+  type MfaStatusDTO,
+  type MfaVerifyOutcomeDTO,
+} from "./mfaRepository.js";
+import {
+  buildOtpAuthUri,
+  computeTotpForStep,
+  generateRecoveryCodes,
+  generateTotpSecretBase32,
+  hashRecoveryCode,
+  verifyRecoveryCodeHash,
+  verifyTotpCode,
+} from "./mfaTotp.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
 import type {
   ClinicalReportDTO,
@@ -1384,7 +1400,189 @@ class InMemoryReportRepository implements ReportRepository {
   }
 }
 
-async function startTestServer(options?: { requireEmailVerification?: boolean }) {
+class InMemoryMfaRepository implements MfaRepository {
+  factors: Array<{
+    id: string;
+    user_id: string;
+    friendly_name: string;
+    secret_base32: string;
+    status: "pending" | "verified" | "revoked";
+    last_used_step: number | null;
+    recovery_code_hashes: string[];
+  }> = [];
+  elevatedSessions: Array<{
+    user_id: string;
+    factor_id: string;
+    session_token_hash: string;
+    expires_at: string;
+    revoked_at: string | null;
+  }> = [];
+
+  async getStatus(params: {
+    userId: string;
+    isVerifiedDoctor: boolean;
+    sessionTokenHash: string;
+    enforceDoctorMfa: boolean;
+  }): Promise<MfaStatusDTO> {
+    if (!params.isVerifiedDoctor) {
+      return {
+        aal: "aal1",
+        mfa_enforced_by_role: false,
+        mfa_required: false,
+        enrollment_required: false,
+        factors: [],
+        remaining_recovery_codes: 0,
+      };
+    }
+    const activeFactors = this.factors.filter(
+      (f) => f.user_id === params.userId && (f.status === "pending" || f.status === "verified"),
+    );
+    const verified = activeFactors.find((f) => f.status === "verified");
+    const isElevated = Boolean(
+      verified &&
+        this.elevatedSessions.some(
+          (s) =>
+            s.user_id === params.userId &&
+            s.factor_id === verified.id &&
+            s.session_token_hash === params.sessionTokenHash &&
+            s.revoked_at === null &&
+            new Date(s.expires_at).getTime() > Date.now(),
+        ),
+    );
+    const mustComplete = Boolean(verified) || params.enforceDoctorMfa;
+    return {
+      aal: isElevated ? "aal2" : "aal1",
+      mfa_enforced_by_role: mustComplete,
+      mfa_required: mustComplete && !isElevated,
+      enrollment_required: params.enforceDoctorMfa && !verified,
+      factors: activeFactors.map((f) => ({
+        id: f.id,
+        factor_type: "totp",
+        status: f.status,
+        friendly_name: f.friendly_name,
+      })),
+      remaining_recovery_codes: verified?.recovery_code_hashes.length ?? 0,
+    };
+  }
+
+  async startEnrollment(params: {
+    userId: string;
+    email: string;
+    friendlyName?: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<MfaEnrollOutcomeDTO> {
+    if (this.factors.some((f) => f.user_id === params.userId && f.status === "verified")) {
+      throw new MfaError(409, "MFA_ALREADY_ENROLLED", "Already enrolled", "MFA already verified.");
+    }
+    for (const f of this.factors) {
+      if (f.user_id === params.userId && f.status === "pending") f.status = "revoked";
+    }
+    const secret = generateTotpSecretBase32();
+    const id = randomUUID();
+    const friendlyName = params.friendlyName ?? "Authenticator App";
+    this.factors.push({
+      id,
+      user_id: params.userId,
+      friendly_name: friendlyName,
+      secret_base32: secret,
+      status: "pending",
+      last_used_step: null,
+      recovery_code_hashes: [],
+    });
+    return {
+      factor_id: id,
+      friendly_name: friendlyName,
+      secret_base32: secret,
+      otpauth_uri: buildOtpAuthUri({ accountEmail: params.email, secretBase32: secret }),
+    };
+  }
+
+  async verifyCode(params: {
+    userId: string;
+    factorId?: string;
+    code: string;
+    sessionTokenHash: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<MfaVerifyOutcomeDTO> {
+    const factor = this.factors.find(
+      (f) =>
+        f.user_id === params.userId &&
+        (f.status === "verified" || f.status === "pending") &&
+        (!params.factorId || f.id === params.factorId),
+    );
+    if (!factor) {
+      throw new MfaError(404, "MFA_FACTOR_NOT_FOUND", "Not enrolled", "Enroll MFA first.");
+    }
+    const totp = verifyTotpCode({
+      secretBase32: factor.secret_base32,
+      code: params.code,
+      lastUsedStep: factor.last_used_step,
+    });
+    let usedRecovery = false;
+    if (!totp.valid && factor.status === "verified") {
+      const idx = factor.recovery_code_hashes.findIndex((h) => verifyRecoveryCodeHash(params.code, h));
+      if (idx >= 0) {
+        usedRecovery = true;
+        factor.recovery_code_hashes.splice(idx, 1);
+      }
+    }
+    if (!totp.valid && !usedRecovery) {
+      throw new MfaError(401, "INVALID_MFA_CODE", "Invalid code", "Invalid or replayed code.");
+    }
+    let newlyEnrolled = false;
+    let recoveryCodes: string[] | undefined;
+    if (factor.status === "pending") {
+      newlyEnrolled = true;
+      factor.status = "verified";
+      factor.last_used_step = totp.matchedStep;
+      recoveryCodes = generateRecoveryCodes(8);
+      factor.recovery_code_hashes = recoveryCodes.map((c) => hashRecoveryCode(c));
+    } else if (!usedRecovery) {
+      factor.last_used_step = totp.matchedStep;
+    }
+
+    for (const s of this.elevatedSessions) {
+      if (s.user_id === params.userId && s.session_token_hash === params.sessionTokenHash) {
+        s.revoked_at = new Date().toISOString();
+      }
+    }
+    const expiresAt = new Date(Date.now() + 8 * 3600_000).toISOString();
+    this.elevatedSessions.push({
+      user_id: params.userId,
+      factor_id: factor.id,
+      session_token_hash: params.sessionTokenHash,
+      expires_at: expiresAt,
+      revoked_at: null,
+    });
+    return {
+      aal: "aal2",
+      factor_id: factor.id,
+      newly_enrolled: newlyEnrolled,
+      used_recovery_code: usedRecovery,
+      ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}),
+      remaining_recovery_codes: factor.recovery_code_hashes.length,
+      expires_at: expiresAt,
+    };
+  }
+
+  async revokeSessionElevation(params: { userId: string; sessionTokenHash?: string }): Promise<void> {
+    for (const s of this.elevatedSessions) {
+      if (
+        s.user_id === params.userId &&
+        (!params.sessionTokenHash || s.session_token_hash === params.sessionTokenHash)
+      ) {
+        s.revoked_at = new Date().toISOString();
+      }
+    }
+  }
+}
+
+async function startTestServer(options?: {
+  requireEmailVerification?: boolean;
+  enforceDoctorMfa?: boolean;
+}) {
   const auth = new FakeAuthGateway();
   auth.requireEmailVerification = options?.requireEmailVerification ?? false;
   const repo = new InMemoryPatientRepository();
@@ -1392,6 +1590,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
   const longitudinalRepo = new InMemoryLongitudinalRepository(repo, doctorRepo);
   const clinicalRepo = new InMemoryClinicalRepository(repo, doctorRepo, longitudinalRepo);
   const reportRepo = new InMemoryReportRepository(repo, doctorRepo, longitudinalRepo, clinicalRepo);
+  const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
     auth,
@@ -1400,6 +1599,8 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
     longitudinalRepo,
     clinicalRepo,
     reportRepo,
+    mfaRepo,
+    enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
     backendHealthCheck: async () => true,
     appUrl: "https://namma-arogya.amplify.app",
@@ -1418,6 +1619,7 @@ async function startTestServer(options?: { requireEmailVerification?: boolean })
     longitudinalRepo,
     clinicalRepo,
     reportRepo,
+    mfaRepo,
   };
 }
 
@@ -2641,5 +2843,182 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
     });
     expect(patHitDoctor.status).toBe(403);
     expect(((await patHitDoctor.json()) as { code: string }).code).toBe("DOCTOR_NOT_VERIFIED");
+  });
+
+  it("enforces Slice 6 Pre-PHI gates: HTTP security headers, B-AUTH-01 rate limits, and mandatory Doctor AAL2 MFA + recovery codes", async () => {
+    const { baseUrl, auth, doctorRepo } = await startTestServer({ enforceDoctorMfa: true });
+
+    // 1. Verify strict HTTP security headers on API responses
+    const ready = await fetch(`${baseUrl}/api/v1/health/ready`);
+    expect(ready.status).toBe(200);
+    expect(ready.headers.get("strict-transport-security")).toContain("max-age=63072000");
+    expect(ready.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(ready.headers.get("permissions-policy")).toContain("camera=()");
+    expect(ready.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(ready.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(ready.headers.get("x-frame-options")).toBe("DENY");
+    expect(ready.headers.get("cache-control")).toContain("no-store");
+
+    // 2. Seed verified doctor & confirm login flags mfa_required=true and blocks clinical routes until AAL2
+    const docSignup = await auth.signUpWithEmail({
+      email: "dr.mfa.gate@nammaarogya.example.com",
+      password: "DoctorMfaPassword!2026",
+      fullName: "Dr. MFA Enforced",
+    });
+    const clinicId = randomUUID();
+    doctorRepo.seedDoctor(
+      {
+        user_id: docSignup.user.id,
+        full_name: "Dr. MFA Enforced",
+        registration_number: "KMC-MFA-2026",
+        discipline: "medical",
+        specialty: "Internal Medicine",
+        verification_status: "verified",
+      },
+      [
+        {
+          membership_id: randomUUID(),
+          clinic_id: clinicId,
+          clinic_slug: "mfa-clinic",
+          clinic_code: "NA-MFA-01",
+          clinic_name: "MFA Verified Clinic",
+          city: "Bengaluru",
+          state: "Karnataka",
+          clinic_status: "active",
+          membership_status: "active",
+          role_code: "doctor",
+        },
+      ],
+    );
+
+    const loginResp = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.mfa.gate@nammaarogya.example.com",
+        password: "DoctorMfaPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    expect(loginResp.status).toBe(200);
+    const docCookie = (loginResp.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const loginBody = (await loginResp.json()) as {
+      aal: string;
+      mfa_required: boolean;
+      mfa_enrollment_required: boolean;
+    };
+    expect(loginBody.aal).toBe("aal1");
+    expect(loginBody.mfa_required).toBe(true);
+    expect(loginBody.mfa_enrollment_required).toBe(true);
+
+    // Un-elevated doctor cannot start a clinic session or access clinical routes -> 403 MFA_REQUIRED
+    const blockedStart = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_id: clinicId }),
+    });
+    expect(blockedStart.status).toBe(403);
+    expect(((await blockedStart.json()) as { code: string }).code).toBe("MFA_REQUIRED");
+
+    const blockedWs = await fetch(`${baseUrl}/api/v1/clinics/mfa-clinic/doctor/workspace`, {
+      headers: { cookie: docCookie },
+    });
+    expect(blockedWs.status).toBe(403);
+    expect(((await blockedWs.json()) as { code: string }).code).toBe("MFA_REQUIRED");
+
+    // 3. Doctor enrolls TOTP authenticator and verifies with live RFC 6238 code
+    const enrollResp = await fetch(`${baseUrl}/api/v1/auth/mfa/enroll`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ friendly_name: "Doctor Phone" }),
+    });
+    expect(enrollResp.status).toBe(201);
+    const enrolled = (await enrollResp.json()) as { factor_id: string; secret_base32: string };
+    const step = Math.floor(Date.now() / 1000 / 30);
+    const liveCode = computeTotpForStep(enrolled.secret_base32, step);
+
+    const verifyResp = await fetch(`${baseUrl}/api/v1/auth/mfa/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ factor_id: enrolled.factor_id, code: liveCode }),
+    });
+    expect(verifyResp.status).toBe(200);
+    const verifiedBody = (await verifyResp.json()) as {
+      aal: string;
+      newly_enrolled: boolean;
+      recovery_codes: string[];
+    };
+    expect(verifiedBody.aal).toBe("aal2");
+    expect(verifiedBody.newly_enrolled).toBe(true);
+    expect(verifiedBody.recovery_codes).toHaveLength(8);
+
+    // Replaying the same TOTP code must be rejected with 401
+    const replayResp = await fetch(`${baseUrl}/api/v1/auth/mfa/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ factor_id: enrolled.factor_id, code: liveCode }),
+    });
+    expect(replayResp.status).toBe(401);
+
+    // Now AAL2-elevated doctor can start clinic session cleanly!
+    const allowedStart = await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_id: clinicId }),
+    });
+    expect(allowedStart.status).toBe(200);
+
+    // 4. New login session starts at AAL1 again; recovery code elevates once and burns on reuse
+    const login2 = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.mfa.gate@nammaarogya.example.com",
+        password: "DoctorMfaPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    const docCookie2 = (login2.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(((await login2.json()) as { mfa_required: boolean }).mfa_required).toBe(true);
+
+    const oneTimeCode = verifiedBody.recovery_codes[0]!;
+    const recOk = await fetch(`${baseUrl}/api/v1/auth/mfa/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie2 },
+      body: JSON.stringify({ code: oneTimeCode }),
+    });
+    expect(recOk.status).toBe(200);
+    expect(((await recOk.json()) as { remaining_recovery_codes: number }).remaining_recovery_codes).toBe(7);
+
+    // Reusing burned recovery code fails with 401
+    const recReuse = await fetch(`${baseUrl}/api/v1/auth/mfa/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie2 },
+      body: JSON.stringify({ code: oneTimeCode }),
+    });
+    expect(recReuse.status).toBe(401);
+
+    // 5. B-AUTH-01 login brute-force rate limit returns HTTP 429 + Retry-After after 20/min
+    let saw429 = false;
+    for (let i = 0; i < 22; i += 1) {
+      const attempt = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "203.0.113.77",
+        },
+        body: JSON.stringify({
+          email: "brute.force.test@nammaarogya.example.com",
+          password: "WrongPassword123!",
+          portal_role: "doctor",
+        }),
+      });
+      if (attempt.status === 429) {
+        expect(Number(attempt.headers.get("retry-after"))).toBeGreaterThan(0);
+        saw429 = true;
+        break;
+      }
+    }
+    expect(saw429).toBe(true);
   });
 });

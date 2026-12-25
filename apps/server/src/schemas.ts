@@ -157,6 +157,30 @@ export const ResetPasswordSchema = z
   })
   .strict();
 
+export const MfaEnrollSchema = z
+  .object({
+    friendly_name: z.string().trim().min(2).max(80).optional(),
+  })
+  .strict();
+
+export const MfaChallengeSchema = z
+  .object({
+    factor_id: z.string().uuid("Provide a valid MFA factor UUID."),
+  })
+  .strict();
+
+export const MfaVerifySchema = z
+  .object({
+    factor_id: z.string().uuid().optional(),
+    challenge_id: z.string().max(128).optional(),
+    code: z
+      .string()
+      .trim()
+      .min(6, "Enter the 6-digit authenticator code or an 8-character recovery code.")
+      .max(16),
+  })
+  .strict();
+
 export const StartDoctorClinicSessionSchema = z
   .object({
     clinic_id: z.string().uuid("Provide a valid clinic UUID.").optional(),
@@ -390,6 +414,11 @@ const FORBIDDEN_METADATA_KEYS = new Set([
   "refresh_token",
   "token",
   "secret",
+  "secret_base32",
+  "secret_ciphertext",
+  "otpauth_uri",
+  "recovery_codes",
+  "totp_code",
   "clinical_notes",
   "examination_findings",
   "examination_analysis",
