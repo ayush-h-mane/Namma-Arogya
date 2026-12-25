@@ -649,6 +649,37 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                             </tbody>
                           </table>
                         </div>
+                        {rx.dispense_logs && rx.dispense_logs.length > 0 && (
+                          <div style={{ marginTop: "0.75rem" }}>
+                            <strong style={{ fontSize: "0.84rem" }}>
+                              Pharmacy Dispense Status (Read-Only)
+                            </strong>
+                            <ul className="cs-member-list" style={{ marginTop: "0.35rem" }}>
+                              {rx.dispense_logs.map((dl) => (
+                                <li key={dl.id} className="cs-member-row">
+                                  <div>
+                                    <span className="cs-badge">
+                                      {dl.dispense_status.replace("_", " ")}
+                                    </span>{" "}
+                                    <strong>{dl.clinic_name}</strong> · {dl.dispensed_by_name}
+                                    {dl.batch_reference ? ` · Batch: ${dl.batch_reference}` : ""}
+                                    {dl.dispensed_items_summary && (
+                                      <div
+                                        className="cs-muted"
+                                        style={{ fontSize: "0.84rem", marginBottom: 0 }}
+                                      >
+                                        {dl.dispensed_items_summary}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="cs-muted" style={{ fontSize: "0.8rem" }}>
+                                    {new Date(dl.dispensed_at).toLocaleString()}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </article>
                     ))}
                   </div>

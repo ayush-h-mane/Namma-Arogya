@@ -1,0 +1,528 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+
+import {
+  ApiProblemError,
+  authApi,
+  pharmacyApi,
+  type PharmacyPatientLookupResult,
+  type PharmacyPrescription,
+} from "../lib/apiClient";
+import { clearAuthMemory } from "../lib/authMemory";
+import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import { queryKeys } from "../lib/queryKeys";
+import type { SecurityChannelController } from "../lib/securityChannel";
+
+interface PharmacyPortalPageProps {
+  securityChannel: SecurityChannelController;
+}
+
+export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps) {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [selectedClinicId, setSelectedClinicId] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<"lookup" | "history">("lookup");
+  const [patientIdInput, setPatientIdInput] = useState("");
+  const [lookupResult, setLookupResult] = useState<PharmacyPatientLookupResult | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+
+  // Per-prescription dispense form state
+  const [dispensingRxId, setDispensingRxId] = useState<string | null>(null);
+  const [dispenseStatus, setDispenseStatus] = useState<"dispensed" | "partially_dispensed">(
+    "dispensed",
+  );
+  const [dispensedSummary, setDispensedSummary] = useState("");
+  const [batchReference, setBatchReference] = useState("");
+  const [pharmacistNotes, setPharmacistNotes] = useState("");
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+
+  const wsQuery = useQuery({
+    queryKey: queryKeys.pharmacy.workspace(selectedClinicId || undefined),
+    queryFn: ({ signal }) => pharmacyApi.getWorkspace(selectedClinicId || undefined, signal),
+    staleTime: 20_000,
+    retry: false,
+  });
+
+  const activeClinicId = selectedClinicId || wsQuery.data?.clinics[0]?.clinic_id || "";
+
+  const lookupMutation = useMutation({
+    mutationFn: () =>
+      pharmacyApi.lookupPrescriptions({
+        clinic_id: activeClinicId,
+        namma_arogya_id: patientIdInput.trim(),
+      }),
+    onSuccess: (data) => {
+      setLookupResult(data);
+      setLookupError(null);
+      setActionMsg(null);
+      setActionErr(null);
+      setDispensingRxId(null);
+    },
+    onError: (err) => {
+      setLookupResult(null);
+      setLookupError(
+        err instanceof ApiProblemError ? err.detail : "Unable to look up prescriptions.",
+      );
+    },
+  });
+
+  const dispenseMutation = useMutation({
+    mutationFn: (prescriptionId: string) =>
+      pharmacyApi.recordDispense(prescriptionId, {
+        clinic_id: activeClinicId,
+        dispense_status: dispenseStatus,
+        dispensed_items_summary: dispensedSummary.trim(),
+        batch_reference: batchReference.trim(),
+        pharmacist_notes: pharmacistNotes.trim(),
+      }),
+    onSuccess: (createdLog) => {
+      setActionMsg(
+        `Recorded ${createdLog.dispense_status.replace("_", " ")} status (audited & immutable).`,
+      );
+      setActionErr(null);
+      setDispensingRxId(null);
+      setDispensedSummary("");
+      setBatchReference("");
+      setPharmacistNotes("");
+      // Update visible lookup result immediately and refresh workspace recent log
+      setLookupResult((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          prescriptions: prev.prescriptions.map((rx) =>
+            rx.id === createdLog.prescription_id
+              ? { ...rx, dispense_logs: [createdLog, ...rx.dispense_logs] }
+              : rx,
+          ),
+        };
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.pharmacy.all() });
+    },
+    onError: (err) => {
+      setActionErr(err instanceof ApiProblemError ? err.detail : "Unable to record dispensing.");
+    },
+  });
+
+  async function handleSignOut() {
+    await authApi.logout().catch(() => undefined);
+    clearAuthMemory();
+    queryClient.clear();
+    securityChannel.broadcast("LOGOUT");
+    navigate("/login?portal=pharmacist", { replace: true });
+  }
+
+  function handleLookupSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!activeClinicId || !patientIdInput.trim()) return;
+    setLookupError(null);
+    lookupMutation.mutate();
+  }
+
+  function openDispenseForm(rx: PharmacyPrescription) {
+    setDispensingRxId(rx.id);
+    setDispenseStatus("dispensed");
+    setDispensedSummary(
+      rx.items.length > 0
+        ? `Dispensed ${rx.items.length} prescribed item(s): ${rx.items.map((i) => i.medicine_name).join(", ")}`
+        : "",
+    );
+    setBatchReference("");
+    setPharmacistNotes("");
+    setActionErr(null);
+    setActionMsg(null);
+  }
+
+  function handleDispenseSubmit(e: FormEvent, prescriptionId: string) {
+    e.preventDefault();
+    if (!activeClinicId) return;
+    setActionErr(null);
+    dispenseMutation.mutate(prescriptionId);
+  }
+
+  if (wsQuery.isLoading) {
+    return <main className="cs-loading-shell cs-pharmacy-theme">Loading Pharmacy Portal...</main>;
+  }
+
+  if (wsQuery.isError) {
+    const detail =
+      wsQuery.error instanceof ApiProblemError
+        ? wsQuery.error.detail
+        : "Sign in with a facility-provisioned Pharmacist account to access this portal.";
+    return (
+      <main className="cs-auth-layout cs-pharmacy-theme">
+        <section className="cs-card cs-auth-card">
+          <span className="cs-badge">Pharmacy Portal</span>
+          <h2>Pharmacist Access Required</h2>
+          <p className="cs-muted">{detail}</p>
+          <button type="button" className="cs-btn cs-btn-primary" onClick={() => void handleSignOut()}>
+            Return to Sign In
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  const ws = wsQuery.data!;
+
+  return (
+    <div className="cs-shell cs-pharmacy-theme">
+      <header className="cs-topbar">
+        <div className="cs-brand-lockup">
+          <span className="cs-brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+            </svg>
+          </span>
+          <div>
+            <strong>{t("app.name")}</strong>
+            <div className="cs-muted" style={{ fontSize: "0.78rem", margin: 0 }}>
+              {ws.pharmacist.full_name}
+              {ws.pharmacist.license_number ? ` · Lic: ${ws.pharmacist.license_number}` : ""}
+            </div>
+          </div>
+          <span className="cs-badge">Pharmacy Portal</span>
+        </div>
+
+        <div className="cs-topbar-actions">
+          {ws.clinics.length > 1 && (
+            <select
+              aria-label="Select facility"
+              value={activeClinicId}
+              onChange={(e) => {
+                setSelectedClinicId(e.target.value);
+                setLookupResult(null);
+              }}
+            >
+              {ws.clinics.map((c) => (
+                <option key={c.clinic_id} value={c.clinic_id}>
+                  {c.clinic_name} ({c.city})
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            aria-label={t("app.languageLabel")}
+            value={i18n.language}
+            onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
+          >
+            <option value="en">English</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+          <button type="button" className="cs-btn cs-btn-secondary" onClick={() => void handleSignOut()}>
+            {t("auth.signOut")}
+          </button>
+        </div>
+      </header>
+
+      <main className="cs-main">
+        <section className="cs-card" style={{ marginBottom: "1rem" }}>
+          <div className="cs-record-header" style={{ marginBottom: 0 }}>
+            <div>
+              <h2 style={{ marginBottom: "0.25rem" }}>
+                {ws.clinics.find((c) => c.clinic_id === activeClinicId)?.clinic_name ??
+                  "Facility Pharmacy"}
+              </h2>
+              <p className="cs-muted" style={{ marginBottom: 0 }}>
+                Privacy scope: Pharmacists can verify doctor-finalized prescriptions and record
+                immutable dispensing logs. Private doctor notes, diagnoses, reports, and full
+                medical history are never exposed here.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <nav className="cs-tabs" aria-label="Pharmacy Portal sections">
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "lookup" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("lookup")}
+          >
+            Verify &amp; Dispense Prescriptions
+          </button>
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("history")}
+          >
+            Recent Dispense Log ({ws.recent_dispenses.length})
+          </button>
+        </nav>
+
+        {actionMsg && <p className="cs-alert cs-alert-info">{actionMsg}</p>}
+        {actionErr && (
+          <p className="cs-alert cs-alert-error" role="alert">
+            {actionErr}
+          </p>
+        )}
+
+        {activeTab === "lookup" && (
+          <section className="cs-card">
+            <h2>Look Up Finalized Prescriptions by Patient ID</h2>
+            <p className="cs-muted">
+              Enter the patient&apos;s Namma Arogya ID (e.g., <code>NA-XXXX-XXXX-C</code>). Every
+              lookup is rate-limited and recorded in the immutable audit log.
+            </p>
+            <form onSubmit={handleLookupSubmit} className="cs-inline-form">
+              <input
+                type="text"
+                required
+                placeholder="NA-XXXX-XXXX-C"
+                value={patientIdInput}
+                onChange={(e) => setPatientIdInput(e.target.value)}
+                aria-label="Namma Arogya Patient ID"
+              />
+              <button
+                type="submit"
+                className="cs-btn cs-btn-primary"
+                disabled={lookupMutation.isPending}
+              >
+                {lookupMutation.isPending ? "Verifying..." : "Verify Prescriptions"}
+              </button>
+            </form>
+
+            {lookupError && (
+              <p className="cs-alert cs-alert-error" role="alert" style={{ marginTop: "0.85rem" }}>
+                {lookupError}
+              </p>
+            )}
+
+            {lookupResult && (
+              <div style={{ marginTop: "1.25rem" }} data-testid="pharmacy-lookup-results">
+                <div className="cs-record-item" style={{ marginBottom: "1rem" }}>
+                  <span className="cs-badge">VERIFIED PATIENT</span>
+                  <h3 style={{ margin: "0.35rem 0 0.1rem" }}>{lookupResult.patient.full_name}</h3>
+                  <div className="cs-muted" style={{ fontSize: "0.86rem", marginBottom: 0 }}>
+                    Patient ID: <code>{lookupResult.patient.namma_arogya_id}</code> ·{" "}
+                    {lookupResult.prescriptions.length} finalized prescription(s)
+                  </div>
+                </div>
+
+                {lookupResult.prescriptions.length === 0 ? (
+                  <p className="cs-muted">
+                    No doctor-finalized prescriptions exist for this patient yet. Draft
+                    prescriptions cannot be dispensed.
+                  </p>
+                ) : (
+                  <div className="cs-record-list">
+                    {lookupResult.prescriptions.map((rx) => (
+                      <article key={rx.id} className="cs-record-item">
+                        <div className="cs-record-header">
+                          <div>
+                            <span className="cs-badge">{rx.status.toUpperCase()}</span>
+                            {rx.dispense_logs.length > 0 && (
+                              <span
+                                className="cs-badge"
+                                style={{ marginLeft: "0.4rem" }}
+                              >
+                                {rx.dispense_logs[0]!.dispense_status.replace("_", " ").toUpperCase()}
+                              </span>
+                            )}
+                            <div className="cs-muted" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
+                              {rx.authoring_doctor_name} ({rx.authoring_doctor_specialty}) ·{" "}
+                              {rx.authoring_clinic_name}, {rx.authoring_clinic_city} ·{" "}
+                              {new Date(rx.issued_at).toLocaleDateString()}
+                            </div>
+                          </div>
+                          {dispensingRxId !== rx.id && (
+                            <button
+                              type="button"
+                              className="cs-btn cs-btn-primary"
+                              onClick={() => openDispenseForm(rx)}
+                            >
+                              Record Dispensing
+                            </button>
+                          )}
+                        </div>
+
+                        {rx.notes && (
+                          <p style={{ margin: "0.45rem 0" }}>
+                            <strong>Prescription Instructions:</strong> {rx.notes}
+                          </p>
+                        )}
+
+                        <div className="cs-table-wrap">
+                          <table className="cs-rx-table">
+                            <thead>
+                              <tr>
+                                <th>Medicine</th>
+                                <th>Dosage</th>
+                                <th>Frequency</th>
+                                <th>Duration</th>
+                                <th>Instructions</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {rx.items.map((it) => (
+                                <tr key={it.id}>
+                                  <td>{it.medicine_name}</td>
+                                  <td>{it.dosage}</td>
+                                  <td>{it.frequency}</td>
+                                  <td>{it.duration}</td>
+                                  <td>{it.instructions || "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {rx.dispense_logs.length > 0 && (
+                          <div style={{ marginTop: "0.75rem" }}>
+                            <strong style={{ fontSize: "0.84rem" }}>Dispense History (Immutable)</strong>
+                            <ul className="cs-member-list" style={{ marginTop: "0.35rem" }}>
+                              {rx.dispense_logs.map((dl) => (
+                                <li key={dl.id} className="cs-member-row">
+                                  <div>
+                                    <span className="cs-badge">
+                                      {dl.dispense_status.replace("_", " ")}
+                                    </span>{" "}
+                                    <strong>{dl.clinic_name}</strong> · {dl.dispensed_by_name}
+                                    {dl.batch_reference ? ` · Batch: ${dl.batch_reference}` : ""}
+                                    {dl.dispensed_items_summary && (
+                                      <div className="cs-muted" style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                                        {dl.dispensed_items_summary}
+                                      </div>
+                                    )}
+                                    {dl.pharmacist_notes && (
+                                      <div className="cs-muted" style={{ fontSize: "0.82rem", marginBottom: 0 }}>
+                                        Note: {dl.pharmacist_notes}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="cs-muted" style={{ fontSize: "0.8rem" }}>
+                                    {new Date(dl.dispensed_at).toLocaleString()}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {dispensingRxId === rx.id && (
+                          <form
+                            onSubmit={(e) => handleDispenseSubmit(e, rx.id)}
+                            className="cs-form"
+                            style={{
+                              marginTop: "0.9rem",
+                              paddingTop: "0.85rem",
+                              borderTop: "1px solid var(--na-border)",
+                            }}
+                          >
+                            <h4 style={{ margin: 0 }}>Record Audited Dispensing</h4>
+                            <div className="cs-grid-2">
+                              <label className="cs-field">
+                                <span>Dispense Status</span>
+                                <select
+                                  value={dispenseStatus}
+                                  onChange={(e) =>
+                                    setDispenseStatus(
+                                      e.target.value as "dispensed" | "partially_dispensed",
+                                    )
+                                  }
+                                >
+                                  <option value="dispensed">Dispensed (Complete)</option>
+                                  <option value="partially_dispensed">Partially Dispensed</option>
+                                </select>
+                              </label>
+                              <label className="cs-field">
+                                <span>Batch / Lot Reference (optional)</span>
+                                <input
+                                  type="text"
+                                  maxLength={100}
+                                  placeholder="e.g., BTH-2026-09A"
+                                  value={batchReference}
+                                  onChange={(e) => setBatchReference(e.target.value)}
+                                />
+                              </label>
+                            </div>
+                            <label className="cs-field">
+                              <span>Dispensed Items Summary</span>
+                              <input
+                                type="text"
+                                maxLength={1000}
+                                value={dispensedSummary}
+                                onChange={(e) => setDispensedSummary(e.target.value)}
+                              />
+                            </label>
+                            <label className="cs-field">
+                              <span>Pharmacist Counseling Notes (optional)</span>
+                              <textarea
+                                rows={2}
+                                maxLength={1000}
+                                placeholder="e.g., Counseled on taking after meals"
+                                value={pharmacistNotes}
+                                onChange={(e) => setPharmacistNotes(e.target.value)}
+                              />
+                            </label>
+                            <div className="cs-inline-form">
+                              <button
+                                type="submit"
+                                className="cs-btn cs-btn-primary"
+                                disabled={dispenseMutation.isPending}
+                              >
+                                {dispenseMutation.isPending
+                                  ? "Saving..."
+                                  : "Confirm & Record Dispensing"}
+                              </button>
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-secondary"
+                                onClick={() => setDispensingRxId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === "history" && (
+          <section className="cs-card">
+            <h2>Recent Audited Dispensing Log</h2>
+            <p className="cs-muted">
+              Append-only pharmacy dispensing records for your assigned facility.
+            </p>
+            {ws.recent_dispenses.length === 0 ? (
+              <p className="cs-muted">No prescriptions have been dispensed at this facility yet.</p>
+            ) : (
+              <ul className="cs-member-list">
+                {ws.recent_dispenses.map((dl) => (
+                  <li key={dl.id} className="cs-member-row">
+                    <div>
+                      <span className="cs-badge">{dl.dispense_status.replace("_", " ")}</span>{" "}
+                      <strong>{dl.patient_name}</strong>{" "}
+                      <code>{dl.patient_namma_arogya_id}</code>
+                      <div className="cs-muted" style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                        {dl.clinic_name} · Dispensed by {dl.dispensed_by_name}
+                        {dl.batch_reference ? ` · Batch: ${dl.batch_reference}` : ""}
+                      </div>
+                      {dl.dispensed_items_summary && (
+                        <div style={{ fontSize: "0.86rem", marginTop: "0.2rem" }}>
+                          {dl.dispensed_items_summary}
+                        </div>
+                      )}
+                    </div>
+                    <span className="cs-muted" style={{ fontSize: "0.82rem" }}>
+                      {new Date(dl.dispensed_at).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

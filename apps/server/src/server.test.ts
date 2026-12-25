@@ -62,6 +62,16 @@ import {
   type DoctorQueueAppointmentDTO,
 } from "./bookingRepository.js";
 import {
+  PharmacyPortalError,
+  type DispenseStatus,
+  type PharmacistClinicMembershipDTO,
+  type PharmacistProfileDTO,
+  type PharmacyPatientLookupDTO,
+  type PharmacyRepository,
+  type PharmacyWorkspaceDTO,
+  type PrescriptionDispenseLogDTO,
+} from "./pharmacyRepository.js";
+import {
   MfaError,
   type MfaEnrollOutcomeDTO,
   type MfaRepository,
@@ -2230,6 +2240,166 @@ class InMemoryNurseRepository implements NurseRepository {
   }
 }
 
+class InMemoryPharmacyRepository implements PharmacyRepository {
+  dispenseLogs: PrescriptionDispenseLogDTO[] = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly clinicalRepo: InMemoryClinicalRepository,
+    private readonly ownerRepo: InMemoryOwnerRepository,
+  ) {}
+
+  async getPharmacistContext(userId: string): Promise<{
+    profile: PharmacistProfileDTO | null;
+    clinics: PharmacistClinicMembershipDTO[];
+  }> {
+    const memberships = this.ownerRepo.roster.filter(
+      (r) => r.user_id === userId && r.role_code === "pharmacist" && r.status === "active",
+    );
+    if (memberships.length === 0) return { profile: null, clinics: [] };
+    const first = memberships[0]!;
+    return {
+      profile: {
+        user_id: userId,
+        full_name: first.full_name,
+        staff_role: "pharmacist",
+        license_number: first.registration_or_license,
+        verification_status: "verified",
+      },
+      clinics: memberships.map((m) => {
+        const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === m.clinic_id);
+        return {
+          membership_id: m.membership_id,
+          clinic_id: m.clinic_id,
+          clinic_name: fac?.name ?? "Clinic",
+          clinic_slug: fac?.slug ?? "clinic",
+          city: fac?.city ?? "Bengaluru",
+        };
+      }),
+    };
+  }
+
+  async getPharmacyWorkspace(userId: string, clinicId?: string): Promise<PharmacyWorkspaceDTO> {
+    const ctx = await this.getPharmacistContext(userId);
+    if (!ctx.profile || ctx.clinics.length === 0) {
+      throw new PharmacyPortalError(403, "PHARMACIST_ACCOUNT_REQUIRED", "Denied", "Pharmacist required.");
+    }
+    const allowed = new Set(ctx.clinics.map((c) => c.clinic_id));
+    if (clinicId && !allowed.has(clinicId)) {
+      throw new PharmacyPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong facility.");
+    }
+    const scoped = clinicId ? new Set([clinicId]) : allowed;
+    return {
+      pharmacist: ctx.profile,
+      clinics: ctx.clinics,
+      recent_dispenses: this.dispenseLogs.filter((d) => scoped.has(d.clinic_id)),
+    };
+  }
+
+  async lookupPatientPrescriptions(params: {
+    pharmacistUserId: string;
+    clinicId: string;
+    nammaArogyaId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PharmacyPatientLookupDTO> {
+    const ctx = await this.getPharmacistContext(params.pharmacistUserId);
+    const assigned = ctx.clinics.find((c) => c.clinic_id === params.clinicId);
+    if (!ctx.profile || !assigned) {
+      throw new PharmacyPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Not assigned.");
+    }
+    const normalized = normalizeNammaArogyaPatientId(params.nammaArogyaId);
+    if (!isValidNammaArogyaPatientId(normalized)) {
+      throw new PharmacyPortalError(422, "INVALID_PATIENT_ID_FORMAT", "Invalid ID", "Bad format.");
+    }
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.namma_arogya_id === normalized,
+    );
+    if (!patient) {
+      throw new PharmacyPortalError(404, "PATIENT_NOT_FOUND", "Not found", "No patient.");
+    }
+    const finalizedRxs = this.clinicalRepo.prescriptions.filter(
+      (rx) =>
+        rx.patient_id === patient.patient_id &&
+        (rx.status === "finalized" || rx.status === "amended"),
+    );
+    return {
+      patient: {
+        patient_id: patient.patient_id,
+        namma_arogya_id: patient.namma_arogya_id,
+        full_name: patient.full_name,
+      },
+      prescriptions: finalizedRxs.map((rx) => ({
+        id: rx.id,
+        status: rx.status === "amended" ? "amended" : "finalized",
+        issued_at: rx.finalized_at ?? rx.created_at,
+        authoring_clinic_name: rx.authoring_clinic_name,
+        authoring_clinic_city: rx.authoring_clinic_city,
+        authoring_doctor_name: rx.authoring_doctor_name,
+        authoring_doctor_specialty: rx.authoring_doctor_specialty,
+        notes: rx.notes,
+        items: rx.items,
+        dispense_logs: this.dispenseLogs.filter((d) => d.prescription_id === rx.id),
+      })),
+    };
+  }
+
+  async recordPrescriptionDispense(params: {
+    pharmacistUserId: string;
+    clinicId: string;
+    prescriptionId: string;
+    dispenseStatus: DispenseStatus;
+    dispensedItemsSummary: string;
+    batchReference: string;
+    pharmacistNotes: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PrescriptionDispenseLogDTO> {
+    const ctx = await this.getPharmacistContext(params.pharmacistUserId);
+    const assigned = ctx.clinics.find((c) => c.clinic_id === params.clinicId);
+    if (!ctx.profile || !assigned) {
+      throw new PharmacyPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Not assigned.");
+    }
+    const rx = this.clinicalRepo.prescriptions.find((r) => r.id === params.prescriptionId);
+    if (!rx) {
+      throw new PharmacyPortalError(404, "PRESCRIPTION_NOT_FOUND", "Not found", "No Rx.");
+    }
+    if (rx.status !== "finalized" && rx.status !== "amended") {
+      throw new PharmacyPortalError(
+        409,
+        "PRESCRIPTION_NOT_FINALIZED",
+        "Not finalized",
+        "Draft prescriptions cannot be dispensed.",
+      );
+    }
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.patient_id === rx.patient_id,
+    )!;
+    const log: PrescriptionDispenseLogDTO = {
+      id: randomUUID(),
+      clinic_id: params.clinicId,
+      clinic_name: assigned.clinic_name,
+      prescription_id: rx.id,
+      patient_id: rx.patient_id,
+      patient_name: patient.full_name,
+      patient_namma_arogya_id: patient.namma_arogya_id,
+      dispensed_by_user_id: params.pharmacistUserId,
+      dispensed_by_name: ctx.profile.full_name,
+      dispense_status: params.dispenseStatus,
+      dispensed_items_summary: params.dispensedItemsSummary,
+      batch_reference: params.batchReference,
+      pharmacist_notes: params.pharmacistNotes,
+      dispensed_at: new Date().toISOString(),
+    };
+    this.dispenseLogs.unshift(log);
+    return log;
+  }
+
+  async listDispenseLogsForPatient(patientId: string): Promise<PrescriptionDispenseLogDTO[]> {
+    return this.dispenseLogs.filter((d) => d.patient_id === patientId);
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -2244,6 +2414,7 @@ async function startTestServer(options?: {
   const bookingRepo = new InMemoryBookingRepository(repo, doctorRepo);
   const ownerRepo = new InMemoryOwnerRepository(doctorRepo);
   const nurseRepo = new InMemoryNurseRepository(repo, doctorRepo, ownerRepo);
+  const pharmacyRepo = new InMemoryPharmacyRepository(repo, clinicalRepo, ownerRepo);
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -2256,6 +2427,7 @@ async function startTestServer(options?: {
     bookingRepo,
     ownerRepo,
     nurseRepo,
+    pharmacyRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -2279,6 +2451,7 @@ async function startTestServer(options?: {
     bookingRepo,
     ownerRepo,
     nurseRepo,
+    pharmacyRepo,
     mfaRepo,
   };
 }
@@ -4185,5 +4358,270 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
     expect((await fetch(`${baseUrl}/api/v1/clinics/${facility.slug}/doctor/workspace`, { headers: { cookie: nurseCookie } })).status).toBe(403);
     expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: patCookie } })).status).toBe(403);
     expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: docCookie } })).status).toBe(403);
+  });
+
+  it("supports Track C Module 3: Pharmacy Portal finalized-Rx verification, private-note exclusion, audited dispensing & strict 5-way isolation", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Register patient, owner, doctor, nurse, and pharmacist
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Pharmacy Patient",
+        email: "pharm.pat@nammaarogya.example.com",
+        contact_number: "+919845077771",
+        permanent_address: "42 Indiranagar 100ft Rd, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (patReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const patProfile = ((await patReg.json()) as { patient: PatientProfileDTO }).patient;
+
+    const ownerReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Suresh Bhat",
+        email: "owner.pharm@nammaarogya.example.com",
+        contact_phone: "+919845077772",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Indiranagar Health & Pharmacy",
+        facility_type: "clinic",
+        license_number: "KPME-BLR-2026-9903",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "88 CMH Road, Indiranagar",
+        facility_phone: "+918025251234",
+      }),
+    });
+    const ownerCookie = (ownerReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const facility = ((await ownerReg.json()) as { facility: OwnedFacilityDTO }).facility;
+
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${facility.clinic_id}/doctors`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        full_name: "Dr. Kavya Menon",
+        email: "dr.kavya@nammaarogya.example.com",
+        initial_password: "DoctorStrongPassword!2026",
+        registration_number: "KMC-2026-9903",
+        discipline: "medical",
+        specialty: "Internal Medicine",
+      }),
+    });
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${facility.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        full_name: "Ramesh Pharmacist",
+        email: "pharm.ramesh@nammaarogya.example.com",
+        initial_password: "PharmStrongPassword!2026",
+        staff_role: "pharmacist",
+        license_number: "KSPC-2026-7712",
+      }),
+    });
+
+    // 2. Doctor logs in, starts shift, creates 1 finalized Rx (with sensitive private note) + 1 draft Rx
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.kavya@nammaarogya.example.com",
+        password: "DoctorStrongPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_id: facility.clinic_id }),
+    });
+    await fetch(`${baseUrl}/api/v1/clinics/${facility.slug}/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: patProfile.namma_arogya_id }),
+    });
+
+    const encFinalResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${facility.slug}/doctor/patients/${patProfile.patient_id}/encounters`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          discipline: "medical",
+          chief_complaint: "Persistent fever — confidential clinical context",
+          examination_analysis: "Sensitive differential diagnosis details",
+          private_clinical_notes: "STRICTLY_PRIVATE_DOCTOR_NOTE_NEVER_EXPOSE_TO_PHARMACY",
+          finalize_immediately: false,
+        }),
+      },
+    );
+    const encFinal = (await encFinalResp.json()) as EncounterDTO;
+    const rxFinalResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${facility.slug}/doctor/encounters/${encFinal.id}/prescriptions`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          notes: "Take after food with water.",
+          items: [
+            {
+              medicine_name: "Paracetamol 500mg",
+              dosage: "1 tablet",
+              frequency: "Twice daily",
+              duration: "3 days",
+              instructions: "After meals",
+            },
+          ],
+        }),
+      },
+    );
+    const rxFinal = (await rxFinalResp.json()) as PrescriptionDTO;
+    await fetch(`${baseUrl}/api/v1/clinics/${facility.slug}/doctor/encounters/${encFinal.id}/finalize`, {
+      method: "POST",
+      headers: { cookie: docCookie },
+    });
+
+    const encDraftResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${facility.slug}/doctor/patients/${patProfile.patient_id}/encounters`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          discipline: "medical",
+          chief_complaint: "Unfinished draft visit",
+          examination_analysis: "",
+          finalize_immediately: false,
+        }),
+      },
+    );
+    const encDraft = (await encDraftResp.json()) as EncounterDTO;
+    const rxDraftResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${facility.slug}/doctor/encounters/${encDraft.id}/prescriptions`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          notes: "Draft only",
+          items: [
+            {
+              medicine_name: "Amoxicillin 250mg",
+              dosage: "1 capsule",
+              frequency: "TID",
+              duration: "5 days",
+              instructions: "",
+            },
+          ],
+        }),
+      },
+    );
+    const rxDraft = (await rxDraftResp.json()) as PrescriptionDTO;
+
+    // 3. Pharmacist signs in via pharmacist portal -> 200
+    const pharmLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "pharm.ramesh@nammaarogya.example.com",
+        password: "PharmStrongPassword!2026",
+        portal_role: "pharmacist",
+      }),
+    });
+    expect(pharmLogin.status).toBe(200);
+    const pharmCookie = (pharmLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    // 4. Pharmacist looks up finalized prescriptions -> sees ONLY finalized Rx, ZERO private notes/history/PII
+    const lookupResp = await fetch(`${baseUrl}/api/v1/pharmacy/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pharmCookie },
+      body: JSON.stringify({
+        clinic_id: facility.clinic_id,
+        namma_arogya_id: patProfile.namma_arogya_id,
+      }),
+    });
+    expect(lookupResp.status).toBe(200);
+    const lookupRaw = await lookupResp.text();
+    expect(lookupRaw).not.toContain("STRICTLY_PRIVATE_DOCTOR_NOTE_NEVER_EXPOSE_TO_PHARMACY");
+    expect(lookupRaw).not.toContain("Sensitive differential diagnosis details");
+    expect(lookupRaw).not.toContain("42 Indiranagar 100ft Rd");
+    expect(lookupRaw).not.toContain("+919845077771");
+    expect(lookupRaw).not.toContain("Amoxicillin 250mg");
+
+    const lookupData = JSON.parse(lookupRaw) as PharmacyPatientLookupDTO;
+    expect(lookupData.prescriptions).toHaveLength(1);
+    expect(lookupData.prescriptions[0]!.id).toBe(rxFinal.id);
+
+    // 5. Draft prescription CANNOT be dispensed -> 409 PRESCRIPTION_NOT_FINALIZED
+    const draftDispense = await fetch(
+      `${baseUrl}/api/v1/pharmacy/prescriptions/${rxDraft.id}/dispense`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: pharmCookie },
+        body: JSON.stringify({
+          clinic_id: facility.clinic_id,
+          dispense_status: "dispensed",
+          dispensed_items_summary: "Attempted draft dispense",
+          batch_reference: "",
+          pharmacist_notes: "",
+        }),
+      },
+    );
+    expect(draftDispense.status).toBe(409);
+
+    // 6. Finalized prescription dispense succeeds -> 201 and appears on both Pharmacy workspace & Patient Portal!
+    const dispenseResp = await fetch(
+      `${baseUrl}/api/v1/pharmacy/prescriptions/${rxFinal.id}/dispense`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: pharmCookie },
+        body: JSON.stringify({
+          clinic_id: facility.clinic_id,
+          dispense_status: "dispensed",
+          dispensed_items_summary: "Paracetamol 500mg — 6 tablets dispensed",
+          batch_reference: "BTH-2026-PCM01",
+          pharmacist_notes: "Counseled to take after meals.",
+        }),
+      },
+    );
+    expect(dispenseResp.status).toBe(201);
+    const dispenseLog = (await dispenseResp.json()) as PrescriptionDispenseLogDTO;
+    expect(dispenseLog.dispense_status).toBe("dispensed");
+    expect(dispenseLog.batch_reference).toBe("BTH-2026-PCM01");
+
+    const pharmWs = (await (
+      await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, { headers: { cookie: pharmCookie } })
+    ).json()) as PharmacyWorkspaceDTO;
+    expect(pharmWs.recent_dispenses).toHaveLength(1);
+
+    const patRecords = (await (
+      await fetch(`${baseUrl}/api/v1/portal/records`, { headers: { cookie: patCookie } })
+    ).json()) as { prescriptions: Array<PrescriptionDTO & { dispense_logs?: PrescriptionDispenseLogDTO[] }> };
+    expect(patRecords.prescriptions[0]!.dispense_logs).toHaveLength(1);
+    expect(patRecords.prescriptions[0]!.dispense_logs![0]!.batch_reference).toBe("BTH-2026-PCM01");
+
+    // 7. Strict 5-way portal isolation
+    expect((await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: pharmCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/owner/facilities`, { headers: { cookie: pharmCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: pharmCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/clinics/${facility.slug}/doctor/workspace`, { headers: { cookie: pharmCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, { headers: { cookie: patCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, { headers: { cookie: docCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, { headers: { cookie: ownerCookie } })).status).toBe(403);
+
+    // Cross-portal login rejection: pharmacist attempting patient login -> 403 PORTAL_ROLE_MISMATCH
+    const crossLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "pharm.ramesh@nammaarogya.example.com",
+        password: "PharmStrongPassword!2026",
+        portal_role: "patient",
+      }),
+    });
+    expect(crossLogin.status).toBe(403);
   });
 });

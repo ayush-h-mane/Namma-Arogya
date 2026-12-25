@@ -39,6 +39,7 @@ import {
 import { MfaError, type MfaRepository } from "./mfaRepository.js";
 import { NursePortalError, type NurseRepository } from "./nurseRepository.js";
 import { OwnerPortalError, type OwnerRepository } from "./ownerRepository.js";
+import { PharmacyPortalError, type PharmacyRepository } from "./pharmacyRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
 import {
   DuplicatePatientError,
@@ -66,7 +67,9 @@ import {
   OnboardStaffSchema,
   OwnerRegisterSchema,
   PatientRegisterSchema,
+  PharmacyPatientLookupSchema,
   RecordNurseVitalsSchema,
+  RecordPrescriptionDispenseSchema,
   ResetPasswordSchema,
   RetractReportSchema,
   StartDoctorClinicSessionSchema,
@@ -107,6 +110,7 @@ const DOCTOR_NURSE_TASKS_RE =
 const DOCTOR_NURSE_OBS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/nurse-observations$/;
 const NURSE_TASK_PATCH_RE = /^\/api\/v1\/nurse\/tasks\/([^/]+)$/;
+const PHARMACY_DISPENSE_RE = /^\/api\/v1\/pharmacy\/prescriptions\/([^/]+)\/dispense$/;
 const DOCTOR_CLINIC_QUEUE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments$/;
 const DOCTOR_CLINIC_APPT_STATUS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments\/([^/]+)$/;
@@ -130,6 +134,7 @@ export interface ApiAppDependencies {
   readonly bookingRepo?: BookingRepository;
   readonly ownerRepo?: OwnerRepository;
   readonly nurseRepo?: NurseRepository;
+  readonly pharmacyRepo?: PharmacyRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -546,7 +551,47 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           : { profile: null, clinics: [] };
         const isActiveNurse =
           nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0;
+        const pharmacistCtx = deps.pharmacyRepo
+          ? await deps.pharmacyRepo.getPharmacistContext(result.user.id)
+          : { profile: null, clinics: [] };
+        const isActivePharmacist =
+          pharmacistCtx.profile?.verification_status === "verified" &&
+          pharmacistCtx.clinics.length > 0;
         const requestedPortal = parsed.data.portal_role;
+        const actualPortalLabel = isVerifiedDoctor
+          ? "doctor"
+          : isActiveOwner
+            ? "owner"
+            : isActiveNurse
+              ? "nurse"
+              : isActivePharmacist
+                ? "pharmacist"
+                : "patient";
+
+        if (requestedPortal === "pharmacist" && !isActivePharmacist) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "pharmacist",
+              actual_portal: actualPortalLabel,
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Pharmacy portal access denied",
+            detail:
+              "This account does not have an active pharmacist assignment. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "nurse" && !isActiveNurse) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -558,7 +603,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               event: "auth_portal_role_mismatch",
               request_id: requestId,
               requested_portal: "nurse",
-              actual_portal: isVerifiedDoctor ? "doctor" : isActiveOwner ? "owner" : "patient",
+              actual_portal: actualPortalLabel,
             }),
           );
           sendProblem(res, {
@@ -583,7 +628,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               event: "auth_portal_role_mismatch",
               request_id: requestId,
               requested_portal: "owner",
-              actual_portal: isVerifiedDoctor ? "doctor" : "patient",
+              actual_portal: actualPortalLabel,
             }),
           );
           sendProblem(res, {
@@ -608,7 +653,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               event: "auth_portal_role_mismatch",
               request_id: requestId,
               requested_portal: "doctor",
-              actual_portal: isActiveOwner ? "owner" : "patient",
+              actual_portal: actualPortalLabel,
             }),
           );
           sendProblem(res, {
@@ -625,7 +670,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
         if (requestedPortal === "patient") {
           const patientProfile =
-            isVerifiedDoctor || isActiveOwner || isActiveNurse
+            isVerifiedDoctor || isActiveOwner || isActiveNurse || isActivePharmacist
               ? null
               : await deps.repo.getPatientProfile({
                   userId: result.user.id,
@@ -633,7 +678,13 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                   requestId,
                   clientIp,
                 });
-          if (isVerifiedDoctor || isActiveOwner || isActiveNurse || !patientProfile) {
+          if (
+            isVerifiedDoctor ||
+            isActiveOwner ||
+            isActiveNurse ||
+            isActivePharmacist ||
+            !patientProfile
+          ) {
             const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
             const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
             res.setHeader("Set-Cookie", clearCookies);
@@ -649,7 +700,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                     ? "owner"
                     : isActiveNurse
                       ? "nurse"
-                      : "unregistered",
+                      : isActivePharmacist
+                        ? "pharmacist"
+                        : "unregistered",
               }),
             );
             sendProblem(res, {
@@ -662,7 +715,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                   ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
                   : isActiveNurse
                     ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
-                    : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+                    : isActivePharmacist
+                      ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
+                      : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -700,13 +755,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             aal: mfaStatus.aal,
             mfa_required: mfaStatus.mfa_required,
             mfa_enrollment_required: mfaStatus.enrollment_required,
-            portal_role: isVerifiedDoctor
-              ? "doctor"
-              : isActiveOwner
-                ? "owner"
-                : isActiveNurse
-                  ? "nurse"
-                  : "patient",
+            portal_role: actualPortalLabel,
             active_clinic_id: doctorCtx.activeSession?.clinic_id ?? null,
             active_clinic_session_version: doctorCtx.activeSession?.session_version ?? 0,
           },
@@ -897,6 +946,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
         const ownerProfile = deps.ownerRepo ? await deps.ownerRepo.getOwnerProfile(user.id) : null;
         const isClinicOwner = ownerProfile?.status === "active";
+        const nurseCtx = deps.nurseRepo
+          ? await deps.nurseRepo.getNurseContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveNurse =
+          nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0;
+        const pharmacistCtx = deps.pharmacyRepo
+          ? await deps.pharmacyRepo.getPharmacistContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActivePharmacist =
+          pharmacistCtx.profile?.verification_status === "verified" &&
+          pharmacistCtx.clinics.length > 0;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1248,6 +1308,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
         const ownerProfile = deps.ownerRepo ? await deps.ownerRepo.getOwnerProfile(user.id) : null;
         const isClinicOwner = ownerProfile?.status === "active";
+        const nurseCtx = deps.nurseRepo
+          ? await deps.nurseRepo.getNurseContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveNurse =
+          nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0;
+        const pharmacistCtx = deps.pharmacyRepo
+          ? await deps.pharmacyRepo.getPharmacistContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActivePharmacist =
+          pharmacistCtx.profile?.verification_status === "verified" &&
+          pharmacistCtx.clinics.length > 0;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1302,7 +1373,15 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             is_verified_doctor: isVerifiedDoctor,
             is_clinic_owner: isClinicOwner,
             owner_profile: ownerProfile,
-            portal_role: isVerifiedDoctor ? "doctor" : isClinicOwner ? "owner" : "patient",
+            portal_role: isVerifiedDoctor
+              ? "doctor"
+              : isClinicOwner
+                ? "owner"
+                : isActiveNurse
+                  ? "nurse"
+                  : isActivePharmacist
+                    ? "pharmacist"
+                    : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -2380,10 +2459,15 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const nurseCtx = deps.nurseRepo
           ? await deps.nurseRepo.getNurseContext(portalUser.id)
           : { profile: null, clinics: [] };
+        const pharmacistCtx = deps.pharmacyRepo
+          ? await deps.pharmacyRepo.getPharmacistContext(portalUser.id)
+          : { profile: null, clinics: [] };
         if (
           doctorCtx.profile?.verification_status === "verified" ||
           ownerProfile?.status === "active" ||
-          (nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0)
+          (nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0) ||
+          (pharmacistCtx.profile?.verification_status === "verified" &&
+            pharmacistCtx.clinics.length > 0)
         ) {
           sendProblem(res, {
             status: 403,
@@ -2524,6 +2608,153 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           code: "NOT_FOUND",
           title: "Not found",
           detail: "The requested Nurse Portal endpoint does not exist.",
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+
+      // Strict Pharmacy Portal Guard & Endpoints (/api/v1/pharmacy/* — finalized Rx verification & dispensing ONLY!)
+      if (pathname.startsWith("/api/v1/pharmacy/")) {
+        const pharmacistUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!pharmacistUser) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to your Pharmacy Portal to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.pharmacyRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "PHARMACY_PORTAL_UNAVAILABLE",
+            title: "Pharmacy portal unavailable",
+            detail: "Pharmacy portal service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const pharmacistCtx = await deps.pharmacyRepo.getPharmacistContext(pharmacistUser.id);
+        if (
+          !pharmacistCtx.profile ||
+          pharmacistCtx.profile.verification_status !== "verified" ||
+          pharmacistCtx.clinics.length === 0
+        ) {
+          sendProblem(res, {
+            status: 403,
+            code: "PHARMACIST_ACCOUNT_REQUIRED",
+            title: "Verified pharmacist required",
+            detail:
+              "Only active pharmacists provisioned by a clinic or hospital owner can access the Pharmacy Portal.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        // GET /api/v1/pharmacy/workspace
+        if (pathname === "/api/v1/pharmacy/workspace" && method === "GET") {
+          const clinicIdParam = urlObj.searchParams.get("clinic_id") || undefined;
+          const ws = await deps.pharmacyRepo.getPharmacyWorkspace(pharmacistUser.id, clinicIdParam);
+          sendJson(res, 200, ws, requestId);
+          return;
+        }
+
+        // POST /api/v1/pharmacy/lookup (rate-limited, audited, finalized prescriptions ONLY)
+        if (pathname === "/api/v1/pharmacy/lookup" && method === "POST") {
+          const rlUser = deps.rateLimiter.checkAndIncrement(
+            `user:${pharmacistUser.id}:pharmacy_lookup`,
+            DOCTOR_PATIENT_LOOKUP_RULES,
+          );
+          applyRateLimitHeaders(res, rlUser);
+          if (!rlUser.allowed) {
+            sendProblem(res, {
+              status: rlUser.statusCode,
+              code: rlUser.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+              title: "Too many prescription lookup requests",
+              detail: "Rate limit exceeded for Patient ID lookup. Wait before retrying.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = PharmacyPatientLookupSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const lookupResult = await deps.pharmacyRepo.lookupPatientPrescriptions({
+            pharmacistUserId: pharmacistUser.id,
+            clinicId: parsed.data.clinic_id,
+            nammaArogyaId: parsed.data.namma_arogya_id,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, lookupResult, requestId);
+          return;
+        }
+
+        // POST /api/v1/pharmacy/prescriptions/:prescriptionId/dispense
+        const dispenseMatch = method === "POST" ? pathname.match(PHARMACY_DISPENSE_RE) : null;
+        if (dispenseMatch?.[1]) {
+          const prescriptionId = decodeURIComponent(dispenseMatch[1]);
+          if (!UUID_RE.test(prescriptionId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "PRESCRIPTION_NOT_FOUND",
+              title: "Prescription not found",
+              detail: "Invalid prescription identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = RecordPrescriptionDispenseSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const dispenseLog = await deps.pharmacyRepo.recordPrescriptionDispense({
+            pharmacistUserId: pharmacistUser.id,
+            clinicId: parsed.data.clinic_id,
+            prescriptionId,
+            dispenseStatus: parsed.data.dispense_status,
+            dispensedItemsSummary: parsed.data.dispensed_items_summary,
+            batchReference: parsed.data.batch_reference,
+            pharmacistNotes: parsed.data.pharmacist_notes,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 201, dispenseLog, requestId);
+          return;
+        }
+
+        sendProblem(res, {
+          status: 404,
+          code: "NOT_FOUND",
+          title: "Not found",
+          detail: "The requested Pharmacy Portal endpoint does not exist.",
           instance: pathname,
           requestId,
         });
@@ -2996,9 +3227,24 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
-        const patientReports = await deps.reportRepo.listReportsForPatient({
-          patientId: portalRecords.patient_id,
-        });
+        const [patientReports, patientDispenseLogs] = await Promise.all([
+          deps.reportRepo.listReportsForPatient({
+            patientId: portalRecords.patient_id,
+          }),
+          deps.pharmacyRepo
+            ? deps.pharmacyRepo.listDispenseLogsForPatient(portalRecords.patient_id)
+            : Promise.resolve([]),
+        ]);
+        const dispenseByRx = new Map<string, typeof patientDispenseLogs>();
+        for (const dl of patientDispenseLogs) {
+          const arr = dispenseByRx.get(dl.prescription_id) ?? [];
+          arr.push(dl);
+          dispenseByRx.set(dl.prescription_id, arr);
+        }
+        const prescriptionsWithDispense = portalRecords.prescriptions.map((rx) => ({
+          ...rx,
+          dispense_logs: dispenseByRx.get(rx.id) ?? [],
+        }));
         const section = portalClinicalMatch[1];
         if (section === "summary") {
           sendJson(res, 200, { summary: portalRecords.summary, clinical_records_read_only: true }, requestId);
@@ -3022,7 +3268,12 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           return;
         }
         if (section === "prescriptions") {
-          sendJson(res, 200, { items: portalRecords.prescriptions, clinical_records_read_only: true }, requestId);
+          sendJson(
+            res,
+            200,
+            { items: prescriptionsWithDispense, clinical_records_read_only: true },
+            requestId,
+          );
           return;
         }
         if (section === "reports") {
@@ -3033,7 +3284,12 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           sendJson(res, 200, { items: portalRecords.appointments, clinical_records_read_only: true }, requestId);
           return;
         }
-        sendJson(res, 200, { ...portalRecords, reports: patientReports }, requestId);
+        sendJson(
+          res,
+          200,
+          { ...portalRecords, prescriptions: prescriptionsWithDispense, reports: patientReports },
+          requestId,
+        );
         return;
       }
 
@@ -3263,6 +3519,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof NursePortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof PharmacyPortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

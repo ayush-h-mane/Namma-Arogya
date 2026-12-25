@@ -31,6 +31,10 @@
   --na-nurse-hover: #483644;
   --na-nurse-soft: #f4eff3;
   --na-nurse-border: #daccd6;
+  --na-pharmacy-accent: #785836;
+  --na-pharmacy-hover: #604529;
+  --na-pharmacy-soft: #f7f1e9;
+  --na-pharmacy-border: #dfd0be;
   --na-success: #216347;
   --na-success-bg: #ecf6f1;
   --na-warn: #7c4f16;
@@ -65,6 +69,13 @@
   --na-accent-hover: var(--na-nurse-hover);
   --na-accent-soft: var(--na-nurse-soft);
   --na-accent-border: var(--na-nurse-border);
+}
+
+.cs-pharmacy-theme {
+  --na-accent: var(--na-pharmacy-accent);
+  --na-accent-hover: var(--na-pharmacy-hover);
+  --na-accent-soft: var(--na-pharmacy-soft);
+  --na-accent-border: var(--na-pharmacy-border);
 }
 
 * {
@@ -272,6 +283,10 @@ a {
   border-color: var(--na-nurse-accent);
 }
 
+.cs-role-card-pharmacy:hover {
+  border-color: var(--na-pharmacy-accent);
+}
+
 .cs-role-icon {
   width: 40px;
   height: 40px;
@@ -300,6 +315,12 @@ a {
   background: var(--na-nurse-soft);
   color: var(--na-nurse-accent);
   border-color: var(--na-nurse-border);
+}
+
+.cs-role-card-pharmacy .cs-role-icon {
+  background: var(--na-pharmacy-soft);
+  color: var(--na-pharmacy-accent);
+  border-color: var(--na-pharmacy-border);
 }
 
 .cs-role-title {

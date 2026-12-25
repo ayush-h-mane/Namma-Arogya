@@ -19,6 +19,8 @@
     "/owner/*": { "to": "/index.html" },
     "/nurse": { "to": "/index.html" },
     "/nurse/*": { "to": "/index.html" },
+    "/pharmacy": { "to": "/index.html" },
+    "/pharmacy/*": { "to": "/index.html" },
     "/platform": { "to": "/index.html" },
     "/platform/*": { "to": "/index.html" }
   },

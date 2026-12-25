@@ -60,6 +60,17 @@ function NurseIcon() {
   );
 }
 
+function PharmacyIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <rect x="5" y="4" width="14" height="16" rx="2" />
+        <path d="M9 12h6M12 9v6" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
 export function LoginPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -70,7 +81,8 @@ export function LoginPage() {
     initialPortalParam === "patient" ||
     initialPortalParam === "doctor" ||
     initialPortalParam === "owner" ||
-    initialPortalParam === "nurse"
+    initialPortalParam === "nurse" ||
+    initialPortalParam === "pharmacist"
       ? initialPortalParam
       : null;
 
@@ -143,6 +155,12 @@ export function LoginPage() {
         return;
       }
 
+      if (selectedPortal === "pharmacist") {
+        // Strict Pharmacy-only route — finalized Rx verification & dispensing only
+        navigate("/pharmacy", { replace: true });
+        return;
+      }
+
       // Strict Doctor-only flow — verify doctor profile and enter clinic shift selection
       const me = await authApi.me();
       if (!me.is_verified_doctor) {
@@ -200,7 +218,9 @@ export function LoginPage() {
         ? "cs-owner-theme"
         : selectedPortal === "nurse"
           ? "cs-nurse-theme"
-          : "";
+          : selectedPortal === "pharmacist"
+            ? "cs-pharmacy-theme"
+            : "";
 
   return (
     <main className={`cs-auth-layout ${themeClass}`}>
@@ -286,6 +306,18 @@ export function LoginPage() {
                 <p className="cs-role-desc">{t("auth.ownerOptionDesc")}</p>
                 <span className="cs-role-cta">{t("auth.ownerOptionAction")} &rarr;</span>
               </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-pharmacy"
+                data-testid="choose-pharmacy-portal"
+                onClick={() => choosePortal("pharmacist")}
+              >
+                <PharmacyIcon />
+                <span className="cs-role-title">{t("auth.pharmacyOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.pharmacyOptionDesc")}</p>
+                <span className="cs-role-cta">{t("auth.pharmacyOptionAction")} &rarr;</span>
+              </button>
             </div>
           </div>
         ) : mode === "login" ? (
@@ -298,7 +330,9 @@ export function LoginPage() {
                     ? t("doctor.badge")
                     : selectedPortal === "nurse"
                       ? "Nurse Portal"
-                      : "Facility Owner Portal"}
+                      : selectedPortal === "pharmacist"
+                        ? "Pharmacy Portal"
+                        : "Facility Owner Portal"}
               </span>
               <button
                 type="button"
@@ -317,7 +351,9 @@ export function LoginPage() {
                     ? t("auth.doctorSignInTitle")
                     : selectedPortal === "nurse"
                       ? t("auth.nurseSignInTitle")
-                      : t("auth.ownerSignInTitle")}
+                      : selectedPortal === "pharmacist"
+                        ? t("auth.pharmacySignInTitle")
+                        : t("auth.ownerSignInTitle")}
               </h2>
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 {selectedPortal === "patient"
@@ -326,7 +362,9 @@ export function LoginPage() {
                     ? t("auth.doctorSignInHint")
                     : selectedPortal === "nurse"
                       ? t("auth.nurseSignInHint")
-                      : t("auth.ownerSignInHint")}
+                      : selectedPortal === "pharmacist"
+                        ? t("auth.pharmacySignInHint")
+                        : t("auth.ownerSignInHint")}
               </p>
             </div>
 
@@ -383,6 +421,10 @@ export function LoginPage() {
             ) : selectedPortal === "nurse" ? (
               <p className="cs-alert cs-alert-subtle" data-testid="nurse-verification-note">
                 {t("auth.nurseVerificationNote")}
+              </p>
+            ) : selectedPortal === "pharmacist" ? (
+              <p className="cs-alert cs-alert-subtle" data-testid="pharmacy-verification-note">
+                {t("auth.pharmacyVerificationNote")}
               </p>
             ) : (
               <p className="cs-alert cs-alert-subtle" data-testid="doctor-verification-note">
