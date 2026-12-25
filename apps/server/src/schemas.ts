@@ -135,7 +135,7 @@ export const LoginSchema = z
       .max(254)
       .transform((v) => v.toLowerCase()),
     password: z.string().min(1).max(128),
-    portal_role: z.enum(["patient", "doctor", "owner", "nurse"]).optional(),
+    portal_role: z.enum(["patient", "doctor", "owner", "nurse", "pharmacist"]).optional(),
   })
   .strict();
 
@@ -649,6 +649,39 @@ export const RecordNurseVitalsSchema = z
       d.observation_note.length > 0,
     { message: "Record at least one vital measurement or care observation note." },
   );
+
+export const PharmacyPatientLookupSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select your assigned pharmacy or clinic."),
+    namma_arogya_id: z
+      .string()
+      .trim()
+      .min(5, "Enter a Namma Arogya Patient ID (e.g., NA-XXXX-XXXX-C).")
+      .max(32, "Patient ID exceeds maximum length."),
+  })
+  .strict();
+
+export const RecordPrescriptionDispenseSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select your assigned pharmacy or clinic."),
+    dispense_status: z.enum(["dispensed", "partially_dispensed"]).default("dispensed"),
+    dispensed_items_summary: z
+      .string()
+      .max(1000)
+      .transform((v) => v.trim())
+      .default(""),
+    batch_reference: z
+      .string()
+      .max(100)
+      .transform((v) => v.trim())
+      .default(""),
+    pharmacist_notes: z
+      .string()
+      .max(1000)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
 
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",

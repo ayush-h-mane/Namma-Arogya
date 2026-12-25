@@ -50,7 +50,7 @@ export class ApiProblemError extends Error {
   }
 }
 
-export type PortalRole = "patient" | "doctor" | "owner" | "nurse";
+export type PortalRole = "patient" | "doctor" | "owner" | "nurse" | "pharmacist";
 
 export interface AuthTokenResponse {
   session_active?: boolean;
@@ -192,6 +192,7 @@ export interface ClinicalPrescription {
   created_at: string;
   items: PrescriptionItem[];
   addenda: ClinicalAddendum[];
+  dispense_logs?: PrescriptionDispenseLog[];
   amendable_by_current_doctor: boolean;
 }
 
@@ -1235,5 +1236,97 @@ export const doctorApi = {
     apiRequest<{ tasks: NurseCareTask[]; vitals: PatientVitalsObservation[] }>(
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/nurse-observations`,
       { signal },
+    ),
+};
+
+export interface PharmacistProfile {
+  user_id: string;
+  full_name: string;
+  staff_role: "pharmacist";
+  license_number: string | null;
+  verification_status: string;
+}
+
+export interface PharmacistClinicMembership {
+  membership_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_slug: string;
+  city: string;
+}
+
+export interface PrescriptionDispenseLog {
+  id: string;
+  clinic_id: string;
+  clinic_name: string;
+  prescription_id: string;
+  patient_id: string;
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  dispensed_by_user_id: string;
+  dispensed_by_name: string;
+  dispense_status: "dispensed" | "partially_dispensed";
+  dispensed_items_summary: string;
+  batch_reference: string;
+  pharmacist_notes: string;
+  dispensed_at: string;
+}
+
+export interface PharmacyPrescription {
+  id: string;
+  status: "finalized" | "amended";
+  issued_at: string;
+  authoring_clinic_name: string;
+  authoring_clinic_city: string;
+  authoring_doctor_name: string;
+  authoring_doctor_specialty: string;
+  notes: string;
+  items: PrescriptionItem[];
+  dispense_logs: PrescriptionDispenseLog[];
+}
+
+export interface PharmacyPatientLookupResult {
+  patient: {
+    patient_id: string;
+    namma_arogya_id: string;
+    full_name: string;
+  };
+  prescriptions: PharmacyPrescription[];
+}
+
+export interface PharmacyWorkspace {
+  pharmacist: PharmacistProfile;
+  clinics: PharmacistClinicMembership[];
+  recent_dispenses: PrescriptionDispenseLog[];
+}
+
+export const pharmacyApi = {
+  getWorkspace: (clinicId?: string, signal?: AbortSignal) =>
+    apiRequest<PharmacyWorkspace>(
+      clinicId
+        ? `/api/v1/pharmacy/workspace?clinic_id=${encodeURIComponent(clinicId)}`
+        : "/api/v1/pharmacy/workspace",
+      { signal },
+    ),
+
+  lookupPrescriptions: (payload: { clinic_id: string; namma_arogya_id: string }) =>
+    apiRequest<PharmacyPatientLookupResult>("/api/v1/pharmacy/lookup", {
+      method: "POST",
+      body: payload,
+    }),
+
+  recordDispense: (
+    prescriptionId: string,
+    payload: {
+      clinic_id: string;
+      dispense_status: "dispensed" | "partially_dispensed";
+      dispensed_items_summary: string;
+      batch_reference: string;
+      pharmacist_notes: string;
+    },
+  ) =>
+    apiRequest<PrescriptionDispenseLog>(
+      `/api/v1/pharmacy/prescriptions/${encodeURIComponent(prescriptionId)}/dispense`,
+      { method: "POST", body: payload },
     ),
 };

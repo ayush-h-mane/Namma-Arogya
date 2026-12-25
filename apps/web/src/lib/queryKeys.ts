@@ -46,6 +46,10 @@ export const queryKeys = {
     all: () => ["nurse"] as const,
     workspace: (clinicId?: string) => ["nurse", "workspace", clinicId ?? "all"] as const,
   },
+  pharmacy: {
+    all: () => ["pharmacy"] as const,
+    workspace: (clinicId?: string) => ["pharmacy", "workspace", clinicId ?? "all"] as const,
+  },
   platform: {
     all: () => ["platform"] as const,
   },
