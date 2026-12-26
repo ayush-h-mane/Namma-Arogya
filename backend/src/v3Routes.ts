@@ -11,7 +11,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import type { ApiAppDependencies } from "./app.js";
+import { isFieldEncryptionConfigured } from "./fieldCrypto.js";
 import { OwnerPortalError } from "./ownerRepository.js";
+import { getRbacPolicyMatrixSummary } from "./rbac.js";
+import type { SecurityShield } from "./securityShield.js";
 import {
   AdjustPharmacyStockSchema,
   CreateClinicBedSchema,
@@ -38,6 +41,7 @@ import {
   ReviewClinicExpenseSchema,
   ReviewPlatformVerificationSchema,
   ReviewSubstitutionRequestSchema,
+  UnblockIpsSchema,
   UpdateBedStatusSchema,
   UpdateReferralStatusSchema,
   UpdateShiftStatusSchema,
@@ -106,6 +110,8 @@ const OWNER_FACILITY_PAYROLL_PAY_RE =
 const OWNER_FACILITY_EXPENSES_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/expenses$/;
 const OWNER_FACILITY_EXPENSE_REVIEW_RE =
   /^\/api\/v1\/owner\/facilities\/([^/]+)\/expenses\/([^/]+)\/review$/;
+const PLATFORM_SECURITY_EVENT_RESOLVE_RE =
+  /^\/api\/v1\/platform\/security-events\/([^/]+)\/resolve$/;
 
 export interface V3RouteHelpers {
   readonly req: IncomingMessage;
@@ -116,6 +122,7 @@ export interface V3RouteHelpers {
   readonly requestId: string;
   readonly clientIp: string;
   readonly deps: ApiAppDependencies;
+  readonly securityShield?: SecurityShield;
   readonly getHeader: (req: IncomingMessage, name: string) => string;
   readonly readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   readonly sendJson: (res: ServerResponse, status: number, body: unknown, requestId: string) => void;
@@ -1893,6 +1900,114 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
     }
     const items = await deps.platformRepo.listSecurityEvents(user.id);
     sendJson(res, 200, { items }, requestId);
+    return true;
+  }
+
+  if (pathname === "/api/v1/platform/siem/summary" && method === "GET") {
+    const user = await requireAuth("Sign in as a Platform Admin.");
+    if (!user) return true;
+    if (!deps.platformRepo) {
+      failUnavailable("PLATFORM_UNAVAILABLE", "Service unavailable", "Platform admin module not configured.");
+      return true;
+    }
+    const [ws, events] = await Promise.all([
+      deps.platformRepo.getPlatformWorkspace(user.id),
+      deps.platformRepo.listSecurityEvents(user.id),
+    ]);
+    const severityCounts = { low: 0, medium: 0, high: 0, critical: 0 };
+    for (const ev of events) {
+      if (ev.severity in severityCounts) {
+        severityCounts[ev.severity as keyof typeof severityCounts] += 1;
+      }
+    }
+    const shieldSnapshot = ctx.securityShield
+      ? ctx.securityShield.getMetricsSnapshot()
+      : {
+          total_inspected: 0,
+          waf_blocked_count: 0,
+          ids_alerts_count: 0,
+          ips_quarantined_blocks_count: 0,
+          active_quarantined_ips: [],
+        };
+    sendJson(
+      res,
+      200,
+      {
+        posture: {
+          waf_managed: true,
+          ids_ips_active: Boolean(ctx.securityShield),
+          field_encryption_active: isFieldEncryptionConfigured(),
+          doctor_mfa_enforced: Boolean(deps.enforceDoctorMfa),
+          privileged_mfa_enforced: Boolean(deps.enforcePrivilegedMfa),
+        },
+        open_security_events: ws.open_security_events,
+        emergency_overrides_24h: ws.emergency_overrides_24h,
+        severity_breakdown: severityCounts,
+        shield: shieldSnapshot,
+      },
+      requestId,
+    );
+    return true;
+  }
+
+  const platEventResolve =
+    method === "POST" ? pathname.match(PLATFORM_SECURITY_EVENT_RESOLVE_RE) : null;
+  if (platEventResolve?.[1]) {
+    const user = await requireAuth("Sign in as a Platform Admin.");
+    if (!user) return true;
+    if (!deps.platformRepo?.resolveSecurityEvent) {
+      failUnavailable("PLATFORM_UNAVAILABLE", "Service unavailable", "SIEM event resolution unavailable.");
+      return true;
+    }
+    const eventId = decodeURIComponent(platEventResolve[1]);
+    if (!UUID_RE.test(eventId)) {
+      sendProblem(res, {
+        status: 404,
+        code: "SECURITY_EVENT_NOT_FOUND",
+        title: "Not found",
+        detail: "Invalid security event ID.",
+        instance: pathname,
+        requestId,
+      });
+      return true;
+    }
+    const resolved = await deps.platformRepo.resolveSecurityEvent({
+      adminUserId: user.id,
+      eventId,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 200, resolved, requestId);
+    return true;
+  }
+
+  if (pathname === "/api/v1/platform/ips/unblock" && method === "POST") {
+    const user = await requireAuth("Sign in as a Platform Admin.");
+    if (!user) return true;
+    if (!deps.platformRepo) {
+      failUnavailable("PLATFORM_UNAVAILABLE", "Service unavailable", "Platform admin module not configured.");
+      return true;
+    }
+    await deps.platformRepo.getPlatformWorkspace(user.id);
+    const parsed = UnblockIpsSchema.safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      failValidation(parsed.error);
+      return true;
+    }
+    const unblocked = ctx.securityShield?.unblockIp(parsed.data.ip_address) ?? false;
+    sendJson(res, 200, { ip_address: parsed.data.ip_address, unblocked }, requestId);
+    return true;
+  }
+
+  if (pathname === "/api/v1/platform/rbac-matrix" && method === "GET") {
+    const user = await requireAuth("Sign in as a Platform Admin.");
+    if (!user) return true;
+    if (!deps.platformRepo) {
+      failUnavailable("PLATFORM_UNAVAILABLE", "Service unavailable", "Platform admin module not configured.");
+      return true;
+    }
+    await deps.platformRepo.getPlatformWorkspace(user.id);
+    sendJson(res, 200, getRbacPolicyMatrixSummary(), requestId);
     return true;
   }
 

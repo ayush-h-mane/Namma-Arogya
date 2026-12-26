@@ -17,8 +17,11 @@
 import { createDatabaseConnector } from "@aws-amplifygen3/db-js";
 import pg from "pg";
 
+import { decryptSensitiveField, encryptSensitiveField } from "./fieldCrypto.js";
 import { PatientAccessGrantRequiredError } from "./longitudinalRepository.js";
 import { sanitizeAuditMetadata } from "./schemas.js";
+
+const PRIVATE_NOTES_CRYPTO_PURPOSE = "clinical:private_notes";
 
 export interface ClinicalAddendumDTO {
   readonly id: string;
@@ -749,7 +752,12 @@ export class PostgresClinicalRepository implements ClinicalRepository {
         prescriptions: rxByEncounter.get(e.id) ?? [],
         addenda: addendaByTarget.get(`encounter:${e.id}`) ?? [],
         ...(isDoctor && "private_clinical_notes" in e
-          ? { private_clinical_notes: (e.private_clinical_notes as string | null) ?? null }
+          ? {
+              private_clinical_notes: decryptSensitiveField(
+                (e.private_clinical_notes as string | null) ?? null,
+                PRIVATE_NOTES_CRYPTO_PURPOSE,
+              ),
+            }
           : {}),
       };
       return base;
@@ -946,7 +954,9 @@ export class PostgresClinicalRepository implements ClinicalRepository {
       encounter_date: toDateStr(e.encounter_date),
       chief_complaint: e.chief_complaint,
       examination_analysis: e.examination_analysis,
-      private_clinical_notes: isAuthorHere ? e.private_clinical_notes : null,
+      private_clinical_notes: isAuthorHere
+        ? decryptSensitiveField(e.private_clinical_notes, PRIVATE_NOTES_CRYPTO_PURPOSE)
+        : null,
       status: e.status,
       finalized_at: e.finalized_at ? toIso(e.finalized_at) : null,
       created_at: toIso(e.created_at),
@@ -1000,7 +1010,7 @@ export class PostgresClinicalRepository implements ClinicalRepository {
           params.encounterDate ?? null,
           params.chiefComplaint,
           params.examinationAnalysis,
-          params.privateClinicalNotes ?? null,
+          encryptSensitiveField(params.privateClinicalNotes ?? null, PRIVATE_NOTES_CRYPTO_PURPOSE),
           status,
           params.finalizeImmediately,
         ],
@@ -1104,7 +1114,9 @@ export class PostgresClinicalRepository implements ClinicalRepository {
           params.chiefComplaint ?? null,
           params.examinationAnalysis ?? null,
           params.privateClinicalNotes !== undefined,
-          params.privateClinicalNotes ?? null,
+          params.privateClinicalNotes !== undefined
+            ? encryptSensitiveField(params.privateClinicalNotes, PRIVATE_NOTES_CRYPTO_PURPOSE)
+            : null,
           params.encounterId,
         ],
       );

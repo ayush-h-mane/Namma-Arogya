@@ -117,6 +117,21 @@ export interface PlatformRepository {
     clientIp: string | null;
   }): Promise<VerificationQueueItemDTO>;
   listSecurityEvents(adminUserId: string): Promise<PlatformSecurityEventDTO[]>;
+  recordSecurityEvent?(params: {
+    eventType: string;
+    severity: "low" | "medium" | "high" | "critical";
+    actorUserId?: string | null;
+    clinicId?: string | null;
+    clientIp: string | null;
+    requestId: string;
+    details?: Record<string, unknown>;
+  }): Promise<void>;
+  resolveSecurityEvent?(params: {
+    adminUserId: string;
+    eventId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PlatformSecurityEventDTO>;
 
   listDoctorTemplates(params: {
     clinicId: string;
@@ -467,6 +482,90 @@ export class PostgresPlatformRepository implements PlatformRepository {
       clinic_id: r.clinic_id ?? null,
       resolved_at: r.resolved_at ? toIso(r.resolved_at) : null,
     }));
+  }
+
+  async recordSecurityEvent(params: {
+    eventType: string;
+    severity: "low" | "medium" | "high" | "critical";
+    actorUserId?: string | null;
+    clinicId?: string | null;
+    clientIp: string | null;
+    requestId: string;
+    details?: Record<string, unknown>;
+  }): Promise<void> {
+    const pool = await this.getPool();
+    await pool.query(
+      `
+      insert into public.security_events
+        (event_type, severity, actor_user_id, clinic_id, client_ip, request_id, details_json)
+      values ($1, $2, $3, $4, $5, $6, $7::jsonb)
+      `,
+      [
+        params.eventType.slice(0, 64),
+        params.severity,
+        params.actorUserId ?? null,
+        params.clinicId ?? null,
+        params.clientIp ? params.clientIp.slice(0, 64) : null,
+        params.requestId.slice(0, 64),
+        JSON.stringify(sanitizeAuditMetadata(params.details)),
+      ],
+    );
+  }
+
+  async resolveSecurityEvent(params: {
+    adminUserId: string;
+    eventId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<PlatformSecurityEventDTO> {
+    await this.requireActiveAdmin(params.adminUserId);
+    const pool = await this.getPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const upd = await client.query(
+        `
+        UPDATE public.security_events
+        SET resolved_at = COALESCE(resolved_at, now()),
+            resolved_by = COALESCE(resolved_by, $2)
+        WHERE id = $1::uuid
+        RETURNING id, occurred_at, event_type, severity, clinic_id, resolved_at
+        `,
+        [params.eventId, params.adminUserId],
+      );
+      const r = upd.rows[0];
+      if (!r) {
+        throw new PlatformPortalError(
+          404,
+          "SECURITY_EVENT_NOT_FOUND",
+          "Security event not found",
+          "The requested security event does not exist.",
+        );
+      }
+      await this.insertAudit(client, {
+        contour: "platform_admin",
+        actorUserId: params.adminUserId,
+        action: "platform.security_event.resolve",
+        resourceType: "security_event",
+        resourceId: r.id,
+        requestId: params.requestId,
+        clientIp: params.clientIp,
+      });
+      await client.query("COMMIT");
+      return {
+        id: r.id,
+        occurred_at: toIso(r.occurred_at),
+        event_type: r.event_type,
+        severity: r.severity,
+        clinic_id: r.clinic_id ?? null,
+        resolved_at: r.resolved_at ? toIso(r.resolved_at) : null,
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async listDoctorTemplates(params: {

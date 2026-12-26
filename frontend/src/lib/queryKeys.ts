@@ -109,6 +109,8 @@ export const queryKeys = {
     workspace: () => ["platform", "workspace"] as const,
     verifications: () => ["platform", "verifications"] as const,
     securityEvents: () => ["platform", "security-events"] as const,
+    siemSummary: () => ["platform", "siem-summary"] as const,
+    rbacMatrix: () => ["platform", "rbac-matrix"] as const,
   },
   insurance: {
     all: () => ["insurance"] as const,

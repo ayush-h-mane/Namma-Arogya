@@ -1376,6 +1376,16 @@ export const RecordUnderwritingDecisionSchema = z
   })
   .strict();
 
+export const UnblockIpsSchema = z
+  .object({
+    ip_address: z
+      .string()
+      .min(3)
+      .max(64)
+      .transform((v, ctx) => normalizeNonBlank(v, "IP address", 3, ctx)),
+  })
+  .strict();
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

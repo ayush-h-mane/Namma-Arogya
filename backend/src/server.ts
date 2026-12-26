@@ -28,6 +28,7 @@ import { PostgresReceptionRepository } from "./receptionRepository.js";
 import { PostgresReportRepository } from "./reportRepository.js";
 import { PostgresPatientRepository } from "./repository.js";
 import { AwsS3ReportStorageGateway } from "./s3Storage.js";
+import { SecurityShield } from "./securityShield.js";
 
 const backendUrl = (process.env.AMPLIFY_BACKEND_URL ?? "").replace(/\/+$/, "");
 const appUrl = (process.env.AMPLIFY_APP_URL ?? "https://namma-arogya.amplify.app").replace(
@@ -58,7 +59,21 @@ const insuranceRepo = new PostgresInsuranceRepository();
 const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
+const enforcePrivilegedMfa = process.env.ENFORCE_PRIVILEGED_MFA === "true";
 const requireWriteConsentOtp = process.env.REQUIRE_WRITE_CONSENT_OTP === "true";
+const securityShield = new SecurityShield({
+  onPersistEvent: async (ev) => {
+    await platformRepo.recordSecurityEvent({
+      eventType: ev.eventType,
+      severity: ev.severity,
+      actorUserId: ev.actorUserId ?? null,
+      clinicId: ev.clinicId ?? null,
+      clientIp: ev.clientIp,
+      requestId: ev.requestId,
+      details: ev.details,
+    });
+  },
+});
 
 async function checkBackendHealth(): Promise<boolean> {
   if (!backendUrl) return false;
@@ -92,7 +107,9 @@ const handler = createApiRequestHandler({
   insuranceRepo,
   mfaRepo,
   enforceDoctorMfa,
+  enforcePrivilegedMfa,
   requireWriteConsentOtp,
+  securityShield,
   rateLimiter,
   backendHealthCheck: checkBackendHealth,
   appUrl,

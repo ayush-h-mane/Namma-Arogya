@@ -1,0 +1,96 @@
+[
+  {
+    "Name": "AWSManagedRulesKnownBadInputsRuleSet",
+    "Priority": 0,
+    "OverrideAction": { "None": {} },
+    "Statement": {
+      "ManagedRuleGroupStatement": {
+        "VendorName": "AWS",
+        "Name": "AWSManagedRulesKnownBadInputsRuleSet"
+      }
+    },
+    "VisibilityConfig": {
+      "SampledRequestsEnabled": true,
+      "CloudWatchMetricsEnabled": true,
+      "MetricName": "KnownBadInputsRuleSet"
+    }
+  },
+  {
+    "Name": "AWSManagedRulesAmazonIpReputationList",
+    "Priority": 1,
+    "OverrideAction": { "None": {} },
+    "Statement": {
+      "ManagedRuleGroupStatement": {
+        "VendorName": "AWS",
+        "Name": "AWSManagedRulesAmazonIpReputationList"
+      }
+    },
+    "VisibilityConfig": {
+      "SampledRequestsEnabled": true,
+      "CloudWatchMetricsEnabled": true,
+      "MetricName": "AmazonIpReputationList"
+    }
+  },
+  {
+    "Name": "AWSManagedRulesCommonRuleSet",
+    "Priority": 2,
+    "OverrideAction": { "None": {} },
+    "Statement": {
+      "ManagedRuleGroupStatement": {
+        "VendorName": "AWS",
+        "Name": "AWSManagedRulesCommonRuleSet",
+        "RuleActionOverrides": [
+          {
+            "Name": "SizeRestrictions_BODY",
+            "ActionToUse": { "Count": {} }
+          }
+        ]
+      }
+    },
+    "VisibilityConfig": {
+      "SampledRequestsEnabled": true,
+      "CloudWatchMetricsEnabled": true,
+      "MetricName": "CommonRuleSet"
+    }
+  },
+  {
+    "Name": "AWSManagedRulesSQLiRuleSetBackend",
+    "Priority": 3,
+    "OverrideAction": { "Count": {} },
+    "Statement": {
+      "ManagedRuleGroupStatement": {
+        "VendorName": "AWS",
+        "Name": "AWSManagedRulesSQLiRuleSet",
+        "ScopeDownStatement": {
+          "ByteMatchStatement": {
+            "SearchString": ".backend.amplify.app",
+            "FieldToMatch": { "SingleHeader": { "Name": "host" } },
+            "TextTransformations": [{ "Priority": 0, "Type": "LOWERCASE" }],
+            "PositionalConstraint": "ENDS_WITH"
+          }
+        }
+      }
+    },
+    "VisibilityConfig": {
+      "SampledRequestsEnabled": true,
+      "CloudWatchMetricsEnabled": true,
+      "MetricName": "SQLiBackendRuleSet"
+    }
+  },
+  {
+    "Name": "ApiHttpFloodRateLimit",
+    "Priority": 4,
+    "Action": { "Block": {} },
+    "Statement": {
+      "RateBasedStatement": {
+        "Limit": 2000,
+        "AggregateKeyType": "IP"
+      }
+    },
+    "VisibilityConfig": {
+      "SampledRequestsEnabled": true,
+      "CloudWatchMetricsEnabled": true,
+      "MetricName": "ApiHttpFloodRateLimit"
+    }
+  }
+]

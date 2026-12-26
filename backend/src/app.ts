@@ -27,6 +27,7 @@ import {
   DoctorSessionConflictError,
   type DoctorRepository,
 } from "./doctorRepository.js";
+import { FieldEncryptionError } from "./fieldCrypto.js";
 import { FinancialsPortalError, type FinancialsRepository } from "./financialsRepository.js";
 import { InsurancePortalError, type InsuranceRepository } from "./insuranceRepository.js";
 import { LabPortalError, type LabRepository } from "./labRepository.js";
@@ -56,6 +57,8 @@ import { PharmacyPortalError, type PharmacyRepository } from "./pharmacyReposito
 import { PlatformPortalError, type PlatformRepository } from "./platformRepository.js";
 import { ReceptionPortalError, type ReceptionRepository } from "./receptionRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
+import { RbacAuthorizationError } from "./rbac.js";
+import { SecurityShield } from "./securityShield.js";
 import { handleV3Routes } from "./v3Routes.js";
 import {
   DuplicatePatientError,
@@ -98,6 +101,7 @@ import {
   ResetPasswordSchema,
   RetractReportSchema,
   StartDoctorClinicSessionSchema,
+  UnblockIpsSchema,
   UpdateDoctorAppointmentStatusSchema,
   UpdateDraftEncounterSchema,
   UpdateLabOrderStatusSchema,
@@ -185,7 +189,9 @@ export interface ApiAppDependencies {
   readonly insuranceRepo?: InsuranceRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
+  readonly enforcePrivilegedMfa?: boolean;
   readonly requireWriteConsentOtp?: boolean;
+  readonly securityShield?: SecurityShield;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -288,7 +294,28 @@ function formatZodError(err: ZodError): string {
   return `${path}${first.message}`;
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+class WafIpsBlockedError extends Error {
+  constructor(
+    readonly statusCode: 400 | 403 | 405 | 413,
+    readonly code: string,
+    readonly title: string,
+    message: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = "WafIpsBlockedError";
+  }
+}
+
+async function readJsonBody(
+  req: IncomingMessage,
+  inspectCtx?: {
+    securityShield: SecurityShield;
+    pathname: string;
+    clientIp: string;
+    requestId: string;
+  },
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -306,6 +333,23 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
   const text = Buffer.concat(chunks).toString("utf8").trim();
   if (!text) return {};
+  if (inspectCtx) {
+    const bodyCheck = inspectCtx.securityShield.inspectJsonBodyText({
+      bodyText: text,
+      pathname: inspectCtx.pathname,
+      clientIp: inspectCtx.clientIp,
+      requestId: inspectCtx.requestId,
+    });
+    if (!bodyCheck.allowed) {
+      throw new WafIpsBlockedError(
+        bodyCheck.status,
+        bodyCheck.code,
+        bodyCheck.title,
+        bodyCheck.detail,
+        bodyCheck.retryAfterSeconds,
+      );
+    }
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -319,14 +363,56 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 }
 
 export function createApiRequestHandler(deps: ApiAppDependencies) {
+  const securityShield =
+    deps.securityShield ??
+    new SecurityShield({
+      onPersistEvent: deps.platformRepo?.recordSecurityEvent
+        ? async (ev) => {
+            await deps.platformRepo!.recordSecurityEvent!({
+              eventType: ev.eventType,
+              severity: ev.severity,
+              actorUserId: ev.actorUserId ?? null,
+              clinicId: ev.clinicId ?? null,
+              clientIp: ev.clientIp,
+              requestId: ev.requestId,
+              details: ev.details,
+            });
+          }
+        : undefined,
+    });
+
   return async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const requestId = resolveRequestId(req);
     const clientIp = resolveClientIp(req);
     const method = (req.method ?? "GET").toUpperCase();
     const urlObj = new URL(req.url ?? "/", "http://localhost");
     const pathname = urlObj.pathname;
+    const readShieldedJson = (incoming: IncomingMessage) =>
+      readJsonBody(incoming, { securityShield, pathname, clientIp, requestId });
 
     try {
+      const headCheck = securityShield.inspectRequestHead({
+        method,
+        rawUrl: req.url ?? "/",
+        pathname,
+        contentLengthHeader: getHeader(req, "content-length"),
+        clientIp,
+        requestId,
+      });
+      if (!headCheck.allowed) {
+        if (headCheck.retryAfterSeconds) {
+          res.setHeader("Retry-After", String(headCheck.retryAfterSeconds));
+        }
+        sendProblem(res, {
+          status: headCheck.status,
+          code: headCheck.code,
+          title: headCheck.title,
+          detail: headCheck.detail,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
       // Health checks (unthrottled liveness & readiness)
       if (method === "GET" && (pathname === "/api/v1/health/live" || pathname === "/health/live")) {
         sendJson(res, 200, { status: "ok" }, requestId);
@@ -645,6 +731,14 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const rl = deps.rateLimiter.checkAndIncrement(`ip:${clientIp}:auth_login`, AUTH_LOGIN_RULES);
         applyRateLimitHeaders(res, rl);
         if (!rl.allowed) {
+          securityShield.recordBehavioralSignal({
+            clientIp,
+            eventType: "auth_login_rate_limited",
+            severity: "high",
+            weight: 25,
+            path: pathname,
+            requestId,
+          });
           sendProblem(res, {
             status: rl.statusCode,
             code: rl.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
@@ -656,7 +750,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           return;
         }
 
-        const raw = await readJsonBody(req);
+        const raw = await readShieldedJson(req);
         const parsed = LoginSchema.safeParse(raw);
         if (!parsed.success) {
           sendProblem(res, {
@@ -670,10 +764,23 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           return;
         }
 
-        const result = await deps.auth.signInWithEmail({
-          email: parsed.data.email,
-          password: parsed.data.password,
-        });
+        let result;
+        try {
+          result = await deps.auth.signInWithEmail({
+            email: parsed.data.email,
+            password: parsed.data.password,
+          });
+        } catch (authErr) {
+          securityShield.recordBehavioralSignal({
+            clientIp,
+            eventType: "auth_login_failed",
+            severity: "low",
+            weight: 4,
+            path: pathname,
+            requestId,
+          });
+          throw authErr;
+        }
         const doctorCtx = await deps.doctorRepo.getDoctorContext(result.user.id);
         const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
         const ownerProfile = deps.ownerRepo
@@ -1035,12 +1142,24 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         }
 
         const issuedTokenHash = hashSessionCookieToken(result.setCookieHeader.split(";")[0] ?? "");
+        const isPrivilegedAccount =
+          isVerifiedDoctor ||
+          isActiveOwner ||
+          isActiveManager ||
+          isPlatformAdmin ||
+          isActiveInsurer ||
+          isActiveNurse ||
+          isActivePharmacist ||
+          isActiveReceptionist ||
+          isActiveLabTech;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: result.user.id,
               isVerifiedDoctor,
+              isPrivilegedRole: isPrivilegedAccount,
               sessionTokenHash: issuedTokenHash,
               enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+              enforcePrivilegedMfa: Boolean(deps.enforcePrivilegedMfa),
             })
           : {
               aal: "aal1" as const,
@@ -1277,12 +1396,37 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           : { profile: null, clinics: [] };
         const isActiveLabTech =
           labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0;
+        const managerCtx = deps.managerRepo
+          ? await deps.managerRepo.getManagerContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveManager =
+          managerCtx.profile?.verification_status === "verified" && managerCtx.clinics.length > 0;
+        const platformAdmin = deps.platformRepo
+          ? await deps.platformRepo.getPlatformAdminContext(user.id)
+          : null;
+        const isPlatformAdmin = platformAdmin?.status === "active";
+        const insurerProfile = deps.insuranceRepo
+          ? await deps.insuranceRepo.getInsurerContext(user.id)
+          : null;
+        const isActiveInsurer = insurerProfile?.verification_status === "verified";
+        const isPrivilegedAccount =
+          isVerifiedDoctor ||
+          isClinicOwner ||
+          isActiveManager ||
+          isPlatformAdmin ||
+          isActiveInsurer ||
+          isActiveNurse ||
+          isActivePharmacist ||
+          isActiveReceptionist ||
+          isActiveLabTech;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
               isVerifiedDoctor,
+              isPrivilegedRole: isPrivilegedAccount,
               sessionTokenHash: hashSessionCookieToken(cookieHeader),
               enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+              enforcePrivilegedMfa: Boolean(deps.enforcePrivilegedMfa),
             })
           : {
               aal: "aal1" as const,
@@ -1312,12 +1456,55 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           return;
         }
         const doctorCtx = await deps.doctorRepo.getDoctorContext(user.id);
-        if (doctorCtx.profile?.verification_status !== "verified") {
+        const isVerifiedDoctor = doctorCtx.profile?.verification_status === "verified";
+        const allowPrivilegedEnroll = Boolean(deps.enforcePrivilegedMfa);
+        let canPrivilegedEnroll = isVerifiedDoctor;
+        if (!canPrivilegedEnroll && allowPrivilegedEnroll) {
+          const [ownerProfile, managerCtx, platformAdmin, insurerProfile, nurseCtx, pharmCtx, recCtx, labCtx] =
+            await Promise.all([
+              deps.ownerRepo ? deps.ownerRepo.getOwnerProfile(user.id) : Promise.resolve(null),
+              deps.managerRepo
+                ? deps.managerRepo.getManagerContext(user.id)
+                : Promise.resolve({ profile: null, clinics: [] }),
+              deps.platformRepo
+                ? deps.platformRepo.getPlatformAdminContext(user.id)
+                : Promise.resolve(null),
+              deps.insuranceRepo
+                ? deps.insuranceRepo.getInsurerContext(user.id)
+                : Promise.resolve(null),
+              deps.nurseRepo
+                ? deps.nurseRepo.getNurseContext(user.id)
+                : Promise.resolve({ profile: null, clinics: [] }),
+              deps.pharmacyRepo
+                ? deps.pharmacyRepo.getPharmacistContext(user.id)
+                : Promise.resolve({ profile: null, clinics: [] }),
+              deps.receptionRepo
+                ? deps.receptionRepo.getReceptionistContext(user.id)
+                : Promise.resolve({ profile: null, clinics: [] }),
+              deps.labRepo
+                ? deps.labRepo.getLabTechContext(user.id)
+                : Promise.resolve({ profile: null, clinics: [] }),
+            ]);
+          canPrivilegedEnroll =
+            ownerProfile?.status === "active" ||
+            (managerCtx.profile?.verification_status === "verified" &&
+              managerCtx.clinics.length > 0) ||
+            platformAdmin?.status === "active" ||
+            insurerProfile?.verification_status === "verified" ||
+            (nurseCtx.profile?.verification_status === "verified" &&
+              nurseCtx.clinics.length > 0) ||
+            (pharmCtx.profile?.verification_status === "verified" &&
+              pharmCtx.clinics.length > 0) ||
+            (recCtx.profile?.verification_status === "verified" && recCtx.clinics.length > 0) ||
+            (labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0);
+        }
+        if (!canPrivilegedEnroll) {
           sendProblem(res, {
             status: 403,
             code: "DOCTOR_NOT_VERIFIED",
-            title: "Verified doctor required",
-            detail: "Two-factor authenticator enrollment is available for verified doctor accounts.",
+            title: "Verified clinician or privileged role required",
+            detail:
+              "Two-factor authenticator enrollment is available for verified doctors and privileged portal accounts.",
             instance: pathname,
             requestId,
           });
@@ -1334,7 +1521,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
-        const raw = await readJsonBody(req);
+        const raw = await readShieldedJson(req);
         const parsed = MfaEnrollSchema.safeParse(raw);
         if (!parsed.success) {
           sendProblem(res, {
@@ -1351,6 +1538,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           userId: user.id,
           email: user.email,
           friendlyName: parsed.data.friendly_name,
+          roleScope: isVerifiedDoctor ? "doctor" : "privileged",
           requestId,
           clientIp,
         });
@@ -1664,12 +1852,24 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           ? await deps.insuranceRepo.getInsurerContext(user.id)
           : null;
         const isActiveInsurer = insurerProfile?.verification_status === "verified";
+        const isPrivilegedAccount =
+          isVerifiedDoctor ||
+          isClinicOwner ||
+          isActiveManager ||
+          isPlatformAdmin ||
+          isActiveInsurer ||
+          isActiveNurse ||
+          isActivePharmacist ||
+          isActiveReceptionist ||
+          isActiveLabTech;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
               isVerifiedDoctor,
+              isPrivilegedRole: isPrivilegedAccount,
               sessionTokenHash: hashSessionCookieToken(cookieHeader),
               enforceDoctorMfa: Boolean(deps.enforceDoctorMfa),
+              enforcePrivilegedMfa: Boolean(deps.enforcePrivilegedMfa),
             })
           : {
               aal: "aal1" as const,
@@ -1793,8 +1993,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           requestId,
           clientIp,
           deps,
+          securityShield,
           getHeader,
-          readJsonBody,
+          readJsonBody: readShieldedJson,
           sendJson,
           sendProblem,
           formatZodError,
@@ -4818,6 +5019,42 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           status: err.statusCode,
           code: err.code,
           title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof WafIpsBlockedError) {
+        if (err.retryAfterSeconds) {
+          res.setHeader("Retry-After", String(err.retryAfterSeconds));
+        }
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof RbacAuthorizationError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof FieldEncryptionError) {
+        sendProblem(res, {
+          status: 500,
+          code: err.code,
+          title: "Field encryption configuration error",
           detail: err.message,
           instance: pathname,
           requestId,

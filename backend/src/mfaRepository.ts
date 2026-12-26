@@ -72,14 +72,17 @@ export interface MfaRepository {
   getStatus(params: {
     userId: string;
     isVerifiedDoctor: boolean;
+    isPrivilegedRole?: boolean;
     sessionTokenHash: string;
     enforceDoctorMfa: boolean;
+    enforcePrivilegedMfa?: boolean;
   }): Promise<MfaStatusDTO>;
 
   startEnrollment(params: {
     userId: string;
     email: string;
     friendlyName?: string;
+    roleScope?: "doctor" | "privileged";
     requestId: string;
     clientIp: string | null;
   }): Promise<MfaEnrollOutcomeDTO>;
@@ -121,10 +124,13 @@ export class PostgresMfaRepository implements MfaRepository {
   async getStatus(params: {
     userId: string;
     isVerifiedDoctor: boolean;
+    isPrivilegedRole?: boolean;
     sessionTokenHash: string;
     enforceDoctorMfa: boolean;
+    enforcePrivilegedMfa?: boolean;
   }): Promise<MfaStatusDTO> {
-    if (!params.isVerifiedDoctor) {
+    const privilegedActive = Boolean(params.enforcePrivilegedMfa && params.isPrivilegedRole);
+    if (!params.isVerifiedDoctor && !privilegedActive) {
       return {
         aal: "aal1",
         mfa_enforced_by_role: false,
@@ -136,6 +142,13 @@ export class PostgresMfaRepository implements MfaRepository {
     }
 
     const pool = await this.getPool();
+    const factorsTable = params.isVerifiedDoctor
+      ? "public.doctor_mfa_factors"
+      : "public.privileged_mfa_factors";
+    const sessionsTable = params.isVerifiedDoctor
+      ? "public.doctor_mfa_sessions"
+      : "public.privileged_mfa_sessions";
+
     const factorsRes = await pool.query<{
       id: string;
       factor_type: "totp";
@@ -144,7 +157,7 @@ export class PostgresMfaRepository implements MfaRepository {
       recovery_code_hashes: string[];
     }>(
       `select id, factor_type, status, friendly_name, recovery_code_hashes
-       from public.doctor_mfa_factors
+       from ${factorsTable}
        where user_id = $1 and status in ('pending', 'verified')
        order by case when status = 'verified' then 0 else 1 end, created_at desc`,
       [params.userId],
@@ -154,7 +167,7 @@ export class PostgresMfaRepository implements MfaRepository {
     const sessionRes = verifiedFactor
       ? await pool.query<{ id: string }>(
           `select id
-           from public.doctor_mfa_sessions
+           from ${sessionsTable}
            where user_id = $1
              and factor_id = $2
              and session_token_hash = $3
@@ -166,13 +179,15 @@ export class PostgresMfaRepository implements MfaRepository {
       : { rows: [] };
 
     const isElevated = sessionRes.rows.length > 0;
-    const mustCompleteMfa = Boolean(verifiedFactor) || params.enforceDoctorMfa;
+    const roleEnforces =
+      (params.isVerifiedDoctor && params.enforceDoctorMfa) || privilegedActive;
+    const mustCompleteMfa = Boolean(verifiedFactor) || roleEnforces;
 
     return {
       aal: isElevated ? "aal2" : "aal1",
       mfa_enforced_by_role: mustCompleteMfa,
       mfa_required: mustCompleteMfa && !isElevated,
-      enrollment_required: params.enforceDoctorMfa && !verifiedFactor,
+      enrollment_required: roleEnforces && !verifiedFactor,
       factors: factorsRes.rows.map((f) => ({
         id: f.id,
         factor_type: f.factor_type,
@@ -189,15 +204,20 @@ export class PostgresMfaRepository implements MfaRepository {
     userId: string;
     email: string;
     friendlyName?: string;
+    roleScope?: "doctor" | "privileged";
     requestId: string;
     clientIp: string | null;
   }): Promise<MfaEnrollOutcomeDTO> {
+    const useDoctorTables = (params.roleScope ?? "doctor") === "doctor";
+    const factorsTable = useDoctorTables
+      ? "public.doctor_mfa_factors"
+      : "public.privileged_mfa_factors";
     const pool = await this.getPool();
     const client = await pool.connect();
     try {
       await client.query("begin");
       const existingVerified = await client.query<{ id: string }>(
-        `select id from public.doctor_mfa_factors where user_id = $1 and status = 'verified' limit 1`,
+        `select id from ${factorsTable} where user_id = $1 and status = 'verified' limit 1`,
         [params.userId],
       );
       if (existingVerified.rows.length > 0) {
@@ -205,13 +225,13 @@ export class PostgresMfaRepository implements MfaRepository {
           409,
           "MFA_ALREADY_ENROLLED",
           "Authenticator already enrolled",
-          "An active TOTP authenticator is already verified for this doctor account.",
+          "An active TOTP authenticator is already verified for this account.",
         );
       }
 
       // Replace any abandoned pending enrollments
       await client.query(
-        `update public.doctor_mfa_factors
+        `update ${factorsTable}
          set status = 'revoked', revoked_at = now(), updated_at = now()
          where user_id = $1 and status = 'pending'`,
         [params.userId],
@@ -222,7 +242,7 @@ export class PostgresMfaRepository implements MfaRepository {
       const friendlyName = (params.friendlyName?.trim() || "Authenticator App").slice(0, 80);
 
       const inserted = await client.query<{ id: string }>(
-        `insert into public.doctor_mfa_factors
+        `insert into ${factorsTable}
            (user_id, factor_type, friendly_name, secret_ciphertext, status)
          values ($1, 'totp', $2, $3, 'pending')
          returning id`,
@@ -272,7 +292,8 @@ export class PostgresMfaRepository implements MfaRepository {
     const client = await pool.connect();
     try {
       await client.query("begin");
-      const factorRes = await client.query<{
+      let usingDoctorTable = true;
+      let factorRes = await client.query<{
         id: string;
         secret_ciphertext: string;
         status: "pending" | "verified" | "revoked";
@@ -292,6 +313,37 @@ export class PostgresMfaRepository implements MfaRepository {
              for update`,
         params.factorId ? [params.factorId, params.userId] : [params.userId],
       );
+
+      if (!factorRes.rows[0]) {
+        usingDoctorTable = false;
+        factorRes = await client.query<{
+          id: string;
+          secret_ciphertext: string;
+          status: "pending" | "verified" | "revoked";
+          last_used_step: string | null;
+          recovery_code_hashes: string[];
+        }>(
+          params.factorId
+            ? `select id, secret_ciphertext, status, last_used_step, recovery_code_hashes
+               from public.privileged_mfa_factors
+               where id = $1::uuid and user_id = $2 and status in ('pending', 'verified')
+               for update`
+            : `select id, secret_ciphertext, status, last_used_step, recovery_code_hashes
+               from public.privileged_mfa_factors
+               where user_id = $1 and status in ('verified', 'pending')
+               order by case when status = 'verified' then 0 else 1 end, created_at desc
+               limit 1
+               for update`,
+          params.factorId ? [params.factorId, params.userId] : [params.userId],
+        );
+      }
+
+      const factorsTable = usingDoctorTable
+        ? "public.doctor_mfa_factors"
+        : "public.privileged_mfa_factors";
+      const sessionsTable = usingDoctorTable
+        ? "public.doctor_mfa_sessions"
+        : "public.privileged_mfa_sessions";
 
       const factor = factorRes.rows[0];
       if (!factor) {
@@ -353,7 +405,7 @@ export class PostgresMfaRepository implements MfaRepository {
         issuedRecoveryCodes = generateRecoveryCodes(8);
         updatedHashes = issuedRecoveryCodes.map((c) => hashRecoveryCode(c));
         await client.query(
-          `update public.doctor_mfa_factors
+          `update ${factorsTable}
            set status = 'verified',
                verified_at = now(),
                last_used_step = $2,
@@ -364,14 +416,14 @@ export class PostgresMfaRepository implements MfaRepository {
         );
       } else if (usedRecoveryCode) {
         await client.query(
-          `update public.doctor_mfa_factors
+          `update ${factorsTable}
            set recovery_code_hashes = $2::jsonb, updated_at = now()
            where id = $1::uuid`,
           [factor.id, JSON.stringify(updatedHashes)],
         );
       } else {
         await client.query(
-          `update public.doctor_mfa_factors
+          `update ${factorsTable}
            set last_used_step = $2, updated_at = now()
            where id = $1::uuid`,
           [factor.id, totpCheck.matchedStep],
@@ -380,7 +432,7 @@ export class PostgresMfaRepository implements MfaRepository {
 
       // Bind AAL2 elevation strictly to this session cookie hash
       await client.query(
-        `update public.doctor_mfa_sessions
+        `update ${sessionsTable}
          set revoked_at = now()
          where user_id = $1 and session_token_hash = $2 and revoked_at is null`,
         [params.userId, params.sessionTokenHash],
@@ -388,7 +440,7 @@ export class PostgresMfaRepository implements MfaRepository {
 
       const expiresAt = new Date(Date.now() + AAL2_ELEVATION_HOURS * 3600_000).toISOString();
       await client.query(
-        `insert into public.doctor_mfa_sessions
+        `insert into ${sessionsTable}
            (user_id, factor_id, session_token_hash, expires_at)
          values ($1, $2::uuid, $3, $4::timestamptz)`,
         [params.userId, factor.id, params.sessionTokenHash, expiresAt],
@@ -442,19 +494,35 @@ export class PostgresMfaRepository implements MfaRepository {
   }): Promise<void> {
     const pool = await this.getPool();
     if (params.sessionTokenHash) {
-      await pool.query(
-        `update public.doctor_mfa_sessions
-         set revoked_at = now()
-         where user_id = $1 and session_token_hash = $2 and revoked_at is null`,
-        [params.userId, params.sessionTokenHash],
-      );
+      await Promise.all([
+        pool.query(
+          `update public.doctor_mfa_sessions
+           set revoked_at = now()
+           where user_id = $1 and session_token_hash = $2 and revoked_at is null`,
+          [params.userId, params.sessionTokenHash],
+        ),
+        pool.query(
+          `update public.privileged_mfa_sessions
+           set revoked_at = now()
+           where user_id = $1 and session_token_hash = $2 and revoked_at is null`,
+          [params.userId, params.sessionTokenHash],
+        ).catch(() => undefined),
+      ]);
     } else {
-      await pool.query(
-        `update public.doctor_mfa_sessions
-         set revoked_at = now()
-         where user_id = $1 and revoked_at is null`,
-        [params.userId],
-      );
+      await Promise.all([
+        pool.query(
+          `update public.doctor_mfa_sessions
+           set revoked_at = now()
+           where user_id = $1 and revoked_at is null`,
+          [params.userId],
+        ),
+        pool.query(
+          `update public.privileged_mfa_sessions
+           set revoked_at = now()
+           where user_id = $1 and revoked_at is null`,
+          [params.userId],
+        ).catch(() => undefined),
+      ]);
     }
   }
 }

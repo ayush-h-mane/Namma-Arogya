@@ -1,0 +1,57 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ScopedS3ReportsBackupRead",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetInventoryConfiguration",
+        "s3:GetBucketLocation",
+        "s3:GetBucketNotification",
+        "s3:GetBucketTagging",
+        "s3:GetBucketVersioning",
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:GetObjectVersionAcl",
+        "s3:GetObjectVersionTagging",
+        "s3:GetObjectAcl",
+        "s3:GetObjectTagging"
+      ],
+      "Resource": [
+        "arn:aws:s3:::namma-arogya-reports-prod-729077033117-ap-south-1-an",
+        "arn:aws:s3:::namma-arogya-reports-prod-729077033117-ap-south-1-an/*"
+      ]
+    },
+    {
+      "Sid": "ScopedS3ReportsRestoreWrite",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:PutObjectAcl",
+        "s3:PutObjectTagging",
+        "s3:PutObjectVersionTagging",
+        "s3:PutBucketNotification"
+      ],
+      "Resource": [
+        "arn:aws:s3:::namma-arogya-reports-prod-729077033117-ap-south-1-an",
+        "arn:aws:s3:::namma-arogya-reports-prod-729077033117-ap-south-1-an/*"
+      ]
+    },
+    {
+      "Sid": "BackupEventBridgeReadiness",
+      "Effect": "Allow",
+      "Action": [
+        "events:ListRules",
+        "cloudwatch:PutMetricData"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1"
+        }
+      }
+    }
+  ]
+}

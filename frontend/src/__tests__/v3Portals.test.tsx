@@ -569,4 +569,155 @@ describe("V3 10-Portal Suite & Health Insurance Loop UI", () => {
       ).toBe(true),
     );
   });
+
+  it("renders PlatformPortalPage SIEM & IDS/IPS console and 10-role RBAC matrix", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/platform/workspace")) {
+        return new Response(
+          JSON.stringify({
+            admin: {
+              user_id: "pa-1",
+              full_name: "Platform Steward (Demo)",
+              status: "active",
+              created_at: "2026-12-26T00:00:00Z",
+            },
+            total_clinics: 4,
+            active_clinics: 4,
+            verified_doctors: 12,
+            verified_staff: 28,
+            open_security_events: 1,
+            emergency_overrides_24h: 0,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/platform/siem/summary")) {
+        return new Response(
+          JSON.stringify({
+            posture: {
+              waf_managed: true,
+              ids_ips_active: true,
+              field_encryption_active: true,
+              doctor_mfa_enforced: true,
+              privileged_mfa_enforced: false,
+            },
+            open_security_events: 1,
+            emergency_overrides_24h: 0,
+            severity_breakdown: { low: 0, medium: 0, high: 0, critical: 1 },
+            shield: {
+              total_inspected: 42,
+              waf_blocked_count: 1,
+              ids_alerts_count: 1,
+              ips_quarantined_blocks_count: 2,
+              active_quarantined_ips: [
+                {
+                  ip_address: "198.51.100.77",
+                  reason: "path_traversal_probe",
+                  blocked_at: "2026-12-26T00:00:00Z",
+                  blocked_until: "2026-12-26T00:15:00Z",
+                  offense_count: 1,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/platform/security-events/ev-1/resolve")) {
+        return new Response(
+          JSON.stringify({
+            id: "ev-1",
+            occurred_at: "2026-12-26T00:00:00Z",
+            event_type: "ips_path_traversal_probe",
+            severity: "critical",
+            clinic_id: null,
+            resolved_at: "2026-12-26T00:05:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/platform/security-events")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "ev-1",
+                occurred_at: "2026-12-26T00:00:00Z",
+                event_type: "ips_path_traversal_probe",
+                severity: "critical",
+                clinic_id: null,
+                resolved_at: null,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/platform/ips/unblock")) {
+        return new Response(
+          JSON.stringify({ ip_address: "198.51.100.77", unblocked: true }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/platform/rbac-matrix")) {
+        return new Response(
+          JSON.stringify({
+            total_permissions: 29,
+            roles: [
+              {
+                role: "insurer",
+                permissions: ["insurance:plans:publish", "insurance:underwriting:decide"],
+                zero_phi_boundary: false,
+              },
+              {
+                role: "platform_admin",
+                permissions: ["platform:siem:manage"],
+                zero_phi_boundary: true,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const qc = createNammaArogyaQueryClient();
+    const sc = createSecurityChannelController(qc);
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/platform"]}>
+          <Routes>
+            <Route path="/platform" element={<PlatformPortalPage securityChannel={sc} />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /siem & ids\/ips/i })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /siem & ids\/ips/i }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("platform-siem-summary")).toHaveTextContent("198.51.100.77"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /unblock ip/i }));
+    await waitFor(() =>
+      expect(fetchSpy.mock.calls.some((c) => String(c[0]).includes("/api/v1/platform/ips/unblock"))).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /mark resolved/i }));
+    await waitFor(() =>
+      expect(fetchSpy.mock.calls.some((c) => String(c[0]).includes("/api/v1/platform/security-events/ev-1/resolve"))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /rbac matrix/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("platform-rbac-section")).toHaveTextContent("insurance:underwriting:decide"),
+    );
+  });
 });
