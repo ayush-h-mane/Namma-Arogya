@@ -31,10 +31,10 @@ jobs:
       - name: Run static service_role & browser-token persistence scan
         run: npm run security-check
 
-      - name: TypeScript strict type-check (apps/web + apps/server)
+      - name: TypeScript strict type-check (frontend + backend)
         run: npm run typecheck
 
-      - name: Run Vitest unit & security tests (apps/web + apps/server)
+      - name: Run Vitest unit & security tests (frontend + backend)
         run: npm test
 
       - name: Verify Amplify Gen 3 full-stack production build

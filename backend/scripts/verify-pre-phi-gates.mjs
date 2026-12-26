@@ -2,7 +2,7 @@
  * Namma Arogya Slice 6 (Track A) — Live Pre-PHI Security Gate Smoke Verifier.
  *
  * Usage:
- *   node apps/server/scripts/verify-pre-phi-gates.mjs https://namma-arogya.amplify.app
+ *   node backend/scripts/verify-pre-phi-gates.mjs https://namma-arogya.amplify.app
  *
  * Non-destructive read-only & unauthenticated boundary checks (uses zero real PHI or secrets):
  *  1. Readiness probe (`GET /api/v1/health/ready`) returns HTTP 200 & checks ok.

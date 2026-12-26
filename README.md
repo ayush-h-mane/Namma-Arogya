@@ -1,6 +1,6 @@
 # Namma Arogya — Unified Bilingual Healthcare Platform
 
-> **Status:** V1 Slices 1–6, Track B (UI/UX & Motion), and Track C (Clinic Booking + Modules 1–5) Live on AWS Amplify Gen 3 (`ap-south-1`) with **Synthetic Data Only**.  
+> **Status:** V1 Slices 1–6, Track B (UI/UX & Motion), and Track C (Clinic Booking + Modules 1–6) Live on AWS Amplify Gen 3 (`ap-south-1`) with **Synthetic Data Only**.  
 > **Pre-PHI Gate Notice:** Do **not** enter real patient health data (PHI) until the remaining pre-PHI operational gates are completed: enabling `ENFORCE_DOCTOR_MFA=true` on `production`, running an `aws amplifygen3 backend restore-window` database backup/restore drill, and completing DPDP Act 2023 legal review.
 
 Namma Arogya is a bilingual (**English / ಕನ್ನಡ**) multi-portal healthcare platform built on **AWS Amplify Gen 3** (Node.js 24 full-stack compute via `@aws-amplifygen3/adapter-nodejs`, managed PostgreSQL 17 with Row Level Security and immutability triggers, managed Amplify Auth, AWS WAF + CloudWatch logs, and a hardened private Amazon S3 reports vault).
@@ -35,20 +35,20 @@ Every portal enforces strict role isolation on sign-in (`403 PORTAL_ROLE_MISMATC
 | **Slice 3 — Audited Patient ID Lookup & Transparency (`DOC-02` / `DOC-03`)** | Rate-limited `NA-XXXX-XXXX-C` lookup, uniform `404 PATIENT_NOT_FOUND` anti-enumeration, 24-hour revocable `patient_access_grants`, and Patient Portal access logs. |
 | **Slice 4 — Longitudinal Clinical Records & Addenda** | `encounters` (`draft` → `finalized` → `amended`), `v_patient_encounter_read` (`security_invoker = true`), `medical_dental_history_entries`, `prescriptions`, deterministic concise summary, follow-up appointments, PG17 immutability triggers (`SQLSTATE 55000`), and `clinical_addenda`. |
 | **Slice 5 — Private S3 Diagnostic Reports Vault (`DOC-05`)** | 2-phase presigned S3 upload (120 s TTL, max 10 MB, PDF/JPEG/PNG/WebP), server-side magic-byte + SHA-256 verification, 60 s audited signed downloads, and mandatory-reason soft-retraction. |
-| **Slice 6 — Pre-PHI Security Gates & Doctor MFA (`AAL2`)** | RFC 6238 TOTP authenticator enrollment/verification + scrypt recovery codes, strict HTTP security headers + SPA CSP, and automated live verification via `apps/server/scripts/verify-pre-phi-gates.mjs` (18/18 gates). |
+| **Slice 6 — Pre-PHI Security Gates & Doctor MFA (`AAL2`)** | RFC 6238 TOTP authenticator enrollment/verification + scrypt recovery codes, strict HTTP security headers + SPA CSP, and automated live verification via `backend/scripts/verify-pre-phi-gates.mjs` (18/18 gates). |
 | **Track B — Calm Clinical UI/UX & Motion** | Warm linen (`#f6f4ee`) theme, role-distinct muted accents, GPU-composited motion honoring `prefers-reduced-motion`, route-based lazy code-splitting, 1-click EN/ಕನ್ನಡ toggle, local QR Patient ID modal, clickable KPI strips, and printable summary/Rx views. |
-| **Track C — Booking & Hospital/Clinic Modules 1–5** | Participating clinic directory & patient self-service booking/cancellation + Module 1 (Facility Owner), Module 2 (Nurse), Module 3 (Pharmacy), Module 4 (Reception / Front Desk), Module 5 (Lab / Diagnostic Technician + S3 report upload), and PostgreSQL 17 `audit_logs` / `42P08` schema guardrails (`auditSqlSchema.test.ts`). |
+| **Track C — Booking & Hospital/Clinic Modules 1–6** | Participating clinic directory & patient self-service booking/cancellation + Module 1 (Facility Owner), Module 2 (Nurse), Module 3 (Pharmacy), Module 4 (Reception / Front Desk), Module 5 (Lab / Diagnostic Technician + S3 report upload), Module 6 (Clinic Billing & Printable GST-Ready Receipts), and PostgreSQL 17 `audit_logs` / `42P08` schema guardrails (`auditSqlSchema.test.ts`). |
 
 ---
 
 ## Repository Structure
 
 ```text
-migrations/                  # 12 additive PostgreSQL 17 SQL migrations (Amplify Gen 3 managed DB, pure LF enforced)
-apps/
-  server/                    # Node.js 24 TypeScript API (@aws-amplifygen3/adapter-nodejs, pg, Zod, S3 SDK)
-    scripts/                 # Pre-PHI gate verifier (verify-pre-phi-gates.mjs) & operator scripts
-  web/                       # React 19 + Vite + TypeScript zero-PHI bilingual SPA (en/kn), Vitest suite
+frontend/                    # React 19 + Vite + TypeScript zero-PHI bilingual SPA (en/kn), Vitest suite
+backend/                     # Node.js 24 TypeScript API (@aws-amplifygen3/adapter-nodejs, pg, Zod, S3 SDK)
+  scripts/                   # Pre-PHI gate verifier (verify-pre-phi-gates.mjs) & operator scripts
+database/                    # Database schema reference, migration inventory & Amplify Gen 3 DB CLI runbook
+migrations/                  # 13 additive PostgreSQL 17 SQL migrations (must live at root next to amplify.jsonc)
 docs/                        # Namma Arogya V1 requirements & architecture gap analysis
 amplify.jsonc                # AWS Amplify Gen 3 app, auth, build & SPA route configuration
 .github/workflows/ci.yml     # Automated CI (LF migration check, security scan, typecheck, Vitest, Amplify build)
@@ -65,23 +65,23 @@ npm ci
 # 1. Static security guardrail (bans service_role, direct PostgREST & browser PHI storage)
 npm run security-check
 
-# 2. TypeScript strict typecheck (apps/web + apps/server)
+# 2. TypeScript strict typecheck (frontend + backend)
 npm run typecheck
 
-# 3. Run all unit, SQL schema guardrail & API E2E tests (apps/web + apps/server)
+# 3. Run all unit, SQL schema guardrail & API E2E tests (frontend + backend)
 npm test
 
 # 4. Verify full-stack AWS Amplify Gen 3 packaging (.amplify/)
 npm run build:amplify
 
 # 5. Run live Pre-PHI security gates against deployed URL
-node apps/server/scripts/verify-pre-phi-gates.mjs https://namma-arogya.amplify.app
+node backend/scripts/verify-pre-phi-gates.mjs https://namma-arogya.amplify.app
 ```
 
 ---
 
 ## Security & Architecture Guardrails
-- **Zero-PHI Browser Storage:** Auth cookies are strictly `HttpOnly; Secure`; React Query runs strictly in RAM with `BroadcastChannel('namma-arogya:security-events')` cross-tab instant wipe (`SecurityGate`); enforced in CI by [check_no_secrets.mjs](apps/web/scripts/check_no_secrets.mjs).
+- **Zero-PHI Browser Storage:** Auth cookies are strictly `HttpOnly; Secure`; React Query runs strictly in RAM with `BroadcastChannel('namma-arogya:security-events')` cross-tab instant wipe (`SecurityGate`); enforced in CI by [check_no_secrets.mjs](frontend/scripts/check_no_secrets.mjs).
 - **Zero Aadhaar:** Strictly excluded from UI, Zod `.strict()` schemas (`422`), and PostgreSQL tables.
 - **Database Enforcement:** Row Level Security enabled across application tables, `private.*` trigger functions pin `SET search_path = ''`, finalized encounters/prescriptions/reports/vitals/dispense logs/audit logs are enforced immutable at the PostgreSQL 17 trigger layer (`SQLSTATE 55000`), `.gitattributes` locks LF line endings across `*.sql` migrations, and `auditSqlSchema.test.ts` statically validates `audit_logs` / `security_events` inserts and parameter casts.
 - **Private S3 Reports Vault & Edge Telemetry:** Isolated production bucket (`namma-arogya-reports-prod-729077033117-ap-south-1-an`) in `ap-south-1` with Block Public Access, ACLs disabled (`BucketOwnerEnforced`), SSE-S3 `AES256`, Versioning, HTTPS-only `DenyInsecureTransport` policy, ABAC, 100% CloudWatch Access Logs, and 100% WAF Firewall Logs.

@@ -1,5 +1,5 @@
 /**
- * Static CI Security Guardrail for apps/web (ADR-05, ADR-08, PATCH-F1).
+ * Static CI Security Guardrail for frontend (ADR-05, ADR-08, PATCH-F1).
  *
  * Fails the build if frontend source or env templates reference:
  *  - Supabase service_role credentials or direct browser Supabase SDK / PostgREST access

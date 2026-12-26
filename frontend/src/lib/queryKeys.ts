@@ -26,6 +26,7 @@ export const queryKeys = {
     records: () => ["portal", "records"] as const,
     accessLogs: () => ["portal", "access-logs"] as const,
     clinics: () => ["portal", "clinics"] as const,
+    bills: () => ["portal", "bills"] as const,
   },
   doctor: {
     all: () => ["doctor"] as const,
@@ -43,6 +44,7 @@ export const queryKeys = {
     all: () => ["owner"] as const,
     facilities: () => ["owner", "facilities"] as const,
     staff: (clinicId: string) => ["owner", "facilities", clinicId, "staff"] as const,
+    bills: (clinicId: string) => ["owner", "facilities", clinicId, "bills"] as const,
   },
   nurse: {
     all: () => ["nurse"] as const,
@@ -55,6 +57,7 @@ export const queryKeys = {
   reception: {
     all: () => ["reception"] as const,
     workspace: (clinicId?: string) => ["reception", "workspace", clinicId ?? "all"] as const,
+    bills: (clinicId?: string) => ["reception", "bills", clinicId ?? "all"] as const,
   },
   lab: {
     all: () => ["lab"] as const,

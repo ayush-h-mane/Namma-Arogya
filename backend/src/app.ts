@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import { AuthGatewayError, type AuthGateway } from "./amplifyAuth.js";
+import { BillingPortalError, type BillingRepository } from "./billingRepository.js";
 import { BookingError, type BookingRepository } from "./bookingRepository.js";
 import { ClinicalDomainError, type ClinicalRepository } from "./clinicalRepository.js";
 import {
@@ -55,6 +56,7 @@ import {
   ConfirmLabReportUploadSchema,
   CreateAddendumSchema,
   CreateAppointmentSchema,
+  CreateClinicBillSchema,
   CreateEncounterSchema,
   CreateFacilitySchema,
   CreateHistoryEntrySchema,
@@ -76,6 +78,7 @@ import {
   ReceptionBookAppointmentSchema,
   ReceptionPatientLookupSchema,
   ReceptionUpdateAppointmentStatusSchema,
+  RecordBillPaymentSchema,
   RecordNurseVitalsSchema,
   RecordPrescriptionDispenseSchema,
   ResetPasswordSchema,
@@ -87,6 +90,7 @@ import {
   UpdateNurseTaskStatusSchema,
   UpdateOwnerMemberStatusSchema,
   UpdatePatientProfileSchema,
+  VoidClinicBillSchema,
 } from "./schemas.js";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -129,6 +133,8 @@ const PHARMACY_DISPENSE_RE = /^\/api\/v1\/pharmacy\/prescriptions\/([^/]+)\/disp
 const RECEPTION_APPT_CHECKIN_RE =
   /^\/api\/v1\/reception\/appointments\/([^/]+)\/check-in$/;
 const RECEPTION_APPT_STATUS_RE = /^\/api\/v1\/reception\/appointments\/([^/]+)$/;
+const RECEPTION_BILL_PAY_RE = /^\/api\/v1\/reception\/bills\/([^/]+)\/pay$/;
+const RECEPTION_BILL_VOID_RE = /^\/api\/v1\/reception\/bills\/([^/]+)\/void$/;
 const DOCTOR_CLINIC_QUEUE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments$/;
 const DOCTOR_CLINIC_APPT_STATUS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments\/([^/]+)$/;
@@ -138,6 +144,7 @@ const PORTAL_REPORT_DOWNLOAD_RE = /^\/api\/v1\/portal\/reports\/([^/]+)\/downloa
 const PORTAL_CANCEL_APPT_RE = /^\/api\/v1\/portal\/appointments\/([^/]+)\/cancel$/;
 const OWNER_FACILITY_STAFF_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/staff$/;
 const OWNER_FACILITY_DOCTORS_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/doctors$/;
+const OWNER_FACILITY_BILLS_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/bills$/;
 const OWNER_FACILITY_MEMBER_RE = /^\/api\/v1\/owner\/facilities\/([^/]+)\/members\/([^/]+)$/;
 const PORTAL_READONLY_CLINICAL_RE =
   /^\/api\/v1\/portal\/(records|summary|encounters|history|prescriptions|reports|appointments)(\/.*)?$/;
@@ -155,6 +162,7 @@ export interface ApiAppDependencies {
   readonly pharmacyRepo?: PharmacyRepository;
   readonly receptionRepo?: ReceptionRepository;
   readonly labRepo?: LabRepository;
+  readonly billingRepo?: BillingRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -3172,6 +3180,176 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           return;
         }
 
+        // GET /api/v1/reception/bills
+        if (pathname === "/api/v1/reception/bills" && method === "GET") {
+          if (!deps.billingRepo) {
+            sendProblem(res, {
+              status: 503,
+              code: "BILLING_UNAVAILABLE",
+              title: "Billing service unavailable",
+              detail: "Clinic billing repository is not configured.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const clinicIdParam = urlObj.searchParams.get("clinic_id") || undefined;
+          const result = await deps.billingRepo.listClinicBillsForReceptionist(
+            receptionUser.id,
+            clinicIdParam,
+          );
+          sendJson(res, 200, result, requestId);
+          return;
+        }
+
+        // POST /api/v1/reception/bills
+        if (pathname === "/api/v1/reception/bills" && method === "POST") {
+          if (!deps.billingRepo) {
+            sendProblem(res, {
+              status: 503,
+              code: "BILLING_UNAVAILABLE",
+              title: "Billing service unavailable",
+              detail: "Clinic billing repository is not configured.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = CreateClinicBillSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const created = await deps.billingRepo.createClinicBillAtDesk({
+            actorUserId: receptionUser.id,
+            actorRole: "receptionist",
+            clinicId: parsed.data.clinic_id,
+            nammaArogyaId: parsed.data.namma_arogya_id,
+            appointmentId: parsed.data.appointment_id,
+            items: parsed.data.items,
+            discountPaise: parsed.data.discount_paise,
+            paymentMethod: parsed.data.payment_method,
+            paymentReference: parsed.data.payment_reference,
+            markPaidImmediately: parsed.data.mark_paid_immediately,
+            notes: parsed.data.notes,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 201, created, requestId);
+          return;
+        }
+
+        // POST /api/v1/reception/bills/:billId/pay
+        const billPayMatch = method === "POST" ? pathname.match(RECEPTION_BILL_PAY_RE) : null;
+        if (billPayMatch?.[1]) {
+          if (!deps.billingRepo) {
+            sendProblem(res, {
+              status: 503,
+              code: "BILLING_UNAVAILABLE",
+              title: "Billing service unavailable",
+              detail: "Clinic billing repository is not configured.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const billId = decodeURIComponent(billPayMatch[1]);
+          if (!UUID_RE.test(billId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "BILL_NOT_FOUND",
+              title: "Bill not found",
+              detail: "Invalid clinic bill identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = RecordBillPaymentSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const paid = await deps.billingRepo.recordBillPayment({
+            actorUserId: receptionUser.id,
+            actorRole: "receptionist",
+            billId,
+            paymentMethod: parsed.data.payment_method,
+            paymentReference: parsed.data.payment_reference,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, paid, requestId);
+          return;
+        }
+
+        // POST /api/v1/reception/bills/:billId/void
+        const billVoidMatch = method === "POST" ? pathname.match(RECEPTION_BILL_VOID_RE) : null;
+        if (billVoidMatch?.[1]) {
+          if (!deps.billingRepo) {
+            sendProblem(res, {
+              status: 503,
+              code: "BILLING_UNAVAILABLE",
+              title: "Billing service unavailable",
+              detail: "Clinic billing repository is not configured.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const billId = decodeURIComponent(billVoidMatch[1]);
+          if (!UUID_RE.test(billId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "BILL_NOT_FOUND",
+              title: "Bill not found",
+              detail: "Invalid clinic bill identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = VoidClinicBillSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const voided = await deps.billingRepo.voidClinicBill({
+            actorUserId: receptionUser.id,
+            actorRole: "receptionist",
+            billId,
+            reason: parsed.data.reason,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, voided, requestId);
+          return;
+        }
+
         sendProblem(res, {
           status: 404,
           code: "NOT_FOUND",
@@ -3443,6 +3621,40 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             clientIp,
           });
           sendJson(res, 201, created, requestId);
+          return;
+        }
+
+        // GET /api/v1/owner/facilities/:clinicId/bills (facility revenue & bills ledger)
+        const ownerBillsMatch = method === "GET" ? pathname.match(OWNER_FACILITY_BILLS_RE) : null;
+        if (ownerBillsMatch?.[1]) {
+          if (!deps.billingRepo) {
+            sendProblem(res, {
+              status: 503,
+              code: "BILLING_UNAVAILABLE",
+              title: "Billing service unavailable",
+              detail: "Clinic billing repository is not configured.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const clinicId = decodeURIComponent(ownerBillsMatch[1]);
+          if (!UUID_RE.test(clinicId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "FACILITY_NOT_FOUND",
+              title: "Facility not found",
+              detail: "Invalid facility identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const result = await deps.billingRepo.listClinicBillsForOwner({
+            ownerUserId: ownerUser.id,
+            clinicId,
+          });
+          sendJson(res, 200, result, requestId);
           return;
         }
 
@@ -3901,6 +4113,36 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // GET /api/v1/portal/bills (Patient read-only GST bills & printable receipts)
+      if (pathname === "/api/v1/portal/bills") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to view your clinic bills and receipts.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (method !== "GET") {
+          sendProblem(res, {
+            status: 403,
+            code: "PATIENT_BILLING_READ_ONLY",
+            title: "Clinic bills are read-only",
+            detail: "Patients can view and print clinic receipts but cannot create or alter bills.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const items = deps.billingRepo ? await deps.billingRepo.listBillsForPatient(user.id) : [];
+        sendJson(res, 200, { items, billing_read_only: true }, requestId);
+        return;
+      }
+
       // GET /api/v1/portal/access-logs (Patient access transparency + active clinic grants)
       if (pathname === "/api/v1/portal/access-logs" && method === "GET") {
         const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
@@ -4160,6 +4402,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof LabPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof BillingPortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

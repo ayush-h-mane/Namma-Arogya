@@ -804,6 +804,70 @@ export const ConfirmLabReportUploadSchema = z
   })
   .strict();
 
+export const BillLineItemInputSchema = z
+  .object({
+    description: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Line item description", 2, ctx)),
+    category: z.enum(["consultation", "procedure", "lab", "pharmacy", "other"]).default("consultation"),
+    quantity: z.number().int().min(1).max(1000).default(1),
+    unit_price_paise: z.number().int().min(0).max(50_000_000),
+    gst_rate_bps: z.number().int().min(0).max(2800).default(0),
+  })
+  .strict();
+
+export const CreateClinicBillSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select your assigned clinic or hospital."),
+    namma_arogya_id: z
+      .string()
+      .trim()
+      .min(5, "Enter a Namma Arogya Patient ID (e.g., NA-XXXX-XXXX-C).")
+      .max(32, "Patient ID exceeds maximum length."),
+    appointment_id: z.string().uuid().nullable().optional(),
+    items: z.array(BillLineItemInputSchema).min(1, "Add at least one billing line item.").max(30),
+    discount_paise: z.number().int().min(0).max(50_000_000).default(0),
+    mark_paid_immediately: z.boolean().default(false),
+    payment_method: z.enum(["cash", "upi", "card", "bank_transfer", "insurance"]).nullable().optional(),
+    payment_reference: z
+      .string()
+      .max(80)
+      .transform((v) => v.trim())
+      .default(""),
+    notes: z
+      .string()
+      .max(300)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict()
+  .refine((d) => !d.mark_paid_immediately || Boolean(d.payment_method), {
+    message: "Select a payment method when recording immediate payment.",
+  });
+
+export const RecordBillPaymentSchema = z
+  .object({
+    payment_method: z.enum(["cash", "upi", "card", "bank_transfer", "insurance"]),
+    payment_reference: z
+      .string()
+      .max(80)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const VoidClinicBillSchema = z
+  .object({
+    reason: z
+      .string()
+      .min(5)
+      .max(240)
+      .transform((v, ctx) => normalizeNonBlank(v, "Void reason", 5, ctx)),
+  })
+  .strict();
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

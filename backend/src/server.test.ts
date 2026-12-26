@@ -93,6 +93,16 @@ import {
   type LabWorkspaceDTO,
 } from "./labRepository.js";
 import {
+  BillingPortalError,
+  computeBillTotals,
+  summarizeClinicBills,
+  type BillPaymentMethod,
+  type BillingRepository,
+  type ClinicBillDTO,
+  type ClinicBillItemInput,
+  type ClinicRevenueSummaryDTO,
+} from "./billingRepository.js";
+import {
   MfaError,
   type MfaEnrollOutcomeDTO,
   type MfaRepository,
@@ -2955,6 +2965,177 @@ class InMemoryLabRepository implements LabRepository {
   }
 }
 
+class InMemoryBillingRepository implements BillingRepository {
+  bills: ClinicBillDTO[] = [];
+  private seq = 0;
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly ownerRepo: InMemoryOwnerRepository,
+  ) {}
+
+  private allowedClinicIds(userId: string, role: "receptionist" | "clinic_owner"): string[] {
+    return this.ownerRepo.roster
+      .filter((r) => r.user_id === userId && r.role_code === role && r.status === "active")
+      .map((r) => r.clinic_id);
+  }
+
+  async listClinicBillsForReceptionist(
+    userId: string,
+    clinicId?: string,
+  ): Promise<{ bills: ClinicBillDTO[]; summary: ClinicRevenueSummaryDTO }> {
+    const allowed = this.allowedClinicIds(userId, "receptionist");
+    if (allowed.length === 0) {
+      throw new BillingPortalError(403, "RECEPTIONIST_ACCOUNT_REQUIRED", "Denied", "Not receptionist.");
+    }
+    if (clinicId && !allowed.includes(clinicId)) {
+      throw new BillingPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    const scoped = new Set(clinicId ? [clinicId] : allowed);
+    const bills = this.bills.filter((b) => scoped.has(b.clinic_id));
+    return { bills, summary: summarizeClinicBills(bills) };
+  }
+
+  async listClinicBillsForOwner(params: {
+    ownerUserId: string;
+    clinicId: string;
+  }): Promise<{ bills: ClinicBillDTO[]; summary: ClinicRevenueSummaryDTO }> {
+    const allowed = this.allowedClinicIds(params.ownerUserId, "clinic_owner");
+    if (!allowed.includes(params.clinicId)) {
+      throw new BillingPortalError(403, "FACILITY_OWNER_ACCESS_DENIED", "Denied", "Not owner.");
+    }
+    const bills = this.bills.filter((b) => b.clinic_id === params.clinicId);
+    return { bills, summary: summarizeClinicBills(bills) };
+  }
+
+  async listBillsForPatient(patientUserId: string): Promise<ClinicBillDTO[]> {
+    const pat = this.patientRepo.byUserId.get(patientUserId);
+    if (!pat) return [];
+    return this.bills.filter((b) => b.patient_id === pat.patient_id);
+  }
+
+  async createClinicBillAtDesk(params: {
+    actorUserId: string;
+    actorRole: "receptionist" | "clinic_owner";
+    clinicId: string;
+    nammaArogyaId: string;
+    appointmentId?: string | null;
+    items: ClinicBillItemInput[];
+    discountPaise: number;
+    paymentMethod?: BillPaymentMethod | null;
+    paymentReference: string;
+    markPaidImmediately: boolean;
+    notes: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ClinicBillDTO> {
+    if (!this.allowedClinicIds(params.actorUserId, params.actorRole).includes(params.clinicId)) {
+      throw new BillingPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    const normalized = normalizeNammaArogyaPatientId(params.nammaArogyaId);
+    const pat = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.namma_arogya_id === normalized,
+    );
+    if (!pat) throw new BillingPortalError(404, "PATIENT_NOT_FOUND", "Not found", "Missing.");
+    const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === params.clinicId)!;
+    const totals = computeBillTotals(params.items, params.discountPaise);
+    this.seq += 1;
+    const billId = randomUUID();
+    const now = new Date().toISOString();
+    const bill: ClinicBillDTO = {
+      id: billId,
+      bill_number: `INV-DEMO-2026-${String(this.seq).padStart(4, "0")}`,
+      clinic_id: fac.clinic_id,
+      clinic_name: fac.name,
+      clinic_city: fac.city,
+      clinic_address_line: fac.address_line,
+      clinic_license_number: fac.license_number,
+      clinic_contact_phone: fac.contact_phone,
+      patient_id: pat.patient_id,
+      patient_name: pat.full_name,
+      patient_namma_arogya_id: pat.namma_arogya_id,
+      appointment_id: params.appointmentId ?? null,
+      created_by_user_id: params.actorUserId,
+      created_by_role: params.actorRole,
+      currency_code: "INR",
+      subtotal_paise: totals.subtotal_paise,
+      tax_paise: totals.tax_paise,
+      discount_paise: totals.discount_paise,
+      total_paise: totals.total_paise,
+      payment_status: params.markPaidImmediately ? "paid" : "unpaid",
+      payment_method: params.markPaidImmediately ? (params.paymentMethod ?? "upi") : null,
+      payment_reference: params.paymentReference,
+      paid_at: params.markPaidImmediately ? now : null,
+      voided_at: null,
+      void_reason: null,
+      notes: params.notes,
+      created_at: now,
+      updated_at: now,
+      items: totals.computedItems.map((it) => ({ ...it, id: randomUUID(), bill_id: billId })),
+    };
+    this.bills.unshift(bill);
+    return bill;
+  }
+
+  async recordBillPayment(params: {
+    actorUserId: string;
+    actorRole: "receptionist" | "clinic_owner";
+    billId: string;
+    paymentMethod: BillPaymentMethod;
+    paymentReference: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ClinicBillDTO> {
+    const idx = this.bills.findIndex((b) => b.id === params.billId);
+    if (idx < 0) throw new BillingPortalError(404, "BILL_NOT_FOUND", "Not found", "Missing.");
+    const cur = this.bills[idx]!;
+    if (!this.allowedClinicIds(params.actorUserId, params.actorRole).includes(cur.clinic_id)) {
+      throw new BillingPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    if (cur.payment_status !== "unpaid") {
+      throw new BillingPortalError(409, "BILL_NOT_PAYABLE", "Conflict", "Already paid or void.");
+    }
+    const updated: ClinicBillDTO = {
+      ...cur,
+      payment_status: "paid",
+      payment_method: params.paymentMethod,
+      payment_reference: params.paymentReference,
+      paid_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    this.bills[idx] = updated;
+    return updated;
+  }
+
+  async voidClinicBill(params: {
+    actorUserId: string;
+    actorRole: "receptionist" | "clinic_owner";
+    billId: string;
+    reason: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ClinicBillDTO> {
+    const idx = this.bills.findIndex((b) => b.id === params.billId);
+    if (idx < 0) throw new BillingPortalError(404, "BILL_NOT_FOUND", "Not found", "Missing.");
+    const cur = this.bills[idx]!;
+    if (!this.allowedClinicIds(params.actorUserId, params.actorRole).includes(cur.clinic_id)) {
+      throw new BillingPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    if (cur.payment_status === "void") {
+      throw new BillingPortalError(409, "BILL_ALREADY_VOID", "Conflict", "Already void.");
+    }
+    const updated: ClinicBillDTO = {
+      ...cur,
+      payment_status: "void",
+      void_reason: params.reason,
+      voided_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    this.bills[idx] = updated;
+    return updated;
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -2979,6 +3160,7 @@ async function startTestServer(options?: {
     ownerRepo,
     reportRepo,
   );
+  const billingRepo = new InMemoryBillingRepository(repo, ownerRepo);
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -2994,6 +3176,7 @@ async function startTestServer(options?: {
     pharmacyRepo,
     receptionRepo,
     labRepo,
+    billingRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -3020,6 +3203,7 @@ async function startTestServer(options?: {
     pharmacyRepo,
     receptionRepo,
     labRepo,
+    billingRepo,
     mfaRepo,
   };
 }
@@ -5749,5 +5933,221 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
       }),
     });
     expect(crossLogin.status).toBe(403);
+  });
+
+  it("supports Track C Module 6: Clinic Billing GST integer-paise totals, UPI settlement, Owner revenue ledger, audited voiding & patient read-only receipts", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Register patient, Clinic A owner + receptionist, Clinic B owner + receptionist
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Billing Patient",
+        email: "bill.pat@nammaarogya.example.com",
+        contact_number: "+919845012345",
+        permanent_address: "12 MG Road, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (patReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const patProfile = ((await patReg.json()) as { patient: PatientProfileDTO }).patient;
+
+    const ownerAReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Billing Clinic Owner",
+        email: "ownerA.bill@nammaarogya.example.com",
+        contact_phone: "+919845012346",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Whitefield Clinic & Labs",
+        facility_type: "clinic",
+        license_number: "KPME-BLR-2026-9910",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "ITPL Main Road, Whitefield",
+        facility_phone: "+918028451234",
+      }),
+    });
+    const ownerACookie = (ownerAReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const clinicA = ((await ownerAReg.json()) as { facility: OwnedFacilityDTO }).facility;
+
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerACookie },
+      body: JSON.stringify({
+        full_name: "Asha Billing Desk",
+        email: "recA.bill@nammaarogya.example.com",
+        initial_password: "ReceptionStrongPassword!2026",
+        staff_role: "receptionist",
+      }),
+    });
+
+    const ownerBReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Other Clinic Owner",
+        email: "ownerB.bill@nammaarogya.example.com",
+        contact_phone: "+919845012347",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Other Billing Clinic",
+        facility_type: "clinic",
+        license_number: "KPME-BLR-2026-9911",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "Sarjapur Road",
+        facility_phone: "+918028459999",
+      }),
+    });
+    const ownerBCookie = (ownerBReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const clinicB = ((await ownerBReg.json()) as { facility: OwnedFacilityDTO }).facility;
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicB.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerBCookie },
+      body: JSON.stringify({
+        full_name: "Other Desk",
+        email: "recB.bill@nammaarogya.example.com",
+        initial_password: "ReceptionStrongPassword!2026",
+        staff_role: "receptionist",
+      }),
+    });
+
+    const recALogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "recA.bill@nammaarogya.example.com",
+        password: "ReceptionStrongPassword!2026",
+        portal_role: "receptionist",
+      }),
+    });
+    const recACookie = (recALogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const recBLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "recB.bill@nammaarogya.example.com",
+        password: "ReceptionStrongPassword!2026",
+        portal_role: "receptionist",
+      }),
+    });
+    const recBCookie = (recBLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    // 2. Issue unpaid itemized bill: Consultation 500 INR (0% GST) + Lab 1000 INR (18% GST = 180 INR) - 80 INR discount => 1600 INR (160000 paise)
+    const billResp = await fetch(`${baseUrl}/api/v1/reception/bills`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recACookie },
+      body: JSON.stringify({
+        clinic_id: clinicA.clinic_id,
+        namma_arogya_id: patProfile.namma_arogya_id,
+        items: [
+          {
+            description: "Specialist Consultation",
+            category: "consultation",
+            quantity: 1,
+            unit_price_paise: 50000,
+            gst_rate_bps: 0,
+          },
+          {
+            description: "Thyroid Panel Blood Test",
+            category: "lab",
+            quantity: 1,
+            unit_price_paise: 100000,
+            gst_rate_bps: 1800,
+          },
+        ],
+        discount_paise: 8000,
+        mark_paid_immediately: false,
+        payment_reference: "",
+        notes: "Collect at discharge desk",
+      }),
+    });
+    expect(billResp.status).toBe(201);
+    const createdBill = (await billResp.json()) as ClinicBillDTO;
+    expect(createdBill.subtotal_paise).toBe(150000);
+    expect(createdBill.tax_paise).toBe(18000);
+    expect(createdBill.discount_paise).toBe(8000);
+    expect(createdBill.total_paise).toBe(160000);
+    expect(createdBill.payment_status).toBe("unpaid");
+
+    // 3. Patient views read-only receipt -> 200; Patient mutation -> 403 PATIENT_BILLING_READ_ONLY
+    const patBillsResp = await fetch(`${baseUrl}/api/v1/portal/bills`, {
+      headers: { cookie: patCookie },
+    });
+    expect(patBillsResp.status).toBe(200);
+    const patBills = (await patBillsResp.json()) as { items: ClinicBillDTO[]; billing_read_only: boolean };
+    expect(patBills.billing_read_only).toBe(true);
+    expect(patBills.items).toHaveLength(1);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/portal/bills`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: patCookie },
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(403);
+
+    // 4. Cross-clinic isolation: Clinic B receptionist cannot pay Clinic A bill -> 403
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/reception/bills/${createdBill.id}/pay`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: recBCookie },
+          body: JSON.stringify({ payment_method: "cash", payment_reference: "" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // 5. Clinic A receptionist settles bill via UPI -> 200 paid, Owner sees exact collected revenue & GST
+    const payResp = await fetch(`${baseUrl}/api/v1/reception/bills/${createdBill.id}/pay`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recACookie },
+      body: JSON.stringify({ payment_method: "upi", payment_reference: "UPI-2026-8812" }),
+    });
+    expect(payResp.status).toBe(200);
+    expect(((await payResp.json()) as ClinicBillDTO).payment_status).toBe("paid");
+
+    const ownerRevResp = await fetch(
+      `${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/bills`,
+      { headers: { cookie: ownerACookie } },
+    );
+    expect(ownerRevResp.status).toBe(200);
+    const ownerRev = (await ownerRevResp.json()) as {
+      bills: ClinicBillDTO[];
+      summary: ClinicRevenueSummaryDTO;
+    };
+    expect(ownerRev.summary.collected_paise).toBe(160000);
+    expect(ownerRev.summary.tax_collected_paise).toBe(18000);
+
+    // 6. Voiding bill requires reason and blocks any further settlement (409 BILL_NOT_PAYABLE)
+    const voidResp = await fetch(`${baseUrl}/api/v1/reception/bills/${createdBill.id}/void`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recACookie },
+      body: JSON.stringify({ reason: "Duplicate invoice issued in error" }),
+    });
+    expect(voidResp.status).toBe(200);
+    expect(((await voidResp.json()) as ClinicBillDTO).payment_status).toBe("void");
+
+    const repayResp = await fetch(`${baseUrl}/api/v1/reception/bills/${createdBill.id}/pay`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recACookie },
+      body: JSON.stringify({ payment_method: "cash", payment_reference: "" }),
+    });
+    expect(repayResp.status).toBe(409);
+
+    // 7. Clinic B owner cannot read Clinic A billing ledger -> 403
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/bills`, {
+          headers: { cookie: ownerBCookie },
+        })
+      ).status,
+    ).toBe(403);
   });
 });
