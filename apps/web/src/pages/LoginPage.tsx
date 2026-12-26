@@ -63,6 +63,17 @@ function PharmacyIcon() {
   );
 }
 
+function ReceptionIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+        <path d="M8 9h8M8 13h5M8 17h3" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
 function ShieldCheckIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -83,7 +94,8 @@ export function LoginPage() {
     initialPortalParam === "doctor" ||
     initialPortalParam === "owner" ||
     initialPortalParam === "nurse" ||
-    initialPortalParam === "pharmacist"
+    initialPortalParam === "pharmacist" ||
+    initialPortalParam === "receptionist"
       ? initialPortalParam
       : null;
 
@@ -118,6 +130,7 @@ export function LoginPage() {
     if (portal === "doctor") return t("doctor.badge");
     if (portal === "nurse") return t("nurse.badge");
     if (portal === "pharmacist") return t("pharmacy.badge");
+    if (portal === "receptionist") return t("reception.badge");
     return t("owner.badge");
   }
 
@@ -167,6 +180,12 @@ export function LoginPage() {
       if (selectedPortal === "pharmacist") {
         // Strict Pharmacy-only route — finalized Rx verification & dispensing only
         navigate("/pharmacy", { replace: true });
+        return;
+      }
+
+      if (selectedPortal === "receptionist") {
+        // Strict Reception-only route — front-desk check-in & queue management only
+        navigate("/reception", { replace: true });
         return;
       }
 
@@ -229,7 +248,9 @@ export function LoginPage() {
           ? "cs-nurse-theme"
           : selectedPortal === "pharmacist"
             ? "cs-pharmacy-theme"
-            : "";
+            : selectedPortal === "receptionist"
+              ? "cs-reception-theme"
+              : "";
 
   return (
     <main className={`cs-auth-layout ${themeClass}`}>
@@ -349,6 +370,23 @@ export function LoginPage() {
                   </span>
                 </span>
               </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-compact cs-role-card-reception cs-stagger-6"
+                data-testid="choose-reception-portal"
+                onClick={() => choosePortal("receptionist")}
+              >
+                <ReceptionIcon />
+                <span className="cs-role-title">{t("auth.receptionOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.receptionOptionDesc")}</p>
+                <span className="cs-role-cta">
+                  {t("auth.receptionOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
+              </button>
             </div>
 
             <div className="cs-trust-strip" aria-label="Privacy guarantees">
@@ -396,7 +434,9 @@ export function LoginPage() {
                       ? t("auth.nurseSignInTitle")
                       : selectedPortal === "pharmacist"
                         ? t("auth.pharmacySignInTitle")
-                        : t("auth.ownerSignInTitle")}
+                        : selectedPortal === "receptionist"
+                          ? t("auth.receptionSignInTitle")
+                          : t("auth.ownerSignInTitle")}
               </h2>
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 {selectedPortal === "patient"
@@ -407,7 +447,9 @@ export function LoginPage() {
                       ? t("auth.nurseSignInHint")
                       : selectedPortal === "pharmacist"
                         ? t("auth.pharmacySignInHint")
-                        : t("auth.ownerSignInHint")}
+                        : selectedPortal === "receptionist"
+                          ? t("auth.receptionSignInHint")
+                          : t("auth.ownerSignInHint")}
               </p>
             </div>
 
@@ -480,6 +522,10 @@ export function LoginPage() {
             ) : selectedPortal === "pharmacist" ? (
               <p className="cs-alert cs-alert-subtle" data-testid="pharmacy-verification-note">
                 {t("auth.pharmacyVerificationNote")}
+              </p>
+            ) : selectedPortal === "receptionist" ? (
+              <p className="cs-alert cs-alert-subtle" data-testid="reception-verification-note">
+                {t("auth.receptionVerificationNote")}
               </p>
             ) : (
               <p className="cs-alert cs-alert-subtle" data-testid="doctor-verification-note">

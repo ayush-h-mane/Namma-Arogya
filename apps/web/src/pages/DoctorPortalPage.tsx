@@ -587,13 +587,30 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     <article key={appt.id} className="cs-record-item">
                       <div className="cs-record-header">
                         <div>
+                          {appt.queue_token && (
+                            <>
+                              <span className="cs-badge cs-badge-success">
+                                Token {appt.queue_token}
+                              </span>{" "}
+                            </>
+                          )}
                           <span
-                            className={`cs-badge ${appt.status === "cancelled" ? "cs-badge-warn" : ""}`}
+                            className={`cs-badge ${
+                              appt.status === "cancelled" || appt.status === "no_show"
+                                ? "cs-badge-warn"
+                                : appt.status === "checked_in"
+                                  ? "cs-badge-success"
+                                  : ""
+                            }`}
                           >
                             {appt.visit_type.replace("_", " ")} · {appt.status}
                           </span>{" "}
                           <span className="cs-contour-pill">
-                            {appt.booked_by_role === "patient" ? "Patient-booked" : "Doctor-booked"}
+                            {appt.booked_by_role === "patient"
+                              ? "Patient-booked"
+                              : appt.booked_by_role === "receptionist"
+                                ? "Desk-booked"
+                                : "Doctor-booked"}
                           </span>
                           <h4 style={{ margin: "0.35rem 0 0.15rem" }}>
                             {appt.patient_name}{" "}
@@ -616,7 +633,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                           >
                             Open Chart
                           </button>
-                          {appt.status === "scheduled" && (
+                          {(appt.status === "scheduled" || appt.status === "checked_in") && (
                             <>
                               <button
                                 type="button"

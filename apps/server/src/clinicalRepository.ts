@@ -121,7 +121,9 @@ export interface AppointmentDTO {
   readonly scheduled_start_at: string;
   readonly scheduled_end_at: string;
   readonly visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
-  readonly status: "scheduled" | "completed" | "cancelled";
+  readonly status: "scheduled" | "checked_in" | "completed" | "cancelled" | "no_show";
+  readonly queue_token?: string | null;
+  readonly checked_in_at?: string | null;
   readonly notes: string;
   readonly created_at: string;
 }
@@ -767,7 +769,9 @@ export class PostgresClinicalRepository implements ClinicalRepository {
       scheduled_start_at: Date | string;
       scheduled_end_at: Date | string;
       visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
-      status: "scheduled" | "completed" | "cancelled";
+      status: "scheduled" | "checked_in" | "completed" | "cancelled" | "no_show";
+      queue_token: string | null;
+      checked_in_at: Date | string | null;
       notes: string;
       created_at: Date | string;
     }>(
@@ -776,7 +780,7 @@ export class PostgresClinicalRepository implements ClinicalRepository {
         a.id, a.patient_id, a.clinic_id, c.name AS clinic_name, c.city AS clinic_city,
         a.doctor_user_id, dp.full_name AS doctor_name, dp.specialty AS doctor_specialty,
         a.encounter_id, a.scheduled_start_at, a.scheduled_end_at,
-        a.visit_type, a.status, a.notes, a.created_at
+        a.visit_type, a.status, a.queue_token, a.checked_in_at, a.notes, a.created_at
       FROM public.appointments a
       JOIN public.clinics c ON c.id = a.clinic_id
       JOIN public.doctor_profiles dp ON dp.user_id = a.doctor_user_id
@@ -789,6 +793,7 @@ export class PostgresClinicalRepository implements ClinicalRepository {
 
     const appointments: AppointmentDTO[] = apptRes.rows.map((a) => ({
       ...a,
+      checked_in_at: a.checked_in_at ? toIso(a.checked_in_at) : null,
       scheduled_start_at: toIso(a.scheduled_start_at),
       scheduled_end_at: toIso(a.scheduled_end_at),
       created_at: toIso(a.created_at),

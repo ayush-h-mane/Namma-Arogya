@@ -21,6 +21,8 @@
     "/nurse/*": { "to": "/index.html" },
     "/pharmacy": { "to": "/index.html" },
     "/pharmacy/*": { "to": "/index.html" },
+    "/reception": { "to": "/index.html" },
+    "/reception/*": { "to": "/index.html" },
     "/platform": { "to": "/index.html" },
     "/platform/*": { "to": "/index.html" }
   },

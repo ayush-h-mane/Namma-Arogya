@@ -72,6 +72,16 @@ import {
   type PrescriptionDispenseLogDTO,
 } from "./pharmacyRepository.js";
 import {
+  ReceptionPortalError,
+  type ReceptionClinicDoctorDTO,
+  type ReceptionClinicMembershipDTO,
+  type ReceptionPatientLookupDTO,
+  type ReceptionQueueAppointmentDTO,
+  type ReceptionRepository,
+  type ReceptionWorkspaceDTO,
+  type ReceptionistProfileDTO,
+} from "./receptionRepository.js";
+import {
   MfaError,
   type MfaEnrollOutcomeDTO,
   type MfaRepository,
@@ -1730,6 +1740,8 @@ class InMemoryBookingRepository implements BookingRepository {
       notes: params.notes,
       booked_by_role: "patient",
       cancellation_reason: null,
+      queue_token: null,
+      checked_in_at: null,
       created_at: new Date().toISOString(),
     };
     this.appointments.push(appt);
@@ -1787,7 +1799,7 @@ class InMemoryBookingRepository implements BookingRepository {
     );
     if (idx < 0) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "Not found", "Not found.");
     const cur = this.appointments[idx]!;
-    if (cur.status !== "scheduled") {
+    if (cur.status !== "scheduled" && cur.status !== "checked_in") {
       throw new BookingError(409, "APPOINTMENT_ALREADY_FINAL", "Conflict", "Already finalized.");
     }
     const updated: DoctorQueueAppointmentDTO = {
@@ -2400,6 +2412,249 @@ class InMemoryPharmacyRepository implements PharmacyRepository {
   }
 }
 
+class InMemoryReceptionRepository implements ReceptionRepository {
+  private dailySeq = new Map<string, number>();
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+    private readonly ownerRepo: InMemoryOwnerRepository,
+    private readonly bookingRepo: InMemoryBookingRepository,
+  ) {}
+
+  async getReceptionistContext(userId: string): Promise<{
+    profile: ReceptionistProfileDTO | null;
+    clinics: ReceptionClinicMembershipDTO[];
+  }> {
+    const memberships = this.ownerRepo.roster.filter(
+      (r) => r.user_id === userId && r.role_code === "receptionist" && r.status === "active",
+    );
+    if (memberships.length === 0) return { profile: null, clinics: [] };
+    const first = memberships[0]!;
+    return {
+      profile: {
+        user_id: userId,
+        full_name: first.full_name,
+        staff_role: "receptionist",
+        license_number: first.registration_or_license,
+        verification_status: "verified",
+      },
+      clinics: memberships.map((m) => {
+        const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === m.clinic_id);
+        return {
+          membership_id: m.membership_id,
+          clinic_id: m.clinic_id,
+          clinic_name: fac?.name ?? "Clinic",
+          clinic_slug: fac?.slug ?? "clinic",
+          city: fac?.city ?? "Bengaluru",
+        };
+      }),
+    };
+  }
+
+  async getReceptionWorkspace(userId: string, clinicId?: string): Promise<ReceptionWorkspaceDTO> {
+    const ctx = await this.getReceptionistContext(userId);
+    if (!ctx.profile || ctx.clinics.length === 0) {
+      throw new ReceptionPortalError(403, "RECEPTIONIST_ACCOUNT_REQUIRED", "Denied", "Receptionist required.");
+    }
+    const allowed = new Set(ctx.clinics.map((c) => c.clinic_id));
+    if (clinicId && !allowed.has(clinicId)) {
+      throw new ReceptionPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong facility.");
+    }
+    const scoped = clinicId ? new Set([clinicId]) : allowed;
+    const doctors: ReceptionClinicDoctorDTO[] = [];
+    for (const r of this.ownerRepo.roster) {
+      if (!scoped.has(r.clinic_id) || r.role_code !== "doctor" || r.status !== "active") continue;
+      doctors.push({
+        clinic_id: r.clinic_id,
+        doctor_user_id: r.user_id,
+        full_name: r.full_name,
+        registration_number: r.registration_or_license ?? "KMC-000",
+        discipline: r.discipline === "dental" ? "dental" : "medical",
+        specialty: r.specialty ?? "General Medicine",
+      });
+    }
+    const queue: ReceptionQueueAppointmentDTO[] = this.bookingRepo.appointments
+      .filter((a) => scoped.has(a.clinic_id))
+      .map((a) => ({
+        ...a,
+        checked_in_by_name: a.checked_in_at ? ctx.profile!.full_name : null,
+      }));
+    return { receptionist: ctx.profile, clinics: ctx.clinics, doctors, queue };
+  }
+
+  async lookupPatientForDesk(params: {
+    receptionistUserId: string;
+    clinicId: string;
+    nammaArogyaId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReceptionPatientLookupDTO> {
+    const ctx = await this.getReceptionistContext(params.receptionistUserId);
+    if (!ctx.profile || !ctx.clinics.some((c) => c.clinic_id === params.clinicId)) {
+      throw new ReceptionPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Not assigned.");
+    }
+    const normalized = normalizeNammaArogyaPatientId(params.nammaArogyaId);
+    if (!normalized || !isValidNammaArogyaPatientId(normalized)) {
+      throw new ReceptionPortalError(422, "INVALID_PATIENT_ID_FORMAT", "Invalid ID", "Bad format.");
+    }
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.namma_arogya_id === normalized,
+    );
+    if (!patient) {
+      throw new ReceptionPortalError(404, "PATIENT_NOT_FOUND", "Not found", "No patient.");
+    }
+    return {
+      patient_id: patient.patient_id,
+      namma_arogya_id: patient.namma_arogya_id,
+      full_name: patient.full_name,
+      preferred_locale: patient.preferred_locale,
+    };
+  }
+
+  private nextToken(clinicId: string): string {
+    const next = (this.dailySeq.get(clinicId) ?? 0) + 1;
+    this.dailySeq.set(clinicId, next);
+    return `Q-${String(next).padStart(3, "0")}`;
+  }
+
+  async bookAppointmentAtDesk(params: {
+    receptionistUserId: string;
+    clinicId: string;
+    nammaArogyaId: string;
+    doctorUserId: string;
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+    visitType: "consultation" | "follow_up" | "dental_procedure" | "review";
+    notes: string;
+    checkInImmediately: boolean;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReceptionQueueAppointmentDTO> {
+    const ctx = await this.getReceptionistContext(params.receptionistUserId);
+    const assigned = ctx.clinics.find((c) => c.clinic_id === params.clinicId);
+    if (!ctx.profile || !assigned) {
+      throw new ReceptionPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Not assigned.");
+    }
+    const normalized = normalizeNammaArogyaPatientId(params.nammaArogyaId);
+    if (!normalized || !isValidNammaArogyaPatientId(normalized)) {
+      throw new ReceptionPortalError(422, "INVALID_PATIENT_ID_FORMAT", "Invalid ID", "Bad format.");
+    }
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.namma_arogya_id === normalized,
+    );
+    if (!patient) {
+      throw new ReceptionPortalError(404, "PATIENT_NOT_FOUND", "Not found", "No patient.");
+    }
+    const doc = this.doctorRepo.profiles.get(params.doctorUserId);
+    const docMem = (this.doctorRepo.memberships.get(params.doctorUserId) ?? []).find(
+      (m) => m.clinic_id === params.clinicId && m.membership_status === "active",
+    );
+    if (!doc || !docMem) {
+      throw new ReceptionPortalError(404, "DOCTOR_OR_CLINIC_NOT_AVAILABLE", "Unavailable", "No doc.");
+    }
+    const startMs = new Date(params.scheduledStartAt).getTime();
+    const endMs = new Date(params.scheduledEndAt).getTime();
+    if (startMs < Date.now() - 15 * 60_000) {
+      throw new ReceptionPortalError(422, "APPOINTMENT_IN_PAST", "Past", "Too old.");
+    }
+    const conflict = this.bookingRepo.appointments.some(
+      (a) =>
+        a.doctor_user_id === params.doctorUserId &&
+        (a.status === "scheduled" || a.status === "checked_in") &&
+        new Date(a.scheduled_start_at).getTime() < endMs &&
+        new Date(a.scheduled_end_at).getTime() > startMs,
+    );
+    if (conflict) {
+      throw new ReceptionPortalError(409, "APPOINTMENT_SLOT_CONFLICT", "Conflict", "Slot taken.");
+    }
+    const nowIso = new Date().toISOString();
+    const token = params.checkInImmediately ? this.nextToken(params.clinicId) : null;
+    const appt: DoctorQueueAppointmentDTO = {
+      id: randomUUID(),
+      patient_id: patient.patient_id,
+      patient_name: patient.full_name,
+      patient_namma_arogya_id: patient.namma_arogya_id,
+      clinic_id: params.clinicId,
+      clinic_name: assigned.clinic_name,
+      clinic_city: assigned.city,
+      doctor_user_id: params.doctorUserId,
+      doctor_name: doc.full_name,
+      doctor_specialty: doc.specialty,
+      encounter_id: null,
+      scheduled_start_at: params.scheduledStartAt,
+      scheduled_end_at: params.scheduledEndAt,
+      visit_type: params.visitType,
+      status: params.checkInImmediately ? "checked_in" : "scheduled",
+      notes: params.notes,
+      booked_by_role: "receptionist",
+      cancellation_reason: null,
+      queue_token: token,
+      checked_in_at: params.checkInImmediately ? nowIso : null,
+      created_at: nowIso,
+    };
+    this.bookingRepo.appointments.push(appt);
+    return { ...appt, checked_in_by_name: params.checkInImmediately ? ctx.profile.full_name : null };
+  }
+
+  async checkInAppointment(params: {
+    receptionistUserId: string;
+    appointmentId: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReceptionQueueAppointmentDTO> {
+    const ctx = await this.getReceptionistContext(params.receptionistUserId);
+    const idx = this.bookingRepo.appointments.findIndex((a) => a.id === params.appointmentId);
+    if (idx < 0) throw new ReceptionPortalError(404, "APPOINTMENT_NOT_FOUND", "Not found", "Missing.");
+    const cur = this.bookingRepo.appointments[idx]!;
+    if (!ctx.clinics.some((c) => c.clinic_id === cur.clinic_id)) {
+      throw new ReceptionPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    if (cur.status !== "scheduled") {
+      throw new ReceptionPortalError(409, "APPOINTMENT_NOT_CHECKIN_ELIGIBLE", "Conflict", "Not scheduled.");
+    }
+    const token = this.nextToken(cur.clinic_id);
+    const checkedInAt = new Date().toISOString();
+    const updated: DoctorQueueAppointmentDTO = {
+      ...cur,
+      status: "checked_in",
+      queue_token: token,
+      checked_in_at: checkedInAt,
+    };
+    this.bookingRepo.appointments[idx] = updated;
+    return { ...updated, checked_in_by_name: ctx.profile!.full_name };
+  }
+
+  async updateAppointmentStatusAtDesk(params: {
+    receptionistUserId: string;
+    appointmentId: string;
+    status: "cancelled" | "no_show";
+    reason?: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<ReceptionQueueAppointmentDTO> {
+    const ctx = await this.getReceptionistContext(params.receptionistUserId);
+    const idx = this.bookingRepo.appointments.findIndex((a) => a.id === params.appointmentId);
+    if (idx < 0) throw new ReceptionPortalError(404, "APPOINTMENT_NOT_FOUND", "Not found", "Missing.");
+    const cur = this.bookingRepo.appointments[idx]!;
+    if (!ctx.clinics.some((c) => c.clinic_id === cur.clinic_id)) {
+      throw new ReceptionPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    if (cur.status !== "scheduled" && cur.status !== "checked_in") {
+      throw new ReceptionPortalError(409, "APPOINTMENT_ALREADY_FINAL", "Conflict", "Already final.");
+    }
+    const updated: DoctorQueueAppointmentDTO = {
+      ...cur,
+      status: params.status,
+      cancellation_reason:
+        params.reason?.trim() ||
+        (params.status === "no_show" ? "Marked no-show at front desk" : "Cancelled at front desk"),
+    };
+    this.bookingRepo.appointments[idx] = updated;
+    return { ...updated, checked_in_by_name: updated.checked_in_at ? ctx.profile!.full_name : null };
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -2415,6 +2670,7 @@ async function startTestServer(options?: {
   const ownerRepo = new InMemoryOwnerRepository(doctorRepo);
   const nurseRepo = new InMemoryNurseRepository(repo, doctorRepo, ownerRepo);
   const pharmacyRepo = new InMemoryPharmacyRepository(repo, clinicalRepo, ownerRepo);
+  const receptionRepo = new InMemoryReceptionRepository(repo, doctorRepo, ownerRepo, bookingRepo);
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -2428,6 +2684,7 @@ async function startTestServer(options?: {
     ownerRepo,
     nurseRepo,
     pharmacyRepo,
+    receptionRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -2452,6 +2709,7 @@ async function startTestServer(options?: {
     ownerRepo,
     nurseRepo,
     pharmacyRepo,
+    receptionRepo,
     mfaRepo,
   };
 }
@@ -4619,6 +4877,275 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
       body: JSON.stringify({
         email: "pharm.ramesh@nammaarogya.example.com",
         password: "PharmStrongPassword!2026",
+        portal_role: "patient",
+      }),
+    });
+    expect(crossLogin.status).toBe(403);
+  });
+
+  it("supports Track C Module 4: Reception Portal zero-PHI lookup, walk-in tokens, scheduled check-in, no-show & strict 6-way isolation", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Register patient, Clinic A owner, doctor, receptionist A, and Clinic B owner + appointment
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Reception Patient",
+        email: "rec.pat@nammaarogya.example.com",
+        contact_number: "+919845088881",
+        permanent_address: "19 Jayanagar 4th Block, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (patReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const patProfile = ((await patReg.json()) as { patient: PatientProfileDTO }).patient;
+
+    const ownerAReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Clinic A Owner",
+        email: "ownerA.rec@nammaarogya.example.com",
+        contact_phone: "+919845088882",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Jayanagar Multi Clinic",
+        facility_type: "clinic",
+        license_number: "KPME-BLR-2026-9904",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "100 11th Main, Jayanagar",
+        facility_phone: "+918026641234",
+      }),
+    });
+    const ownerACookie = (ownerAReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const clinicA = ((await ownerAReg.json()) as { facility: OwnedFacilityDTO }).facility;
+
+    const docResp = await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/doctors`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerACookie },
+      body: JSON.stringify({
+        full_name: "Dr. Arvind Kulkarni",
+        email: "dr.arvind@nammaarogya.example.com",
+        initial_password: "DoctorStrongPassword!2026",
+        registration_number: "KMC-2026-9904",
+        discipline: "medical",
+        specialty: "General Medicine",
+      }),
+    });
+    const docMember = (await docResp.json()) as { user_id: string };
+
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerACookie },
+      body: JSON.stringify({
+        full_name: "Neha Reception",
+        email: "rec.neha@nammaarogya.example.com",
+        initial_password: "ReceptionStrongPassword!2026",
+        staff_role: "receptionist",
+        license_number: "DESK-BLR-04",
+      }),
+    });
+
+    const ownerBReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Clinic B Owner",
+        email: "ownerB.rec@nammaarogya.example.com",
+        contact_phone: "+919845088883",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Malleshwaram Dental Care",
+        facility_type: "dental_clinic",
+        license_number: "KPME-BLR-2026-9905",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "8th Cross, Malleshwaram",
+        facility_phone: "+918023341234",
+      }),
+    });
+    const ownerBCookie = (ownerBReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const clinicB = ((await ownerBReg.json()) as { facility: OwnedFacilityDTO }).facility;
+    const docBResp = await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicB.clinic_id}/doctors`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerBCookie },
+      body: JSON.stringify({
+        full_name: "Dr. B Clinic",
+        email: "dr.clinicb@nammaarogya.example.com",
+        initial_password: "DoctorStrongPassword!2026",
+        registration_number: "KSDC-2026-9905",
+        discipline: "dental",
+        specialty: "Endodontics",
+      }),
+    });
+    const docBMember = (await docBResp.json()) as { user_id: string };
+
+    // 2. Receptionist signs in via receptionist portal -> 200
+    const recLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "rec.neha@nammaarogya.example.com",
+        password: "ReceptionStrongPassword!2026",
+        portal_role: "receptionist",
+      }),
+    });
+    expect(recLogin.status).toBe(200);
+    const recCookie = (recLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    // 3. Zero-PHI Patient lookup returns only desk identity (no contact_number, address, email, or clinical info)
+    const lookupResp = await fetch(`${baseUrl}/api/v1/reception/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recCookie },
+      body: JSON.stringify({
+        clinic_id: clinicA.clinic_id,
+        namma_arogya_id: patProfile.namma_arogya_id,
+      }),
+    });
+    expect(lookupResp.status).toBe(200);
+    const lookupRaw = await lookupResp.text();
+    expect(lookupRaw).not.toContain("+919845088881");
+    expect(lookupRaw).not.toContain("19 Jayanagar 4th Block");
+    expect(lookupRaw).not.toContain("rec.pat@nammaarogya.example.com");
+    const lookupObj = JSON.parse(lookupRaw) as ReceptionPatientLookupDTO;
+    expect(lookupObj.full_name).toBe("Reception Patient");
+
+    // 4. Walk-in immediate check-in issues Q-001; double-booking exact overlapping slot returns 409
+    const walkInStart = new Date(Date.now() + 60_000).toISOString();
+    const walkInEnd = new Date(Date.now() + 31 * 60_000).toISOString();
+    const walkInResp = await fetch(`${baseUrl}/api/v1/reception/appointments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recCookie },
+      body: JSON.stringify({
+        clinic_id: clinicA.clinic_id,
+        namma_arogya_id: patProfile.namma_arogya_id,
+        doctor_user_id: docMember.user_id,
+        scheduled_start_at: walkInStart,
+        scheduled_end_at: walkInEnd,
+        visit_type: "consultation",
+        notes: "Walk-in patient",
+        check_in_immediately: true,
+      }),
+    });
+    expect(walkInResp.status).toBe(201);
+    const walkIn = (await walkInResp.json()) as ReceptionQueueAppointmentDTO;
+    expect(walkIn.status).toBe("checked_in");
+    expect(walkIn.queue_token).toBe("Q-001");
+
+    const conflictResp = await fetch(`${baseUrl}/api/v1/reception/appointments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recCookie },
+      body: JSON.stringify({
+        clinic_id: clinicA.clinic_id,
+        namma_arogya_id: patProfile.namma_arogya_id,
+        doctor_user_id: docMember.user_id,
+        scheduled_start_at: walkInStart,
+        scheduled_end_at: walkInEnd,
+        visit_type: "consultation",
+        notes: "Duplicate slot",
+        check_in_immediately: false,
+      }),
+    });
+    expect(conflictResp.status).toBe(409);
+
+    // 5. Patient books Clinic A future slot -> Receptionist checks in -> Q-002; third slot -> marked no_show -> cannot re-check-in (409)
+    const futureStart1 = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const futureEnd1 = new Date(Date.now() + 2.5 * 3600_000).toISOString();
+    const patBook1 = (await (
+      await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: patCookie },
+        body: JSON.stringify({
+          clinic_id: clinicA.clinic_id,
+          doctor_user_id: docMember.user_id,
+          scheduled_start_at: futureStart1,
+          scheduled_end_at: futureEnd1,
+          visit_type: "follow_up",
+          notes: "Follow up visit",
+        }),
+      })
+    ).json()) as AppointmentDTO;
+
+    const checkinResp = await fetch(
+      `${baseUrl}/api/v1/reception/appointments/${patBook1.id}/check-in`,
+      { method: "POST", headers: { cookie: recCookie } },
+    );
+    expect(checkinResp.status).toBe(200);
+    const checkedInAppt = (await checkinResp.json()) as ReceptionQueueAppointmentDTO;
+    expect(checkedInAppt.status).toBe("checked_in");
+    expect(checkedInAppt.queue_token).toBe("Q-002");
+
+    const futureStart2 = new Date(Date.now() + 4 * 3600_000).toISOString();
+    const futureEnd2 = new Date(Date.now() + 4.5 * 3600_000).toISOString();
+    const patBook2 = (await (
+      await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: patCookie },
+        body: JSON.stringify({
+          clinic_id: clinicA.clinic_id,
+          doctor_user_id: docMember.user_id,
+          scheduled_start_at: futureStart2,
+          scheduled_end_at: futureEnd2,
+          visit_type: "review",
+          notes: "",
+        }),
+      })
+    ).json()) as AppointmentDTO;
+
+    const noShowResp = await fetch(`${baseUrl}/api/v1/reception/appointments/${patBook2.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: recCookie },
+      body: JSON.stringify({ status: "no_show", reason: "Did not arrive within window" }),
+    });
+    expect(noShowResp.status).toBe(200);
+    expect(((await noShowResp.json()) as ReceptionQueueAppointmentDTO).status).toBe("no_show");
+
+    const reCheckinResp = await fetch(
+      `${baseUrl}/api/v1/reception/appointments/${patBook2.id}/check-in`,
+      { method: "POST", headers: { cookie: recCookie } },
+    );
+    expect(reCheckinResp.status).toBe(409);
+
+    // 6. Cross-clinic isolation: Clinic B appointment cannot be checked in by Clinic A receptionist -> 403
+    const clinicBBook = (await (
+      await fetch(`${baseUrl}/api/v1/portal/appointments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: patCookie },
+        body: JSON.stringify({
+          clinic_id: clinicB.clinic_id,
+          doctor_user_id: docBMember.user_id,
+          scheduled_start_at: futureStart2,
+          scheduled_end_at: futureEnd2,
+          visit_type: "dental_procedure",
+          notes: "",
+        }),
+      })
+    ).json()) as AppointmentDTO;
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/reception/appointments/${clinicBBook.id}/check-in`, {
+          method: "POST",
+          headers: { cookie: recCookie },
+        })
+      ).status,
+    ).toBe(403);
+
+    // 7. Strict 6-way portal isolation & cross-portal login denial
+    expect((await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: recCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/owner/facilities`, { headers: { cookie: recCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: recCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, { headers: { cookie: recCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/clinics/${clinicA.slug}/doctor/workspace`, { headers: { cookie: recCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/reception/workspace`, { headers: { cookie: patCookie } })).status).toBe(403);
+
+    const crossLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "rec.neha@nammaarogya.example.com",
+        password: "ReceptionStrongPassword!2026",
         portal_role: "patient",
       }),
     });

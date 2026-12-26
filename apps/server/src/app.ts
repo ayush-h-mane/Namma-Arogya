@@ -40,6 +40,7 @@ import { MfaError, type MfaRepository } from "./mfaRepository.js";
 import { NursePortalError, type NurseRepository } from "./nurseRepository.js";
 import { OwnerPortalError, type OwnerRepository } from "./ownerRepository.js";
 import { PharmacyPortalError, type PharmacyRepository } from "./pharmacyRepository.js";
+import { ReceptionPortalError, type ReceptionRepository } from "./receptionRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
 import {
   DuplicatePatientError,
@@ -68,6 +69,9 @@ import {
   OwnerRegisterSchema,
   PatientRegisterSchema,
   PharmacyPatientLookupSchema,
+  ReceptionBookAppointmentSchema,
+  ReceptionPatientLookupSchema,
+  ReceptionUpdateAppointmentStatusSchema,
   RecordNurseVitalsSchema,
   RecordPrescriptionDispenseSchema,
   ResetPasswordSchema,
@@ -111,6 +115,9 @@ const DOCTOR_NURSE_OBS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/nurse-observations$/;
 const NURSE_TASK_PATCH_RE = /^\/api\/v1\/nurse\/tasks\/([^/]+)$/;
 const PHARMACY_DISPENSE_RE = /^\/api\/v1\/pharmacy\/prescriptions\/([^/]+)\/dispense$/;
+const RECEPTION_APPT_CHECKIN_RE =
+  /^\/api\/v1\/reception\/appointments\/([^/]+)\/check-in$/;
+const RECEPTION_APPT_STATUS_RE = /^\/api\/v1\/reception\/appointments\/([^/]+)$/;
 const DOCTOR_CLINIC_QUEUE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments$/;
 const DOCTOR_CLINIC_APPT_STATUS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/appointments\/([^/]+)$/;
@@ -135,6 +142,7 @@ export interface ApiAppDependencies {
   readonly ownerRepo?: OwnerRepository;
   readonly nurseRepo?: NurseRepository;
   readonly pharmacyRepo?: PharmacyRepository;
+  readonly receptionRepo?: ReceptionRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -557,6 +565,12 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isActivePharmacist =
           pharmacistCtx.profile?.verification_status === "verified" &&
           pharmacistCtx.clinics.length > 0;
+        const receptionCtx = deps.receptionRepo
+          ? await deps.receptionRepo.getReceptionistContext(result.user.id)
+          : { profile: null, clinics: [] };
+        const isActiveReceptionist =
+          receptionCtx.profile?.verification_status === "verified" &&
+          receptionCtx.clinics.length > 0;
         const requestedPortal = parsed.data.portal_role;
         const actualPortalLabel = isVerifiedDoctor
           ? "doctor"
@@ -566,7 +580,34 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               ? "nurse"
               : isActivePharmacist
                 ? "pharmacist"
-                : "patient";
+                : isActiveReceptionist
+                  ? "receptionist"
+                  : "patient";
+
+        if (requestedPortal === "receptionist" && !isActiveReceptionist) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "receptionist",
+              actual_portal: actualPortalLabel,
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Reception portal access denied",
+            detail:
+              "This account does not have an active receptionist assignment. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "pharmacist" && !isActivePharmacist) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -670,7 +711,11 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
         if (requestedPortal === "patient") {
           const patientProfile =
-            isVerifiedDoctor || isActiveOwner || isActiveNurse || isActivePharmacist
+            isVerifiedDoctor ||
+            isActiveOwner ||
+            isActiveNurse ||
+            isActivePharmacist ||
+            isActiveReceptionist
               ? null
               : await deps.repo.getPatientProfile({
                   userId: result.user.id,
@@ -683,6 +728,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             isActiveOwner ||
             isActiveNurse ||
             isActivePharmacist ||
+            isActiveReceptionist ||
             !patientProfile
           ) {
             const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -702,7 +748,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                       ? "nurse"
                       : isActivePharmacist
                         ? "pharmacist"
-                        : "unregistered",
+                        : isActiveReceptionist
+                          ? "receptionist"
+                          : "unregistered",
               }),
             );
             sendProblem(res, {
@@ -717,7 +765,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                     ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
                     : isActivePharmacist
                       ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
-                      : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+                      : isActiveReceptionist
+                        ? "Receptionist accounts cannot sign in through the Patient Portal. Please select Receptionist / Front Desk instead."
+                        : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -957,6 +1007,12 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isActivePharmacist =
           pharmacistCtx.profile?.verification_status === "verified" &&
           pharmacistCtx.clinics.length > 0;
+        const receptionCtx = deps.receptionRepo
+          ? await deps.receptionRepo.getReceptionistContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveReceptionist =
+          receptionCtx.profile?.verification_status === "verified" &&
+          receptionCtx.clinics.length > 0;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1319,6 +1375,12 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isActivePharmacist =
           pharmacistCtx.profile?.verification_status === "verified" &&
           pharmacistCtx.clinics.length > 0;
+        const receptionCtx = deps.receptionRepo
+          ? await deps.receptionRepo.getReceptionistContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveReceptionist =
+          receptionCtx.profile?.verification_status === "verified" &&
+          receptionCtx.clinics.length > 0;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1381,7 +1443,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                   ? "nurse"
                   : isActivePharmacist
                     ? "pharmacist"
-                    : "patient",
+                    : isActiveReceptionist
+                      ? "receptionist"
+                      : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -2462,12 +2526,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const pharmacistCtx = deps.pharmacyRepo
           ? await deps.pharmacyRepo.getPharmacistContext(portalUser.id)
           : { profile: null, clinics: [] };
+        const receptionCtx = deps.receptionRepo
+          ? await deps.receptionRepo.getReceptionistContext(portalUser.id)
+          : { profile: null, clinics: [] };
         if (
           doctorCtx.profile?.verification_status === "verified" ||
           ownerProfile?.status === "active" ||
           (nurseCtx.profile?.verification_status === "verified" && nurseCtx.clinics.length > 0) ||
           (pharmacistCtx.profile?.verification_status === "verified" &&
-            pharmacistCtx.clinics.length > 0)
+            pharmacistCtx.clinics.length > 0) ||
+          (receptionCtx.profile?.verification_status === "verified" &&
+            receptionCtx.clinics.length > 0)
         ) {
           sendProblem(res, {
             status: 403,
@@ -2755,6 +2824,210 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           code: "NOT_FOUND",
           title: "Not found",
           detail: "The requested Pharmacy Portal endpoint does not exist.",
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+
+      // Strict Reception Portal Guard & Endpoints (/api/v1/reception/* — front-desk lookup, walk-in booking & queue check-in ONLY!)
+      if (pathname.startsWith("/api/v1/reception/")) {
+        const receptionUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!receptionUser) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to your Reception Portal to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.receptionRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "RECEPTION_PORTAL_UNAVAILABLE",
+            title: "Reception portal unavailable",
+            detail: "Reception portal service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const receptionCtx = await deps.receptionRepo.getReceptionistContext(receptionUser.id);
+        if (
+          !receptionCtx.profile ||
+          receptionCtx.profile.verification_status !== "verified" ||
+          receptionCtx.clinics.length === 0
+        ) {
+          sendProblem(res, {
+            status: 403,
+            code: "RECEPTIONIST_ACCOUNT_REQUIRED",
+            title: "Verified receptionist required",
+            detail:
+              "Only active receptionists provisioned by a clinic or hospital owner can access the Reception Portal.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        // GET /api/v1/reception/workspace
+        if (pathname === "/api/v1/reception/workspace" && method === "GET") {
+          const clinicIdParam = urlObj.searchParams.get("clinic_id") || undefined;
+          const ws = await deps.receptionRepo.getReceptionWorkspace(
+            receptionUser.id,
+            clinicIdParam,
+          );
+          sendJson(res, 200, ws, requestId);
+          return;
+        }
+
+        // POST /api/v1/reception/patients/lookup (rate-limited, audited, zero clinical PHI)
+        if (pathname === "/api/v1/reception/patients/lookup" && method === "POST") {
+          const rlUser = deps.rateLimiter.checkAndIncrement(
+            `user:${receptionUser.id}:reception_lookup`,
+            DOCTOR_PATIENT_LOOKUP_RULES,
+          );
+          applyRateLimitHeaders(res, rlUser);
+          if (!rlUser.allowed) {
+            sendProblem(res, {
+              status: rlUser.statusCode,
+              code: rlUser.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+              title: "Too many patient lookup requests",
+              detail: "Rate limit exceeded for Patient ID lookup. Wait before retrying.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = ReceptionPatientLookupSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const patient = await deps.receptionRepo.lookupPatientForDesk({
+            receptionistUserId: receptionUser.id,
+            clinicId: parsed.data.clinic_id,
+            nammaArogyaId: parsed.data.namma_arogya_id,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, patient, requestId);
+          return;
+        }
+
+        // POST /api/v1/reception/appointments (walk-in or scheduled front-desk booking)
+        if (pathname === "/api/v1/reception/appointments" && method === "POST") {
+          const raw = await readJsonBody(req);
+          const parsed = ReceptionBookAppointmentSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const created = await deps.receptionRepo.bookAppointmentAtDesk({
+            receptionistUserId: receptionUser.id,
+            clinicId: parsed.data.clinic_id,
+            nammaArogyaId: parsed.data.namma_arogya_id,
+            doctorUserId: parsed.data.doctor_user_id,
+            scheduledStartAt: parsed.data.scheduled_start_at,
+            scheduledEndAt: parsed.data.scheduled_end_at,
+            visitType: parsed.data.visit_type,
+            notes: parsed.data.notes,
+            checkInImmediately: parsed.data.check_in_immediately,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 201, created, requestId);
+          return;
+        }
+
+        // POST /api/v1/reception/appointments/:appointmentId/check-in
+        const checkinMatch = method === "POST" ? pathname.match(RECEPTION_APPT_CHECKIN_RE) : null;
+        if (checkinMatch?.[1]) {
+          const appointmentId = decodeURIComponent(checkinMatch[1]);
+          if (!UUID_RE.test(appointmentId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "APPOINTMENT_NOT_FOUND",
+              title: "Appointment not found",
+              detail: "Invalid appointment identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const checkedIn = await deps.receptionRepo.checkInAppointment({
+            receptionistUserId: receptionUser.id,
+            appointmentId,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, checkedIn, requestId);
+          return;
+        }
+
+        // PATCH /api/v1/reception/appointments/:appointmentId (cancelled / no_show)
+        const apptStatusMatch = method === "PATCH" ? pathname.match(RECEPTION_APPT_STATUS_RE) : null;
+        if (apptStatusMatch?.[1]) {
+          const appointmentId = decodeURIComponent(apptStatusMatch[1]);
+          if (!UUID_RE.test(appointmentId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "APPOINTMENT_NOT_FOUND",
+              title: "Appointment not found",
+              detail: "Invalid appointment identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = ReceptionUpdateAppointmentStatusSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const updated = await deps.receptionRepo.updateAppointmentStatusAtDesk({
+            receptionistUserId: receptionUser.id,
+            appointmentId,
+            status: parsed.data.status,
+            reason: parsed.data.reason,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, updated, requestId);
+          return;
+        }
+
+        sendProblem(res, {
+          status: 404,
+          code: "NOT_FOUND",
+          title: "Not found",
+          detail: "The requested Reception Portal endpoint does not exist.",
           instance: pathname,
           requestId,
         });
@@ -3530,6 +3803,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof PharmacyPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof ReceptionPortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,
