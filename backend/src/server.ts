@@ -13,6 +13,7 @@ import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresConsentFamilyRepository } from "./consentFamilyRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
 import { PostgresFinancialsRepository } from "./financialsRepository.js";
+import { PostgresInsuranceRepository } from "./insuranceRepository.js";
 import { PostgresLabRepository } from "./labRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
 import { PostgresManagerRepository } from "./managerRepository.js";
@@ -53,6 +54,7 @@ const managerRepo = new PostgresManagerRepository();
 const pharmacyInventoryRepo = new PostgresPharmacyInventoryRepository();
 const financialsRepo = new PostgresFinancialsRepository();
 const platformRepo = new PostgresPlatformRepository();
+const insuranceRepo = new PostgresInsuranceRepository();
 const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
@@ -87,6 +89,7 @@ const handler = createApiRequestHandler({
   pharmacyInventoryRepo,
   financialsRepo,
   platformRepo,
+  insuranceRepo,
   mfaRepo,
   enforceDoctorMfa,
   requireWriteConsentOtp,

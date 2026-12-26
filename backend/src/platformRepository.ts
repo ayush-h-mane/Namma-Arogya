@@ -13,7 +13,7 @@ import pg from "pg";
 
 import { sanitizeAuditMetadata } from "./schemas.js";
 
-export type PlatformVerificationEntityType = "clinic" | "doctor" | "staff";
+export type PlatformVerificationEntityType = "clinic" | "doctor" | "staff" | "insurer";
 export type PlatformVerificationDecision = "verified" | "suspended";
 export type ReferralUrgency = "routine" | "urgent" | "emergency";
 export type ReferralStatus = "open" | "accepted" | "completed" | "cancelled";
@@ -290,6 +290,11 @@ export class PostgresPlatformRepository implements PlatformRepository {
              staff_role AS sublabel,
              license_number AS license_or_registration, verification_status AS status, created_at
       FROM public.staff_profiles
+      UNION ALL
+      SELECT 'insurer' AS entity_type, user_id AS entity_id, company_name AS label,
+             'Health Insurer (' || underwriter_full_name || ')' AS sublabel,
+             irdai_registration_number AS license_or_registration, verification_status AS status, created_at
+      FROM public.insurer_profiles
       ORDER BY created_at DESC
       LIMIT 150
     `);
@@ -362,6 +367,29 @@ export class PostgresPlatformRepository implements PlatformRepository {
             label: r.label,
             sublabel: r.sublabel,
             license_or_registration: r.registration_number ?? null,
+            status: r.status,
+            created_at: toIso(r.created_at),
+          };
+        }
+      } else if (params.entityType === "insurer") {
+        const res = await client.query(
+          `
+          UPDATE public.insurer_profiles
+          SET verification_status = $1, updated_at = now()
+          WHERE user_id = $2
+          RETURNING user_id AS entity_id, company_name AS label, underwriter_full_name AS sublabel,
+                    irdai_registration_number, verification_status AS status, created_at
+          `,
+          [params.decision, params.entityId],
+        );
+        const r = res.rows[0];
+        if (r) {
+          item = {
+            entity_type: "insurer",
+            entity_id: r.entity_id,
+            label: r.label,
+            sublabel: r.sublabel,
+            license_or_registration: r.irdai_registration_number ?? null,
             status: r.status,
             created_at: toIso(r.created_at),
           };

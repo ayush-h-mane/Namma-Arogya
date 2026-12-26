@@ -174,6 +174,7 @@ export const LoginSchema = z
         "lab_technician",
         "manager",
         "platform_admin",
+        "insurer",
       ])
       .optional(),
   })
@@ -1213,7 +1214,7 @@ export const ReviewClinicExpenseSchema = z
 // V3 Module E — Platform Governance, Rx Templates & Referrals
 export const ReviewPlatformVerificationSchema = z
   .object({
-    entity_type: z.enum(["clinic", "doctor", "staff"]),
+    entity_type: z.enum(["clinic", "doctor", "staff", "insurer"]),
     entity_id: z.string().trim().min(2).max(128),
     decision: z.enum(["verified", "suspended"]),
   })
@@ -1266,6 +1267,112 @@ export const CreatePatientReferralSchema = z
 export const UpdateReferralStatusSchema = z
   .object({
     status: z.enum(["accepted", "completed", "cancelled"]),
+  })
+  .strict();
+
+// V3 Module F — Health Insurance Loop (10th Portal)
+export const InsurerRegisterSchema = z
+  .object({
+    company_name: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Company name", 2, ctx)),
+    underwriter_full_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Underwriter name", 2, ctx)),
+    email: z
+      .string()
+      .trim()
+      .email("Provide a valid email address.")
+      .max(254)
+      .transform((v) => v.toLowerCase()),
+    contact_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx)),
+    irdai_registration_number: z
+      .string()
+      .min(4)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "IRDAI registration number", 4, ctx)),
+    password: StrongPasswordSchema,
+  })
+  .strict();
+
+export const CreateUnderwritingRequestSchema = z
+  .object({
+    insurer_user_id: z.string().trim().min(2).max(128),
+    plan_id: z.string().uuid().nullable().default(null),
+    patient_consent_accepted: z.literal(true, {
+      errorMap: () => ({ message: "Explicit patient consent is required to share clearance status with an insurer." }),
+    }),
+  })
+  .strict();
+
+export const ResolvePatientConditionSchema = z
+  .object({
+    resolution_status: z.enum(["resolved", "healed", "in_remission"]),
+    clinical_verification_notes: z
+      .string()
+      .min(5)
+      .max(500)
+      .transform((v, ctx) => normalizeNonBlank(v, "Clinical verification notes", 5, ctx)),
+  })
+  .strict();
+
+export const IssueInsuranceClearanceSchema = z
+  .object({
+    clearance_status: z.enum([
+      "cleared_no_active_conditions",
+      "active_conditions_disclosed",
+      "conditional_review_required",
+    ]),
+    clinical_remarks: z
+      .string()
+      .min(5)
+      .max(500)
+      .transform((v, ctx) => normalizeNonBlank(v, "Clinical remarks", 5, ctx)),
+    valid_days: z.number().int().min(7).max(365).default(90),
+  })
+  .strict();
+
+export const CreateInsurancePlanSchema = z
+  .object({
+    plan_code: z
+      .string()
+      .min(2)
+      .max(48)
+      .transform((v, ctx) => normalizeNonBlank(v, "Plan code", 2, ctx)),
+    plan_name: z
+      .string()
+      .min(3)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Plan name", 3, ctx)),
+    sum_insured_paise: z.number().int().min(100_000).max(10_000_000_000),
+    base_annual_premium_paise: z.number().int().min(10_000).max(100_000_000),
+    waiting_period_days: z.number().int().min(0).max(1460).default(30),
+    requires_zero_active_conditions: z.boolean().default(true),
+  })
+  .strict();
+
+export const RecordUnderwritingDecisionSchema = z
+  .object({
+    decision: z.enum([
+      "eligible",
+      "eligible_with_waiting_period",
+      "deferred_active_condition",
+      "declined",
+    ]),
+    underwriter_notes: z
+      .string()
+      .min(3)
+      .max(500)
+      .transform((v, ctx) => normalizeNonBlank(v, "Underwriter notes", 3, ctx)),
+    quoted_annual_premium_paise: z.number().int().min(0).max(100_000_000).nullable().default(null),
   })
   .strict();
 

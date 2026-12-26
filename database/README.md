@@ -5,7 +5,7 @@
 
 ---
 
-## PostgreSQL 17 Migration Ledger (18 Additive Migrations, 42 Tables)
+## PostgreSQL 17 Migration Ledger (19 Additive Migrations, 48 Tables)
 
 | Migration File | Scope / Key Tables & Functions |
 |---|---|
@@ -27,6 +27,7 @@
 | `20261226233000_namma_arogya_v3_pharmacy_inventory.sql` | Batch/expiry extensions on `prescription_dispense_logs`, `pharmacy_inventory_items`, `prescription_substitution_requests` |
 | `20261226234500_namma_arogya_v3_financials_payroll.sql` | `pharmacy_bills`, append-only `pharmacy_bill_items`, `staff_payroll_records`, `clinic_expense_records` with DB lock triggers |
 | `20261227000000_namma_arogya_v3_platform_referrals.sql` | `platform_admins` (9th portal), `doctor_prescription_templates`, `patient_referrals` |
+| `20261227001500_namma_arogya_v3_health_insurance.sql` | Health Insurance Loop (10th portal `insurer`): `insurer_profiles`, immutable `patient_condition_resolutions`, immutable `insurance_clearance_certificates`, `insurance_policy_catalog`, consented `insurance_underwriting_requests`, purchase-ready `patient_insurance_policies` |
 
 ---
 

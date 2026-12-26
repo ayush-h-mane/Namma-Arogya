@@ -28,6 +28,7 @@ import {
   type DoctorRepository,
 } from "./doctorRepository.js";
 import { FinancialsPortalError, type FinancialsRepository } from "./financialsRepository.js";
+import { InsurancePortalError, type InsuranceRepository } from "./insuranceRepository.js";
 import { LabPortalError, type LabRepository } from "./labRepository.js";
 import {
   PatientAccessGrantRequiredError,
@@ -78,6 +79,7 @@ import {
   ForgotPasswordSchema,
   InitiateLabReportUploadSchema,
   InitiateReportUploadSchema,
+  InsurerRegisterSchema,
   LoginSchema,
   MfaChallengeSchema,
   MfaEnrollSchema,
@@ -180,6 +182,7 @@ export interface ApiAppDependencies {
   readonly pharmacyInventoryRepo?: PharmacyInventoryRepository;
   readonly financialsRepo?: FinancialsRepository;
   readonly platformRepo?: PlatformRepository;
+  readonly insuranceRepo?: InsuranceRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly requireWriteConsentOtp?: boolean;
@@ -552,6 +555,91 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
 
+      // POST /api/v1/auth/insurer/register (Module F: Health Insurance Underwriter Portal — 10th Portal)
+      if (method === "POST" && pathname === "/api/v1/auth/insurer/register") {
+        const rl = deps.rateLimiter.checkAndIncrement(
+          `ip:${clientIp}:auth_register`,
+          AUTH_REGISTER_RULES,
+        );
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendProblem(res, {
+            status: rl.statusCode,
+            code: rl.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many requests",
+            detail: "Rate limit exceeded. Wait for Retry-After seconds before retrying.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = InsurerRegisterSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.insuranceRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "INSURANCE_PORTAL_UNAVAILABLE",
+            title: "Health insurance registration unavailable",
+            detail: "Health insurance service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const input = parsed.data;
+        const signup = await deps.auth.signUpWithEmail({
+          email: input.email,
+          password: input.password,
+          fullName: input.underwriter_full_name,
+        });
+
+        let insurerProfile;
+        try {
+          insurerProfile = await deps.insuranceRepo.registerInsurer({
+            userId: signup.user.id,
+            companyName: input.company_name,
+            underwriterFullName: input.underwriter_full_name,
+            irdaiRegistrationNumber: input.irdai_registration_number,
+            contactPhone: input.contact_phone,
+            requestId,
+            clientIp,
+          });
+        } catch (err) {
+          await deps.auth.deleteUserBestEffort(signup.user.id);
+          throw err;
+        }
+
+        if (signup.setCookieHeader) {
+          res.setHeader("Set-Cookie", signup.setCookieHeader);
+        }
+        sendJson(
+          res,
+          201,
+          {
+            session_active: signup.sessionActive,
+            email_verification_required: !signup.sessionActive,
+            portal_role: "insurer",
+            insurer: insurerProfile,
+            message: signup.sessionActive
+              ? "Health insurer account registered successfully."
+              : "Registration complete. Confirm your email before signing into the Health Insurance Portal.",
+          },
+          requestId,
+        );
+        return;
+      }
+
       // POST /api/v1/auth/login
       if (method === "POST" && pathname === "/api/v1/auth/login") {
         const rl = deps.rateLimiter.checkAndIncrement(`ip:${clientIp}:auth_login`, AUTH_LOGIN_RULES);
@@ -624,6 +712,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           ? await deps.platformRepo.getPlatformAdminContext(result.user.id)
           : null;
         const isPlatformAdmin = platformAdmin?.status === "active";
+        const insurerProfile = deps.insuranceRepo
+          ? await deps.insuranceRepo.getInsurerContext(result.user.id)
+          : null;
+        const isActiveInsurer = insurerProfile?.verification_status === "verified";
         const requestedPortal = parsed.data.portal_role;
         const actualPortalLabel = isPlatformAdmin
           ? "platform_admin"
@@ -641,7 +733,34 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                       ? "receptionist"
                       : isActiveLabTech
                         ? "lab_technician"
-                        : "patient";
+                        : isActiveInsurer
+                          ? "insurer"
+                          : "patient";
+
+        if (requestedPortal === "insurer" && !isActiveInsurer) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "insurer",
+              actual_portal: actualPortalLabel,
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Health Insurance portal access denied",
+            detail:
+              "This account is not a verified Health Insurance underwriter. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "platform_admin" && !isPlatformAdmin) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -852,7 +971,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             isActiveNurse ||
             isActivePharmacist ||
             isActiveReceptionist ||
-            isActiveLabTech
+            isActiveLabTech ||
+            isActiveInsurer
               ? null
               : await deps.repo.getPatientProfile({
                   userId: result.user.id,
@@ -869,6 +989,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             isActivePharmacist ||
             isActiveReceptionist ||
             isActiveLabTech ||
+            isActiveInsurer ||
             !patientProfile
           ) {
             const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -880,46 +1001,32 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                 event: "auth_portal_role_mismatch",
                 request_id: requestId,
                 requested_portal: "patient",
-                actual_portal: isPlatformAdmin
-                  ? "platform_admin"
-                  : isVerifiedDoctor
-                    ? "doctor"
-                    : isActiveOwner
-                      ? "owner"
-                      : isActiveManager
-                        ? "manager"
-                        : isActiveNurse
-                          ? "nurse"
-                          : isActivePharmacist
-                            ? "pharmacist"
-                            : isActiveReceptionist
-                              ? "receptionist"
-                              : isActiveLabTech
-                                ? "lab_technician"
-                                : "unregistered",
+                actual_portal: actualPortalLabel,
               }),
             );
             sendProblem(res, {
               status: 403,
               code: "PORTAL_ROLE_MISMATCH",
               title: "Patient portal access denied",
-              detail: isPlatformAdmin
-                ? "Platform Admin accounts cannot sign in through the Patient Portal."
-                : isVerifiedDoctor
-                  ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
-                  : isActiveOwner
-                    ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
-                    : isActiveManager
-                      ? "Hospital / Clinic Manager accounts cannot sign in through the Patient Portal. Please select Manager instead."
-                      : isActiveNurse
-                        ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
-                        : isActivePharmacist
-                          ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
-                          : isActiveReceptionist
-                            ? "Receptionist accounts cannot sign in through the Patient Portal. Please select Receptionist / Front Desk instead."
-                            : isActiveLabTech
-                              ? "Lab technician accounts cannot sign in through the Patient Portal. Please select Lab / Diagnostic Technician instead."
-                              : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+              detail: isActiveInsurer
+                ? "Health insurance underwriter accounts cannot sign in through the Patient Portal. Please select Health Insurance instead."
+                : isPlatformAdmin
+                  ? "Platform Admin accounts cannot sign in through the Patient Portal."
+                  : isVerifiedDoctor
+                    ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
+                    : isActiveOwner
+                      ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
+                      : isActiveManager
+                        ? "Hospital / Clinic Manager accounts cannot sign in through the Patient Portal. Please select Manager instead."
+                        : isActiveNurse
+                          ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
+                          : isActivePharmacist
+                            ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
+                            : isActiveReceptionist
+                              ? "Receptionist accounts cannot sign in through the Patient Portal. Please select Receptionist / Front Desk instead."
+                              : isActiveLabTech
+                                ? "Lab technician accounts cannot sign in through the Patient Portal. Please select Lab / Diagnostic Technician instead."
+                                : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -1553,6 +1660,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           ? await deps.platformRepo.getPlatformAdminContext(user.id)
           : null;
         const isPlatformAdmin = platformAdmin?.status === "active";
+        const insurerProfile = deps.insuranceRepo
+          ? await deps.insuranceRepo.getInsurerContext(user.id)
+          : null;
+        const isActiveInsurer = insurerProfile?.verification_status === "verified";
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1586,6 +1697,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                 doctorCtx.profile?.full_name ??
                 platformAdmin?.full_name ??
                 managerCtx.profile?.full_name ??
+                insurerProfile?.underwriter_full_name ??
                 user.name ??
                 "",
               preferred_locale: "en",
@@ -1612,6 +1724,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             is_verified_doctor: isVerifiedDoctor,
             is_clinic_owner: isClinicOwner,
             owner_profile: ownerProfile,
+            insurer_profile: insurerProfile,
             portal_role: isPlatformAdmin
               ? "platform_admin"
               : isVerifiedDoctor
@@ -1628,7 +1741,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                           ? "receptionist"
                           : isActiveLabTech
                             ? "lab_technician"
-                            : "patient",
+                            : isActiveInsurer
+                              ? "insurer"
+                              : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -4600,6 +4715,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof PlatformPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof InsurancePortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

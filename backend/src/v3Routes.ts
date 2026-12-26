@@ -19,17 +19,22 @@ import {
   CreateDoctorRxTemplateSchema,
   CreateEmergencyOverrideSchema,
   CreateFamilyLinkSchema,
+  CreateInsurancePlanSchema,
   CreateNurseHandoverSchema,
   CreatePatientAdmissionSchema,
   CreatePatientReferralSchema,
   CreatePayrollRecordSchema,
   CreatePharmacyBillSchema,
   CreateSubstitutionRequestSchema,
+  CreateUnderwritingRequestSchema,
   DischargeAdmissionSchema,
   EscalateNurseTaskSchema,
+  IssueInsuranceClearanceSchema,
   MarkPayrollPaidSchema,
   RecordBillPaymentSchema,
+  RecordUnderwritingDecisionSchema,
   RequestWriteConsentOtpSchema,
+  ResolvePatientConditionSchema,
   ReviewClinicExpenseSchema,
   ReviewPlatformVerificationSchema,
   ReviewSubstitutionRequestSchema,
@@ -46,6 +51,17 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const PORTAL_FAMILY_REVOKE_RE = /^\/api\/v1\/portal\/family\/([^/]+)\/revoke$/;
 const PORTAL_NOTIF_READ_RE = /^\/api\/v1\/portal\/notifications\/([^/]+)\/read$/;
+const PORTAL_INSURANCE_REQ_REVOKE_RE =
+  /^\/api\/v1\/portal\/insurance\/requests\/([^/]+)\/revoke$/;
+
+const DOC_INSURANCE_STATUS_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/insurance-status$/;
+const DOC_HISTORY_RESOLVE_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/history-entries\/([^/]+)\/resolve$/;
+const DOC_INSURANCE_CLEARANCE_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/insurance-clearance$/;
+const INSURANCE_DECISION_RE =
+  /^\/api\/v1\/insurance\/requests\/([^/]+)\/decision$/;
 
 const DOC_CONSENT_OTP_REQ_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/consent-otp\/request$/;
@@ -1877,6 +1893,278 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
     }
     const items = await deps.platformRepo.listSecurityEvents(user.id);
     sendJson(res, 200, { items }, requestId);
+    return true;
+  }
+
+  // =========================================================================
+  // MODULE F: HEALTH INSURANCE LOOP (10TH PORTAL + PATIENT + DOCTOR)
+  // =========================================================================
+  if (pathname === "/api/v1/portal/insurance/readiness" && method === "GET") {
+    const user = await requireAuth("Sign in to check your health insurance readiness.");
+    if (!user) return true;
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const readiness = await deps.insuranceRepo.getPatientInsuranceReadiness(user.id);
+    sendJson(res, 200, readiness, requestId);
+    return true;
+  }
+
+  if (pathname === "/api/v1/portal/insurance/requests" && method === "POST") {
+    const user = await requireAuth("Sign in to submit an insurance underwriting request.");
+    if (!user) return true;
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const parsed = CreateUnderwritingRequestSchema.safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      failValidation(parsed.error);
+      return true;
+    }
+    const created = await deps.insuranceRepo.createUnderwritingRequest({
+      userId: user.id,
+      insurerUserId: parsed.data.insurer_user_id,
+      planId: parsed.data.plan_id,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 201, created, requestId);
+    return true;
+  }
+
+  const insReqRevoke = method === "POST" ? pathname.match(PORTAL_INSURANCE_REQ_REVOKE_RE) : null;
+  if (insReqRevoke?.[1]) {
+    const user = await requireAuth("Sign in to revoke insurance consent.");
+    if (!user) return true;
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const reqId = decodeURIComponent(insReqRevoke[1]);
+    if (!UUID_RE.test(reqId)) {
+      sendProblem(res, {
+        status: 404,
+        code: "UNDERWRITING_REQUEST_NOT_FOUND",
+        title: "Not found",
+        detail: "Invalid underwriting request ID.",
+        instance: pathname,
+        requestId,
+      });
+      return true;
+    }
+    const updated = await deps.insuranceRepo.revokeUnderwritingConsent({
+      userId: user.id,
+      underwritingRequestId: reqId,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 200, updated, requestId);
+    return true;
+  }
+
+  const docInsStatus = method === "GET" ? pathname.match(DOC_INSURANCE_STATUS_RE) : null;
+  if (docInsStatus?.[1] && docInsStatus[2]) {
+    const user = await requireAuth("Sign in as a verified doctor.");
+    if (!user) return true;
+    await deps.doctorRepo.requireActiveClinicWorkspace({
+      userId: user.id,
+      clinicIdOrSlug: decodeURIComponent(docInsStatus[1]),
+      requestId,
+      clientIp,
+    });
+    const patientId = decodeURIComponent(docInsStatus[2]);
+    if (!UUID_RE.test(patientId)) {
+      sendProblem(res, {
+        status: 404,
+        code: "PATIENT_NOT_FOUND",
+        title: "Not found",
+        detail: "Invalid patient ID.",
+        instance: pathname,
+        requestId,
+      });
+      return true;
+    }
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const status = await deps.insuranceRepo.getDoctorPatientInsuranceStatus({ patientId });
+    sendJson(res, 200, status, requestId);
+    return true;
+  }
+
+  const docHistResolve = method === "POST" ? pathname.match(DOC_HISTORY_RESOLVE_RE) : null;
+  if (docHistResolve?.[1] && docHistResolve[2] && docHistResolve[3]) {
+    const user = await requireAuth("Sign in as a verified doctor.");
+    if (!user) return true;
+    const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+      userId: user.id,
+      clinicIdOrSlug: decodeURIComponent(docHistResolve[1]),
+      requestId,
+      clientIp,
+    });
+    const patientId = decodeURIComponent(docHistResolve[2]);
+    const entryId = decodeURIComponent(docHistResolve[3]);
+    if (!UUID_RE.test(patientId) || !UUID_RE.test(entryId)) {
+      sendProblem(res, {
+        status: 404,
+        code: "HISTORY_ENTRY_NOT_FOUND",
+        title: "Not found",
+        detail: "Invalid patient or clinical history ID.",
+        instance: pathname,
+        requestId,
+      });
+      return true;
+    }
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const parsed = ResolvePatientConditionSchema.safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      failValidation(parsed.error);
+      return true;
+    }
+    const resolved = await deps.insuranceRepo.resolvePatientConditionByDoctor({
+      doctorUserId: user.id,
+      clinicId: ws.activeSession.clinic_id,
+      patientId,
+      historyEntryId: entryId,
+      resolutionStatus: parsed.data.resolution_status,
+      clinicalVerificationNotes: parsed.data.clinical_verification_notes,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 201, resolved, requestId);
+    return true;
+  }
+
+  const docClearance = method === "POST" ? pathname.match(DOC_INSURANCE_CLEARANCE_RE) : null;
+  if (docClearance?.[1] && docClearance[2]) {
+    const user = await requireAuth("Sign in as a verified doctor.");
+    if (!user) return true;
+    const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+      userId: user.id,
+      clinicIdOrSlug: decodeURIComponent(docClearance[1]),
+      requestId,
+      clientIp,
+    });
+    const patientId = decodeURIComponent(docClearance[2]);
+    if (!UUID_RE.test(patientId)) {
+      sendProblem(res, {
+        status: 404,
+        code: "PATIENT_NOT_FOUND",
+        title: "Not found",
+        detail: "Invalid patient ID.",
+        instance: pathname,
+        requestId,
+      });
+      return true;
+    }
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const parsed = IssueInsuranceClearanceSchema.safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      failValidation(parsed.error);
+      return true;
+    }
+    const cert = await deps.insuranceRepo.issueDoctorClearanceCertificate({
+      doctorUserId: user.id,
+      clinicId: ws.activeSession.clinic_id,
+      patientId,
+      clearanceStatus: parsed.data.clearance_status,
+      clinicalRemarks: parsed.data.clinical_remarks,
+      validDays: parsed.data.valid_days,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 201, cert, requestId);
+    return true;
+  }
+
+  if (pathname === "/api/v1/insurance/workspace" && method === "GET") {
+    const user = await requireAuth("Sign in as a verified Health Insurer.");
+    if (!user) return true;
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const ws = await deps.insuranceRepo.getInsurerWorkspace(user.id);
+    sendJson(res, 200, ws, requestId);
+    return true;
+  }
+
+  if (pathname === "/api/v1/insurance/plans" && (method === "GET" || method === "POST")) {
+    const user = await requireAuth("Sign in as a verified Health Insurer.");
+    if (!user) return true;
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    if (method === "GET") {
+      const items = await deps.insuranceRepo.listInsurerPlans(user.id);
+      sendJson(res, 200, { items }, requestId);
+      return true;
+    }
+    const parsed = CreateInsurancePlanSchema.safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      failValidation(parsed.error);
+      return true;
+    }
+    const plan = await deps.insuranceRepo.createInsurerPlan({
+      insurerUserId: user.id,
+      planCode: parsed.data.plan_code,
+      planName: parsed.data.plan_name,
+      sumInsuredPaise: parsed.data.sum_insured_paise,
+      baseAnnualPremiumPaise: parsed.data.base_annual_premium_paise,
+      waitingPeriodDays: parsed.data.waiting_period_days,
+      requiresZeroActiveConditions: parsed.data.requires_zero_active_conditions,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 201, plan, requestId);
+    return true;
+  }
+
+  const insDecision = method === "POST" ? pathname.match(INSURANCE_DECISION_RE) : null;
+  if (insDecision?.[1]) {
+    const user = await requireAuth("Sign in as a verified Health Insurer.");
+    if (!user) return true;
+    if (!deps.insuranceRepo) {
+      failUnavailable("INSURANCE_PORTAL_UNAVAILABLE", "Service unavailable", "Health insurance module not configured.");
+      return true;
+    }
+    const uwId = decodeURIComponent(insDecision[1]);
+    if (!UUID_RE.test(uwId)) {
+      sendProblem(res, {
+        status: 404,
+        code: "UNDERWRITING_REQUEST_NOT_FOUND",
+        title: "Not found",
+        detail: "Invalid underwriting request ID.",
+        instance: pathname,
+        requestId,
+      });
+      return true;
+    }
+    const parsed = RecordUnderwritingDecisionSchema.safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      failValidation(parsed.error);
+      return true;
+    }
+    const updated = await deps.insuranceRepo.recordUnderwritingDecision({
+      insurerUserId: user.id,
+      underwritingRequestId: uwId,
+      decision: parsed.data.decision,
+      underwriterNotes: parsed.data.underwriter_notes,
+      quotedAnnualPremiumPaise: parsed.data.quoted_annual_premium_paise,
+      requestId,
+      clientIp,
+    });
+    sendJson(res, 200, updated, requestId);
     return true;
   }
 

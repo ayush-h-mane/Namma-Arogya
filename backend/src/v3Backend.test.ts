@@ -77,6 +77,23 @@ import {
   type VerificationQueueItemDTO,
 } from "./platformRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
+import {
+  InsurancePortalError,
+  type ClearanceStatus,
+  type ConditionResolutionDTO,
+  type ConditionResolutionStatus,
+  type DoctorPatientInsuranceStatusDTO,
+  type InsuranceClearanceCertificateDTO,
+  type InsurancePlanDTO,
+  type InsuranceRepository,
+  type InsurerProfileDTO,
+  type InsurerWorkspaceDTO,
+  type PatientInsurancePolicyDTO,
+  type PatientInsuranceReadinessDTO,
+  type UnderwritingDecision,
+  type UnderwritingRequestDTO,
+  type UnresolvedConditionDTO,
+} from "./insuranceRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
 import type { PatientProfileDTO, PatientRepository } from "./repository.js";
 
@@ -136,6 +153,7 @@ class FakeV3AuthGateway implements AuthGateway {
     }
     return ["amplifygen3.session_token=; Path=/; Max-Age=0"];
   }
+  async deleteUserBestEffort() {}
   async requestPasswordReset() {}
   async resetPassword() {}
   async updateUserName() {}
@@ -1170,6 +1188,306 @@ class InMemoryPlatformRepo implements PlatformRepository {
   }
 }
 
+class InMemoryInsuranceRepo implements InsuranceRepository {
+  insurers = new Map<string, InsurerProfileDTO>();
+  unresolved = new Map<string, UnresolvedConditionDTO[]>();
+  resolutions: ConditionResolutionDTO[] = [];
+  certificates: InsuranceClearanceCertificateDTO[] = [];
+  plans: InsurancePlanDTO[] = [];
+  requests: UnderwritingRequestDTO[] = [];
+  policies: PatientInsurancePolicyDTO[] = [];
+
+  constructor(private readonly patientRepo: InMemoryV3PatientRepo) {}
+
+  async getInsurerContext(userId: string) {
+    return this.insurers.get(userId) ?? null;
+  }
+
+  async registerInsurer(params: Parameters<InsuranceRepository["registerInsurer"]>[0]) {
+    const dup = [...this.insurers.values()].some(
+      (i) => i.irdai_registration_number.toLowerCase() === params.irdaiRegistrationNumber.toLowerCase(),
+    );
+    if (dup) {
+      throw new InsurancePortalError(409, "IRDAI_ALREADY_REGISTERED", "Duplicate IRDAI", "Already registered.");
+    }
+    const prof: InsurerProfileDTO = {
+      user_id: params.userId,
+      company_name: params.companyName,
+      underwriter_full_name: params.underwriterFullName,
+      irdai_registration_number: params.irdaiRegistrationNumber,
+      contact_phone: params.contactPhone,
+      verification_status: "verified",
+      created_at: new Date().toISOString(),
+    };
+    this.insurers.set(params.userId, prof);
+    return prof;
+  }
+
+  async getDoctorPatientInsuranceStatus(params: { patientId: string }): Promise<DoctorPatientInsuranceStatusDTO> {
+    const resolvedIds = new Set(this.resolutions.map((r) => r.history_entry_id));
+    const unresolved = (this.unresolved.get(params.patientId) ?? []).filter(
+      (c) => !resolvedIds.has(c.history_entry_id),
+    );
+    return {
+      patient_id: params.patientId,
+      is_clear_for_standard_underwriting: unresolved.length === 0,
+      active_admissions_count: 0,
+      unresolved_conditions: unresolved,
+      resolved_certifications: this.resolutions.filter((r) => r.patient_id === params.patientId),
+      clearance_certificates: this.certificates.filter((c) => c.patient_id === params.patientId),
+    };
+  }
+
+  async getPatientInsuranceReadiness(userId: string): Promise<PatientInsuranceReadinessDTO> {
+    const pat = this.patientRepo.byUser.get(userId);
+    if (!pat) throw new InsurancePortalError(404, "PATIENT_NOT_FOUND", "Not found", "Missing.");
+    const snap = await this.getDoctorPatientInsuranceStatus({ patientId: pat.patient_id });
+    return {
+      ...snap,
+      available_plans: this.plans.filter((p) => p.status === "active"),
+      underwriting_requests: this.requests.filter((r) => r.patient_id === pat.patient_id),
+      policies: this.policies.filter((p) => p.patient_id === pat.patient_id),
+    };
+  }
+
+  async createUnderwritingRequest(params: Parameters<InsuranceRepository["createUnderwritingRequest"]>[0]) {
+    const pat = this.patientRepo.byUser.get(params.userId);
+    if (!pat) throw new InsurancePortalError(404, "PATIENT_NOT_FOUND", "Not found", "Missing.");
+    const ins = this.insurers.get(params.insurerUserId);
+    if (!ins) throw new InsurancePortalError(404, "INSURER_NOT_FOUND", "Not found", "Missing insurer.");
+    const plan = params.planId ? this.plans.find((p) => p.id === params.planId) ?? null : null;
+    const cert = this.certificates.find((c) => c.patient_id === pat.patient_id) ?? null;
+    const reqDto: UnderwritingRequestDTO = {
+      id: randomUUID(),
+      patient_id: pat.patient_id,
+      patient_name: pat.full_name,
+      patient_namma_arogya_id: pat.namma_arogya_id,
+      insurer_user_id: ins.user_id,
+      company_name: ins.company_name,
+      plan_id: plan?.id ?? null,
+      plan_name: plan?.plan_name ?? null,
+      clearance_certificate_id: cert?.id ?? null,
+      certificate_number: cert?.certificate_number ?? null,
+      clearance_status: cert?.clearance_status ?? null,
+      unresolved_conditions_count: cert?.unresolved_conditions_count ?? null,
+      doctor_name: cert?.doctor_name ?? null,
+      clinic_name: cert?.clinic_name ?? null,
+      certificate_valid_until: cert?.valid_until ?? null,
+      patient_consent_granted: true,
+      status: cert ? "pending_insurer_review" : "pending_doctor_clearance",
+      underwriter_notes: "",
+      quoted_annual_premium_paise: null,
+      decided_at: null,
+      created_at: new Date().toISOString(),
+    };
+    this.requests.unshift(reqDto);
+    return reqDto;
+  }
+
+  async revokeUnderwritingConsent(params: Parameters<InsuranceRepository["revokeUnderwritingConsent"]>[0]) {
+    const pat = this.patientRepo.byUser.get(params.userId);
+    const idx = this.requests.findIndex(
+      (r) => r.id === params.underwritingRequestId && r.patient_id === pat?.patient_id,
+    );
+    if (idx === -1) throw new InsurancePortalError(404, "UNDERWRITING_REQUEST_NOT_FOUND", "Not found", "Missing.");
+    const upd: UnderwritingRequestDTO = {
+      ...this.requests[idx]!,
+      patient_consent_granted: false,
+      status: "consent_revoked",
+    };
+    this.requests[idx] = upd;
+    return upd;
+  }
+
+  async resolvePatientConditionByDoctor(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    historyEntryId: string;
+    resolutionStatus: ConditionResolutionStatus;
+    clinicalVerificationNotes: string;
+  }) {
+    const cond = (this.unresolved.get(params.patientId) ?? []).find(
+      (c) => c.history_entry_id === params.historyEntryId,
+    );
+    if (!cond) throw new InsurancePortalError(404, "HISTORY_ENTRY_NOT_FOUND", "Not found", "Missing entry.");
+    if (this.resolutions.some((r) => r.history_entry_id === params.historyEntryId)) {
+      throw new InsurancePortalError(409, "CONDITION_ALREADY_RESOLVED", "Already resolved", "Already certified.");
+    }
+    const res: ConditionResolutionDTO = {
+      id: randomUUID(),
+      history_entry_id: params.historyEntryId,
+      history_title: cond.title,
+      patient_id: params.patientId,
+      resolved_by_clinic_id: params.clinicId,
+      resolved_by_clinic_name: "Indiranagar Clinic",
+      resolved_by_doctor_user_id: params.doctorUserId,
+      resolved_by_doctor_name: "Dr. Meera Nair",
+      resolution_status: params.resolutionStatus,
+      clinical_verification_notes: params.clinicalVerificationNotes,
+      resolved_at: new Date().toISOString(),
+    };
+    this.resolutions.unshift(res);
+    return res;
+  }
+
+  async issueDoctorClearanceCertificate(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    clearanceStatus: ClearanceStatus;
+    clinicalRemarks: string;
+    validDays: number;
+  }) {
+    const snap = await this.getDoctorPatientInsuranceStatus({ patientId: params.patientId });
+    const count = snap.unresolved_conditions.length + snap.active_admissions_count;
+    if (params.clearanceStatus === "cleared_no_active_conditions" && count > 0) {
+      throw new InsurancePortalError(
+        409,
+        "ACTIVE_HEALTH_CONDITIONS_PRESENT",
+        "Active conditions unresolved",
+        "Resolve all active fractures/diseases before issuing no-active-conditions clearance.",
+      );
+    }
+    const cert: InsuranceClearanceCertificateDTO = {
+      id: randomUUID(),
+      certificate_number: `CLRN-2026-${String(this.certificates.length + 1).padStart(4, "0")}`,
+      patient_id: params.patientId,
+      clinic_id: params.clinicId,
+      clinic_name: "Indiranagar Clinic",
+      doctor_user_id: params.doctorUserId,
+      doctor_name: "Dr. Meera Nair",
+      doctor_registration_number: "KMC-99881",
+      clearance_status: params.clearanceStatus,
+      unresolved_conditions_count: count,
+      clinical_remarks: params.clinicalRemarks,
+      valid_until: new Date(Date.now() + params.validDays * 86400 * 1000).toISOString(),
+      issued_at: new Date().toISOString(),
+    };
+    this.certificates.unshift(cert);
+    this.requests = this.requests.map((r) =>
+      r.patient_id === params.patientId &&
+      r.status === "pending_doctor_clearance" &&
+      r.patient_consent_granted
+        ? {
+            ...r,
+            clearance_certificate_id: cert.id,
+            certificate_number: cert.certificate_number,
+            clearance_status: cert.clearance_status,
+            unresolved_conditions_count: cert.unresolved_conditions_count,
+            doctor_name: cert.doctor_name,
+            clinic_name: cert.clinic_name,
+            certificate_valid_until: cert.valid_until,
+            status: "pending_insurer_review",
+          }
+        : r,
+    );
+    return cert;
+  }
+
+  async listInsurerPlans(insurerUserId: string) {
+    return this.plans.filter((p) => p.insurer_user_id === insurerUserId);
+  }
+
+  async getInsurerWorkspace(insurerUserId: string): Promise<InsurerWorkspaceDTO> {
+    const ins = this.insurers.get(insurerUserId);
+    if (!ins || ins.verification_status !== "verified") {
+      throw new InsurancePortalError(403, "INSURER_FORBIDDEN", "Forbidden", "Insurer required.");
+    }
+    return {
+      insurer: ins,
+      plans: await this.listInsurerPlans(insurerUserId),
+      underwriting_requests: this.requests.filter(
+        (r) => r.insurer_user_id === insurerUserId && r.patient_consent_granted && r.status !== "consent_revoked",
+      ),
+    };
+  }
+
+  async createInsurerPlan(params: Parameters<InsuranceRepository["createInsurerPlan"]>[0]) {
+    const ins = this.insurers.get(params.insurerUserId);
+    if (!ins) throw new InsurancePortalError(403, "INSURER_FORBIDDEN", "Forbidden", "Insurer required.");
+    const plan: InsurancePlanDTO = {
+      id: randomUUID(),
+      insurer_user_id: params.insurerUserId,
+      company_name: ins.company_name,
+      plan_code: params.planCode,
+      plan_name: params.planName,
+      sum_insured_paise: params.sumInsuredPaise,
+      base_annual_premium_paise: params.baseAnnualPremiumPaise,
+      waiting_period_days: params.waitingPeriodDays,
+      requires_zero_active_conditions: params.requiresZeroActiveConditions,
+      status: "active",
+      created_at: new Date().toISOString(),
+    };
+    this.plans.unshift(plan);
+    return plan;
+  }
+
+  async recordUnderwritingDecision(params: {
+    insurerUserId: string;
+    underwritingRequestId: string;
+    decision: UnderwritingDecision;
+    underwriterNotes: string;
+    quotedAnnualPremiumPaise: number | null;
+  }) {
+    const idx = this.requests.findIndex(
+      (r) =>
+        r.id === params.underwritingRequestId &&
+        r.insurer_user_id === params.insurerUserId &&
+        r.patient_consent_granted &&
+        r.status !== "consent_revoked",
+    );
+    if (idx === -1) throw new InsurancePortalError(404, "UNDERWRITING_REQUEST_NOT_FOUND", "Not found", "Missing.");
+    const reqItem = this.requests[idx]!;
+    const plan = reqItem.plan_id ? this.plans.find((p) => p.id === reqItem.plan_id) ?? null : null;
+    const requiresZero = plan?.requires_zero_active_conditions ?? true;
+    if (
+      params.decision === "eligible" &&
+      requiresZero &&
+      reqItem.clearance_status !== "cleared_no_active_conditions"
+    ) {
+      throw new InsurancePortalError(
+        409,
+        "DOCTOR_CLEARANCE_REQUIRED",
+        "Doctor clearance required",
+        "No-active-conditions doctor clearance required.",
+      );
+    }
+    const upd: UnderwritingRequestDTO = {
+      ...reqItem,
+      status: params.decision,
+      underwriter_notes: params.underwriterNotes,
+      quoted_annual_premium_paise: params.quotedAnnualPremiumPaise,
+      decided_at: new Date().toISOString(),
+    };
+    this.requests[idx] = upd;
+    if (
+      (params.decision === "eligible" || params.decision === "eligible_with_waiting_period") &&
+      plan &&
+      reqItem.clearance_certificate_id
+    ) {
+      this.policies.unshift({
+        id: randomUUID(),
+        policy_number: `POL-2026-${String(this.policies.length + 1).padStart(4, "0")}`,
+        patient_id: reqItem.patient_id,
+        insurer_user_id: params.insurerUserId,
+        company_name: reqItem.company_name,
+        plan_id: plan.id,
+        plan_name: plan.plan_name,
+        underwriting_request_id: reqItem.id,
+        clearance_certificate_id: reqItem.clearance_certificate_id,
+        annual_premium_paise: params.quotedAnnualPremiumPaise ?? plan.base_annual_premium_paise,
+        sum_insured_paise: plan.sum_insured_paise,
+        status: "quoted",
+        effective_from: null,
+        effective_until: null,
+        created_at: new Date().toISOString(),
+      });
+    }
+    return upd;
+  }
+}
+
 async function startV3TestServer(options?: { requireWriteConsentOtp?: boolean }) {
   const auth = new FakeV3AuthGateway();
   const repo = new InMemoryV3PatientRepo();
@@ -1398,6 +1716,7 @@ async function startV3TestServer(options?: { requireWriteConsentOtp?: boolean })
   financialsRepo.ownedClinics.set(ownerUserId, [{ id: clinicId, name: "Indiranagar Clinic" }]);
 
   const platformRepo = new InMemoryPlatformRepo(repo, consentFamilyRepo);
+  const insuranceRepo = new InMemoryInsuranceRepo(repo);
   platformRepo.admins.set(adminUserId, {
     user_id: adminUserId,
     full_name: "Platform Admin",
@@ -1429,6 +1748,7 @@ async function startV3TestServer(options?: { requireWriteConsentOtp?: boolean })
     pharmacyInventoryRepo,
     financialsRepo,
     platformRepo,
+    insuranceRepo,
     requireWriteConsentOtp: options?.requireWriteConsentOtp ?? false,
     rateLimiter: new FixedWindowRateLimiter(),
     backendHealthCheck: async () => true,
@@ -1459,6 +1779,7 @@ async function startV3TestServer(options?: { requireWriteConsentOtp?: boolean })
     pharmacyInventoryRepo,
     financialsRepo,
     platformRepo,
+    insuranceRepo,
     encountersCreated,
   };
 }
@@ -1992,5 +2313,198 @@ describe("Namma Arogya V3 Complete Backend & Database Modules A–E", () => {
       body: JSON.stringify({}),
     });
     expect(patRefPost.status).toBe(403);
+  });
+
+  it("Module F: Health Insurance Loop links Patient, Doctor fracture/disease clearance, and IRDAI Insurer with 10-way isolation", async () => {
+    const srv = await startV3TestServer();
+    const patUid = randomUUID();
+    srv.auth.seedUser(patUid, "patientF@nammaarogya.test", "Patient F");
+    const pat = srv.repo.seed(patUid, "patientF@nammaarogya.test", "Patient F");
+    const fractureEntryId = randomUUID();
+    srv.insuranceRepo.unresolved.set(pat.patient_id, [
+      {
+        history_entry_id: fractureEntryId,
+        category: "medical_condition",
+        title: "Left Radius Distal Fracture",
+        clinical_status: "active",
+        recorded_date: "2026-10-15",
+        authoring_clinic_name: "Indiranagar Clinic",
+        authoring_doctor_name: "Dr. Meera Nair",
+      },
+    ]);
+
+    // 1. Insurer self-registration + 10-way portal isolation
+    const regInsRes = await fetch(`${srv.baseUrl}/api/v1/auth/insurer/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        company_name: "Namma Suraksha Health Insurance Ltd",
+        underwriter_full_name: "Vikram Shetty",
+        email: "underwriter@nammasuraksha.test",
+        contact_phone: "+918040001234",
+        irdai_registration_number: "IRDAI-KA-2026-09",
+        password: "StrongPassword#123",
+      }),
+    });
+    expect(regInsRes.status).toBe(201);
+    const regInsJson = (await regInsRes.json()) as {
+      portal_role: string;
+      insurer: InsurerProfileDTO;
+    };
+    expect(regInsJson.portal_role).toBe("insurer");
+
+    // Insurer cannot sign into Patient Portal
+    const badInsLogin = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "underwriter@nammasuraksha.test",
+        password: "StrongPassword#123",
+        portal_role: "patient",
+      }),
+    });
+    expect(badInsLogin.status).toBe(403);
+
+    const insCookie = await loginCookie(srv.baseUrl, "underwriter@nammasuraksha.test", "insurer");
+    const docCookie = await loginCookie(srv.baseUrl, "doctor@nammaarogya.test", "doctor");
+    const patCookie = await loginCookie(srv.baseUrl, "patientF@nammaarogya.test", "patient");
+
+    // Patient blocked from insurer portal
+    const patInsTry = await fetch(`${srv.baseUrl}/api/v1/insurance/workspace`, {
+      headers: { cookie: patCookie },
+    });
+    expect(patInsTry.status).toBe(403);
+
+    // 2. Insurer creates a health insurance plan requiring zero active conditions
+    const planRes = await fetch(`${srv.baseUrl}/api/v1/insurance/plans`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: insCookie },
+      body: JSON.stringify({
+        plan_code: "AROGYA-SHIELD-5L",
+        plan_name: "Arogya Shield 5 Lakh Cover",
+        sum_insured_paise: 50_000_000,
+        base_annual_premium_paise: 950_000,
+        waiting_period_days: 30,
+        requires_zero_active_conditions: true,
+      }),
+    });
+    expect(planRes.status).toBe(201);
+    const plan = (await planRes.json()) as InsurancePlanDTO;
+
+    // 3. Patient checks insurance readiness -> NOT clear because fracture is still active
+    const readyBeforeRes = await fetch(`${srv.baseUrl}/api/v1/portal/insurance/readiness`, {
+      headers: { cookie: patCookie },
+    });
+    const readyBefore = (await readyBeforeRes.json()) as PatientInsuranceReadinessDTO;
+    expect(readyBefore.is_clear_for_standard_underwriting).toBe(false);
+    expect(readyBefore.unresolved_conditions).toHaveLength(1);
+
+    // 4. Patient initiates consented underwriting request -> awaiting doctor clearance
+    const uwReqRes = await fetch(`${srv.baseUrl}/api/v1/portal/insurance/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: patCookie },
+      body: JSON.stringify({
+        insurer_user_id: regInsJson.insurer.user_id,
+        plan_id: plan.id,
+        patient_consent_accepted: true,
+      }),
+    });
+    expect(uwReqRes.status).toBe(201);
+    const uwReq = (await uwReqRes.json()) as UnderwritingRequestDTO;
+    expect(uwReq.status).toBe("pending_doctor_clearance");
+
+    // 5. Doctor CANNOT issue 'cleared_no_active_conditions' while fracture remains unresolved
+    const premClrn = await fetch(
+      `${srv.baseUrl}/api/v1/clinics/${srv.clinicSlug}/doctor/patients/${pat.patient_id}/insurance-clearance`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          clearance_status: "cleared_no_active_conditions",
+          clinical_remarks: "Attempting premature clearance.",
+        }),
+      },
+    );
+    expect(premClrn.status).toBe(409);
+
+    // 6. Insurer CANNOT mark 'eligible' without doctor clearance certificate
+    const premDec = await fetch(`${srv.baseUrl}/api/v1/insurance/requests/${uwReq.id}/decision`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: insCookie },
+      body: JSON.stringify({
+        decision: "eligible",
+        underwriter_notes: "Trying to skip doctor verification",
+      }),
+    });
+    expect(premDec.status).toBe(409);
+
+    // 7. Doctor certifies fracture healed -> issues immutable Clearance Certificate -> request auto-advances
+    const resCond = await fetch(
+      `${srv.baseUrl}/api/v1/clinics/${srv.clinicSlug}/doctor/patients/${pat.patient_id}/history-entries/${fractureEntryId}/resolve`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          resolution_status: "healed",
+          clinical_verification_notes: "Follow-up X-ray confirms full bone union and normal range of motion.",
+        }),
+      },
+    );
+    expect(resCond.status).toBe(201);
+
+    const clrnRes = await fetch(
+      `${srv.baseUrl}/api/v1/clinics/${srv.clinicSlug}/doctor/patients/${pat.patient_id}/insurance-clearance`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          clearance_status: "cleared_no_active_conditions",
+          clinical_remarks: "All fractures fully healed; no active acute or chronic conditions.",
+          valid_days: 90,
+        }),
+      },
+    );
+    expect(clrnRes.status).toBe(201);
+    const cert = (await clrnRes.json()) as InsuranceClearanceCertificateDTO;
+    expect(cert.certificate_number).toMatch(/^CLRN-/);
+
+    // 8. Insurer sees clearance certificate -> approves 'eligible' -> purchase-ready quoted policy created
+    const wsRes = await fetch(`${srv.baseUrl}/api/v1/insurance/workspace`, {
+      headers: { cookie: insCookie },
+    });
+    const ws = (await wsRes.json()) as InsurerWorkspaceDTO;
+    expect(ws.underwriting_requests[0]!.status).toBe("pending_insurer_review");
+    expect(ws.underwriting_requests[0]!.certificate_number).toBe(cert.certificate_number);
+
+    const decRes = await fetch(`${srv.baseUrl}/api/v1/insurance/requests/${uwReq.id}/decision`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: insCookie },
+      body: JSON.stringify({
+        decision: "eligible",
+        underwriter_notes: "Verified zero active conditions per CLRN certificate.",
+        quoted_annual_premium_paise: 950_000,
+      }),
+    });
+    expect(decRes.status).toBe(200);
+
+    const readyAfterRes = await fetch(`${srv.baseUrl}/api/v1/portal/insurance/readiness`, {
+      headers: { cookie: patCookie },
+    });
+    const readyAfter = (await readyAfterRes.json()) as PatientInsuranceReadinessDTO;
+    expect(readyAfter.is_clear_for_standard_underwriting).toBe(true);
+    expect(readyAfter.policies).toHaveLength(1);
+    expect(readyAfter.policies[0]!.policy_number).toMatch(/^POL-/);
+    expect(readyAfter.policies[0]!.status).toBe("quoted");
+
+    // 9. Consent revocation removes request from insurer workspace immediately
+    const revRes = await fetch(
+      `${srv.baseUrl}/api/v1/portal/insurance/requests/${uwReq.id}/revoke`,
+      { method: "POST", headers: { cookie: patCookie } },
+    );
+    expect(revRes.status).toBe(200);
+    const wsAfterRev = (await (
+      await fetch(`${srv.baseUrl}/api/v1/insurance/workspace`, { headers: { cookie: insCookie } })
+    ).json()) as InsurerWorkspaceDTO;
+    expect(wsAfterRev.underwriting_requests).toHaveLength(0);
   });
 });
