@@ -9,6 +9,7 @@ import { ToastBanner } from "../components/ToastBanner";
 import { OwnerFinancialsPanel } from "../components/v3/OwnerFinancialsPanel";
 import { ApiProblemError, authApi, ownerApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { printBillingReceiptSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
@@ -33,13 +34,22 @@ type OwnerRoleFilter =
   | "lab_technician"
   | "clinic_owner";
 
+const OWNER_TABS: readonly OwnerTab[] = [
+  "roster",
+  "onboard_doctor",
+  "onboard_staff",
+  "add_facility",
+  "billing",
+  "financials",
+];
+
 export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<OwnerTab>("roster");
+  const [activeTab, setActiveTab] = useUrlTabState<OwnerTab>("roster", OWNER_TABS);
   const [roleFilter, setRoleFilter] = useState<OwnerRoleFilter>("all");
   const [rosterSearch, setRosterSearch] = useState("");
   const [copiedLicense, setCopiedLicense] = useState(false);

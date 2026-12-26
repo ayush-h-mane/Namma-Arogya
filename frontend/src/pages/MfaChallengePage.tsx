@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { BackButton } from "../components/BackButton";
 import { BrandMark } from "../components/BrandMark";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
@@ -74,7 +75,7 @@ export function MfaChallengePage() {
       return;
     }
     if (me.doctor_active_session) {
-      navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`, { replace: true });
+      navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`);
       return;
     }
     const activeMemberships = (me.doctor_memberships ?? []).filter(
@@ -84,10 +85,10 @@ export function MfaChallengePage() {
       const started = await doctorApi.startClinicSession({
         clinic_id: activeMemberships[0].clinic_id,
       });
-      navigate(`/c/${started.active_session.clinic_slug}/doctor`, { replace: true });
+      navigate(`/c/${started.active_session.clinic_slug}/doctor`);
       return;
     }
-    navigate("/doctor/select-clinic", { replace: true });
+    navigate("/doctor/select-clinic");
   }
 
   async function handleVerify(e: FormEvent) {
@@ -152,10 +153,15 @@ export function MfaChallengePage() {
   return (
     <main className="cs-auth-layout cs-doctor-theme">
       <section className="cs-card cs-auth-card" data-testid="doctor-mfa-card">
-        <div className="cs-brand-lockup" style={{ marginBottom: "0.75rem" }}>
-          <BrandMark />
-          <span className="cs-badge">{t("doctor.badge")} · AAL2</span>
-        </div>
+        <header className="cs-auth-header">
+          <div className="cs-brand-lockup">
+            <BrandMark />
+            <span className="cs-badge">{t("doctor.badge")} · AAL2</span>
+          </div>
+          <div className="cs-auth-header-actions">
+            <BackButton fallbackTo="/login?portal=doctor" />
+          </div>
+        </header>
         <h1>{hasVerifiedFactor ? t("auth.mfaTitle") : "Set up Authenticator App (2FA)"}</h1>
 
         {recoveryCodes ? (

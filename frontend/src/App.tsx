@@ -8,6 +8,7 @@ import { registerApiSecurityHook } from "./lib/apiClient";
 import { createNammaArogyaQueryClient } from "./lib/queryClient";
 import { queryKeys } from "./lib/queryKeys";
 import { createReconnectManager } from "./lib/reconnectManager";
+import { NavigationHistoryProvider } from "./lib/navigationHistory";
 import { createSecurityChannelController } from "./lib/securityChannel";
 import { LoginPage } from "./pages/LoginPage";
 
@@ -101,7 +102,8 @@ function AppRoutes() {
         controller={securityChannel}
         onReturnToSignIn={() => navigate("/login", { replace: true })}
       >
-        <Suspense fallback={<RouteLoadingFallback />}>
+        <NavigationHistoryProvider>
+          <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<PatientRegisterPage />} />
@@ -156,7 +158,8 @@ function AppRoutes() {
             />
             <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
-        </Suspense>
+          </Suspense>
+        </NavigationHistoryProvider>
       </SecurityGate>
     </QueryClientProvider>
   );

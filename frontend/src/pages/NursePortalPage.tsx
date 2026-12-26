@@ -10,6 +10,7 @@ import { VitalsCards } from "../components/VitalsCards";
 import { NurseV3Panel } from "../components/v3/NurseV3Panel";
 import { ApiProblemError, authApi, nurseApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -20,13 +21,15 @@ interface NursePortalPageProps {
 type NurseTab = "tasks" | "vitals" | "handovers";
 type NurseTaskFilter = "all" | "pending" | "urgent" | "completed";
 
+const NURSE_TABS: readonly NurseTab[] = ["tasks", "vitals", "handovers"];
+
 export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<NurseTab>("tasks");
+  const [activeTab, setActiveTab] = useUrlTabState<NurseTab>("tasks", NURSE_TABS);
   const [taskFilter, setTaskFilter] = useState<NurseTaskFilter>("all");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

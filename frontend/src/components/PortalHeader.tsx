@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { BackButton } from "./BackButton";
 import { BrandMark } from "./BrandMark";
 import { LanguageToggle } from "./LanguageToggle";
 
@@ -8,6 +9,8 @@ interface PortalHeaderProps {
   badgeLabel: string;
   subtitle?: string | null;
   extraActions?: ReactNode;
+  showBack?: boolean;
+  backFallback?: string;
   onSignOut: () => void;
   onSignOutAll?: () => void;
 }
@@ -16,6 +19,8 @@ export function PortalHeader({
   badgeLabel,
   subtitle,
   extraActions,
+  showBack = true,
+  backFallback = "/login",
   onSignOut,
   onSignOutAll,
 }: PortalHeaderProps) {
@@ -24,6 +29,7 @@ export function PortalHeader({
   return (
     <header className="cs-topbar">
       <div className="cs-topbar-brand">
+        {showBack && <BackButton fallbackTo={backFallback} />}
         <BrandMark />
         <div className="cs-topbar-title-group">
           <div className="cs-topbar-title-row">

@@ -11,6 +11,7 @@ import { PatientV3Panel } from "../components/v3/PatientV3Panel";
 import { ApiProblemError, authApi, portalApi, type BloodGroup } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import { useUrlTabState } from "../lib/navigationHistory";
 import {
   printBillingReceiptSheet,
   printHealthSummarySheet,
@@ -36,12 +37,26 @@ type PatientTab =
   | "profile"
   | "access";
 
+const PATIENT_TABS: readonly PatientTab[] = [
+  "summary",
+  "encounters",
+  "history",
+  "prescriptions",
+  "reports",
+  "appointments",
+  "bills",
+  "insurance",
+  "family",
+  "profile",
+  "access",
+];
+
 export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<PatientTab>("profile");
+  const [activeTab, setActiveTab] = useUrlTabState<PatientTab>("profile", PATIENT_TABS);
   const [rxSearch, setRxSearch] = useState("");
   const [fullName, setFullName] = useState("");
   const [contactNumber, setContactNumber] = useState("");

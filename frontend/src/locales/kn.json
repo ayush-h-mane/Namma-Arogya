@@ -233,5 +233,9 @@
     "switchClinicButton": "ಕ್ಲಿನಿಕ್ ಬದಲಾಯಿಸಿ",
     "healthStatus": "API ಸಿದ್ಧತೆ",
     "sessionVersion": "ಕ್ಲಿನಿಕ್ ಸೆಷನ್ ಆವೃತ್ತಿ"
+  },
+  "nav": {
+    "back": "ಹಿಂದೆ",
+    "backToPrevious": "ಹಿಂದಿನ ಪರದೆಗೆ ಹಿಂತಿರುಗಿ"
   }
 }

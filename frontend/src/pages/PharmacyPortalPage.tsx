@@ -16,6 +16,7 @@ import {
   type PharmacyPrescription,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -23,15 +24,22 @@ interface PharmacyPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
+type PharmacyTab = "lookup" | "history" | "inventory" | "substitutions" | "bills";
+const PHARMACY_TABS: readonly PharmacyTab[] = [
+  "lookup",
+  "history",
+  "inventory",
+  "substitutions",
+  "bills",
+];
+
 export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<
-    "lookup" | "history" | "inventory" | "substitutions" | "bills"
-  >("lookup");
+  const [activeTab, setActiveTab] = useUrlTabState<PharmacyTab>("lookup", PHARMACY_TABS);
   const [patientIdInput, setPatientIdInput] = useState("");
   const [lookupResult, setLookupResult] = useState<PharmacyPatientLookupResult | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);

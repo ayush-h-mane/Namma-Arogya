@@ -41,7 +41,7 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
       setConflict(null);
       setError(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
-      navigate(`/c/${res.active_session.clinic_slug}/doctor`, { replace: true });
+      navigate(`/c/${res.active_session.clinic_slug}/doctor`);
     },
     onError: (err) => {
       setInfo(null);
