@@ -1,84 +1,161 @@
 /*
- * Namma Arogya — Calm, Human-Crafted Clinical Design & Motion System
+ * Namma Arogya — Fresh Clinical Green, Orange & White Design System (+ Night Mode)
  *
  * Palette & motion philosophy:
- * - Warm linen paper canvas (#f6f4ee) instead of stark cold white/grey.
- * - Distinct muted role accents: sage-teal (Patient), slate-teal (Doctor),
- *   moss-olive (Clinic Owner), plum-slate (Nurse), warm ochre-bronze (Pharmacy).
- * - High contrast (WCAG AA/AAA), understated borders, zero loud gradients or neon.
- * - GPU-composited motion (transform + opacity only) honoring prefers-reduced-motion.
+ * - Clean daylight white & crisp botanical mint canvas paired with Emerald Green
+ *   primary accents (#15803d) and Vibrant Warm Orange secondary accents (#ea580c).
+ * - Night Mode ([data-theme="dark"]) uses a restful deep forest-slate canvas (#0a140f)
+ *   with illuminated emerald green & sunset orange highlights (WCAG AA contrast).
+ * - Zero purple/plum hues anywhere; GPU-composited motion honoring prefers-reduced-motion.
  */
 
 :root {
-  --na-bg: #f6f4ee;
-  --na-bg-glow: #efeadd;
+  --na-bg: #f6faf7;
+  --na-bg-glow: #fff4eb;
   --na-surface: #ffffff;
-  --na-surface-soft: #faf9f5;
+  --na-surface-soft: #f2f7f3;
   --na-surface-glass: rgba(255, 255, 255, 0.92);
-  --na-border: #e2dfd6;
-  --na-border-strong: #cbc6b8;
-  --na-text: #1f2925;
-  --na-text-secondary: #53605b;
-  --na-accent: #1e5c54;
-  --na-accent-hover: #174942;
-  --na-accent-soft: #ebf3f1;
-  --na-accent-border: #c4dbd6;
-  --na-doctor-accent: #234b5e;
-  --na-doctor-hover: #1a3a49;
-  --na-doctor-soft: #ecf2f5;
-  --na-doctor-border: #c5d5de;
-  --na-owner-accent: #465645;
-  --na-owner-hover: #374536;
-  --na-owner-soft: #eff3ee;
-  --na-owner-border: #cdd7cc;
-  --na-nurse-accent: #5b4656;
-  --na-nurse-hover: #483644;
-  --na-nurse-soft: #f4eff3;
-  --na-nurse-border: #daccd6;
-  --na-pharmacy-accent: #785836;
-  --na-pharmacy-hover: #604529;
-  --na-pharmacy-soft: #f7f1e9;
-  --na-pharmacy-border: #dfd0be;
-  --na-reception-accent: #3d4f6b;
-  --na-reception-hover: #2f3f57;
-  --na-reception-soft: #eef1f6;
-  --na-reception-border: #c7d0df;
-  --na-lab-accent: #2c5b63;
-  --na-lab-hover: #21464d;
-  --na-lab-soft: #ebf4f5;
-  --na-lab-border: #bed8dc;
-  --na-manager-accent: #3f4b63;
-  --na-manager-hover: #303a4e;
-  --na-manager-soft: #eef1f7;
-  --na-manager-border: #c8d0e0;
-  --na-platform-accent: #364e4d;
-  --na-platform-hover: #283b3a;
-  --na-platform-soft: #edf3f3;
-  --na-platform-border: #c3d4d3;
-  --na-insurance-accent: #6b434b;
-  --na-insurance-hover: #533239;
-  --na-insurance-soft: #f7eff1;
-  --na-insurance-border: #dec7cc;
-  --na-success: #216347;
-  --na-success-bg: #ecf6f1;
-  --na-success-border: #bfdcca;
-  --na-warn: #7c4f16;
-  --na-warn-bg: #fcf5e8;
-  --na-warn-border: #ead7b3;
-  --na-danger: #9c352b;
-  --na-danger-hover: #812b22;
-  --na-danger-bg: #fbf0ee;
-  --na-danger-border: #e8c6c1;
-  --na-shadow-sm: 0 1px 2px rgba(31, 41, 37, 0.045);
-  --na-shadow: 0 4px 16px rgba(31, 41, 37, 0.06), 0 1px 3px rgba(31, 41, 37, 0.04);
-  --na-shadow-hover: 0 8px 22px rgba(31, 41, 37, 0.085), 0 2px 6px rgba(31, 41, 37, 0.045);
-  --na-radius: 12px;
-  --na-radius-sm: 8px;
+  --na-border: #dce7df;
+  --na-border-strong: #bfd2c4;
+  --na-text: #102418;
+  --na-text-secondary: #486051;
+  --na-accent: #15803d;
+  --na-accent-hover: #166534;
+  --na-accent-soft: #ecfdf3;
+  --na-accent-border: #a7f3d0;
+  --na-orange: #ea580c;
+  --na-orange-hover: #c2410c;
+  --na-orange-soft: #fff3eb;
+  --na-orange-border: #fed7aa;
+  --na-doctor-accent: #166534;
+  --na-doctor-hover: #14532d;
+  --na-doctor-soft: #ecfdf5;
+  --na-doctor-border: #9ae6b4;
+  --na-owner-accent: #ea580c;
+  --na-owner-hover: #c2410c;
+  --na-owner-soft: #fff3eb;
+  --na-owner-border: #fed7aa;
+  --na-nurse-accent: #059669;
+  --na-nurse-hover: #047857;
+  --na-nurse-soft: #ecfdf5;
+  --na-nurse-border: #a7f3d0;
+  --na-pharmacy-accent: #d97706;
+  --na-pharmacy-hover: #b45309;
+  --na-pharmacy-soft: #fffbeb;
+  --na-pharmacy-border: #fde68a;
+  --na-reception-accent: #c2410c;
+  --na-reception-hover: #9a3412;
+  --na-reception-soft: #fff4ed;
+  --na-reception-border: #fed7aa;
+  --na-lab-accent: #0f766e;
+  --na-lab-hover: #115e59;
+  --na-lab-soft: #f0fdfa;
+  --na-lab-border: #99f6e4;
+  --na-manager-accent: #b45309;
+  --na-manager-hover: #92400e;
+  --na-manager-soft: #fff7ed;
+  --na-manager-border: #fed7aa;
+  --na-platform-accent: #14532d;
+  --na-platform-hover: #0f3f22;
+  --na-platform-soft: #f0fdf4;
+  --na-platform-border: #bbf7d0;
+  --na-insurance-accent: #ea580c;
+  --na-insurance-hover: #c2410c;
+  --na-insurance-soft: #fff5f0;
+  --na-insurance-border: #fdba74;
+  --na-success: #15803d;
+  --na-success-bg: #ecfdf3;
+  --na-success-border: #a7f3d0;
+  --na-warn: #c2410c;
+  --na-warn-bg: #fff5ed;
+  --na-warn-border: #fed7aa;
+  --na-danger: #b91c1c;
+  --na-danger-hover: #991b1b;
+  --na-danger-bg: #fef2f2;
+  --na-danger-border: #fecaca;
+  --na-skeleton-base: #e7f0ea;
+  --na-skeleton-hi: #f6faf7;
+  --na-shadow-sm: 0 1px 2px rgba(16, 36, 24, 0.05);
+  --na-shadow: 0 4px 18px rgba(16, 36, 24, 0.07), 0 1px 3px rgba(16, 36, 24, 0.04);
+  --na-shadow-hover: 0 10px 26px rgba(21, 128, 61, 0.12), 0 2px 6px rgba(234, 88, 12, 0.06);
+  --na-radius: 14px;
+  --na-radius-sm: 9px;
   --na-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --na-ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
-  --na-dur-fast: 140ms;
+  --na-dur-fast: 150ms;
   --na-dur-base: 240ms;
-  --na-dur-slow: 360ms;
+  --na-dur-slow: 380ms;
+}
+
+[data-theme="dark"] {
+  --na-bg: #0a140f;
+  --na-bg-glow: #1b130c;
+  --na-surface: #112018;
+  --na-surface-soft: #172a20;
+  --na-surface-glass: rgba(17, 32, 24, 0.9);
+  --na-border: #233b2e;
+  --na-border-strong: #315240;
+  --na-text: #eef6f0;
+  --na-text-secondary: #9fb7a7;
+  --na-accent: #16a34a;
+  --na-accent-hover: #15803d;
+  --na-accent-soft: rgba(34, 197, 94, 0.14);
+  --na-accent-border: rgba(74, 222, 128, 0.32);
+  --na-orange: #f97316;
+  --na-orange-hover: #ea580c;
+  --na-orange-soft: rgba(251, 146, 60, 0.15);
+  --na-orange-border: rgba(251, 146, 60, 0.34);
+  --na-doctor-accent: #16a34a;
+  --na-doctor-hover: #15803d;
+  --na-doctor-soft: rgba(34, 197, 94, 0.14);
+  --na-doctor-border: rgba(74, 222, 128, 0.32);
+  --na-owner-accent: #ea580c;
+  --na-owner-hover: #c2410c;
+  --na-owner-soft: rgba(249, 115, 22, 0.15);
+  --na-owner-border: rgba(251, 146, 60, 0.35);
+  --na-nurse-accent: #059669;
+  --na-nurse-hover: #047857;
+  --na-nurse-soft: rgba(16, 185, 129, 0.14);
+  --na-nurse-border: rgba(52, 211, 153, 0.32);
+  --na-pharmacy-accent: #d97706;
+  --na-pharmacy-hover: #b45309;
+  --na-pharmacy-soft: rgba(245, 158, 11, 0.15);
+  --na-pharmacy-border: rgba(251, 191, 36, 0.34);
+  --na-reception-accent: #ea580c;
+  --na-reception-hover: #c2410c;
+  --na-reception-soft: rgba(249, 115, 22, 0.15);
+  --na-reception-border: rgba(251, 146, 60, 0.34);
+  --na-lab-accent: #0d9488;
+  --na-lab-hover: #0f766e;
+  --na-lab-soft: rgba(20, 184, 166, 0.14);
+  --na-lab-border: rgba(45, 212, 191, 0.32);
+  --na-manager-accent: #c2410c;
+  --na-manager-hover: #9a3412;
+  --na-manager-soft: rgba(249, 115, 22, 0.15);
+  --na-manager-border: rgba(251, 146, 60, 0.34);
+  --na-platform-accent: #15803d;
+  --na-platform-hover: #166534;
+  --na-platform-soft: rgba(34, 197, 94, 0.14);
+  --na-platform-border: rgba(74, 222, 128, 0.32);
+  --na-insurance-accent: #ea580c;
+  --na-insurance-hover: #c2410c;
+  --na-insurance-soft: rgba(249, 115, 22, 0.15);
+  --na-insurance-border: rgba(251, 146, 60, 0.35);
+  --na-success: #4ade80;
+  --na-success-bg: rgba(34, 197, 94, 0.14);
+  --na-success-border: rgba(74, 222, 128, 0.35);
+  --na-warn: #fb923c;
+  --na-warn-bg: rgba(249, 115, 22, 0.15);
+  --na-warn-border: rgba(251, 146, 60, 0.36);
+  --na-danger: #f87171;
+  --na-danger-hover: #dc2626;
+  --na-danger-bg: rgba(239, 68, 68, 0.14);
+  --na-danger-border: rgba(248, 113, 113, 0.34);
+  --na-skeleton-base: #1a2d22;
+  --na-skeleton-hi: #253f30;
+  --na-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --na-shadow: 0 6px 22px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.25);
+  --na-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(34, 197, 94, 0.16);
 }
 
 .cs-doctor-theme {
@@ -214,6 +291,17 @@
   }
 }
 
+@keyframes naSelectPop {
+  from {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -299,7 +387,11 @@ a {
   width: 100%;
   max-width: 480px;
   box-shadow: var(--na-shadow);
-  border-top: 3px solid var(--na-accent);
+  border-top: 3px solid transparent;
+  background-image: linear-gradient(var(--na-surface), var(--na-surface)),
+    linear-gradient(90deg, var(--na-accent) 0%, var(--na-orange) 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
   animation: naFadeUp var(--na-dur-slow) var(--na-ease-out) both;
 }
 
@@ -915,6 +1007,13 @@ select:focus {
   display: flex;
   flex-direction: column;
   border-top: 3px solid var(--na-accent);
+  background: radial-gradient(
+      680px 260px at 95% 0%,
+      var(--na-orange-soft) 0%,
+      transparent 70%
+    ),
+    var(--na-bg);
+  transition: background-color var(--na-dur-base) var(--na-ease-smooth);
 }
 
 .cs-topbar {
@@ -971,7 +1070,7 @@ select:focus {
 
 .cs-main {
   width: 100%;
-  max-width: 980px;
+  max-width: 1180px;
   margin: 1.5rem auto 2.75rem;
   padding: 0 1.25rem;
   display: grid;
@@ -1788,7 +1887,7 @@ button.cs-kpi-card:hover {
 
 .cs-skeleton-body {
   width: 100%;
-  max-width: 980px;
+  max-width: 1180px;
   margin: 1.5rem auto;
   padding: 0 1.25rem;
   display: grid;
@@ -1807,7 +1906,12 @@ button.cs-kpi-card:hover {
 
 .cs-skeleton-block {
   border-radius: 6px;
-  background: linear-gradient(90deg, #ece8de 25%, #f7f5ef 50%, #ece8de 75%);
+  background: linear-gradient(
+    90deg,
+    var(--na-skeleton-base) 25%,
+    var(--na-skeleton-hi) 50%,
+    var(--na-skeleton-base) 75%
+  );
   background-size: 200% 100%;
   animation: naShimmer 1.5s ease-in-out infinite;
 }
@@ -1949,6 +2053,414 @@ html {
 
   .cs-btn {
     min-height: 42px;
+  }
+}
+
+/* ---------- Night Mode Toggle, Selection Bars & Collapsible Sidebars ---------- */
+
+.cs-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.65rem 0.28rem 0.32rem;
+  border-radius: 999px;
+  border: 1px solid var(--na-border-strong);
+  background: var(--na-surface-soft);
+  color: var(--na-text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--na-dur-fast) ease,
+    border-color var(--na-dur-fast) ease,
+    transform var(--na-dur-fast) var(--na-ease-out);
+}
+
+.cs-theme-toggle:hover {
+  border-color: var(--na-orange);
+  background: var(--na-surface);
+}
+
+.cs-theme-toggle:active {
+  transform: scale(0.97);
+}
+
+.cs-theme-toggle-track {
+  position: relative;
+  width: 44px;
+  height: 22px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--na-orange-soft), var(--na-accent-soft));
+  border: 1px solid var(--na-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.cs-theme-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+.cs-theme-sun {
+  color: var(--na-orange);
+}
+
+.cs-theme-moon {
+  color: var(--na-accent);
+}
+
+.cs-theme-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--na-orange);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform var(--na-dur-base) var(--na-ease-out),
+    background-color var(--na-dur-fast) ease;
+}
+
+.cs-theme-toggle-dark .cs-theme-toggle-thumb {
+  transform: translateX(22px);
+  background: var(--na-accent);
+}
+
+.cs-theme-toggle-text {
+  min-width: 2.3rem;
+  text-align: left;
+}
+
+/* ---------- Animated Selection Bars ---------- */
+
+.cs-selection-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.28rem;
+  border-radius: 12px;
+  background: var(--na-surface-soft);
+  border: 1px solid var(--na-border);
+  flex-wrap: wrap;
+}
+
+.cs-selection-bar-orange {
+  border-color: var(--na-orange-border);
+  background: var(--na-orange-soft);
+}
+
+.cs-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.85rem;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--na-text-secondary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--na-dur-fast) ease,
+    color var(--na-dur-fast) ease,
+    border-color var(--na-dur-fast) ease,
+    transform var(--na-dur-fast) var(--na-ease-out),
+    box-shadow var(--na-dur-fast) ease;
+}
+
+.cs-selection-pill:hover:not(.cs-selection-pill-active) {
+  background: var(--na-surface);
+  color: var(--na-text);
+  transform: translateY(-1px);
+}
+
+.cs-selection-pill-active {
+  background: var(--na-accent);
+  color: #ffffff;
+  border-color: var(--na-accent);
+  box-shadow: 0 2px 8px rgba(21, 128, 61, 0.24);
+  animation: naSelectPop var(--na-dur-fast) var(--na-ease-out) both;
+}
+
+.cs-selection-bar-orange .cs-selection-pill-active {
+  background: var(--na-orange);
+  border-color: var(--na-orange);
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.25);
+}
+
+.cs-selection-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--na-orange-soft);
+  color: var(--na-orange);
+  border: 1px solid var(--na-orange-border);
+}
+
+.cs-selection-pill-active .cs-selection-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* ---------- Collapsible Portal Sidebar & Workspace Grid ---------- */
+
+.cs-workspace-grid {
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  transition: grid-template-columns var(--na-dur-base) var(--na-ease-out);
+}
+
+.cs-workspace-grid-collapsed {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+
+.cs-sidebar {
+  position: sticky;
+  top: 4.9rem;
+  background: var(--na-surface);
+  border: 1px solid var(--na-border);
+  border-top: 3px solid var(--na-orange);
+  border-radius: var(--na-radius);
+  padding: 0.8rem;
+  box-shadow: var(--na-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  transition: width var(--na-dur-base) var(--na-ease-out),
+    padding var(--na-dur-base) var(--na-ease-out),
+    background-color var(--na-dur-base) ease;
+}
+
+.cs-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.15rem 0.25rem 0.45rem;
+  border-bottom: 1px solid var(--na-border);
+}
+
+.cs-sidebar-collapsed .cs-sidebar-head {
+  justify-content: center;
+}
+
+.cs-sidebar-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--na-orange);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-sidebar-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.cs-sidebar-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--na-border);
+  background: var(--na-surface-soft);
+  color: var(--na-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--na-dur-fast) ease,
+    color var(--na-dur-fast) ease,
+    background-color var(--na-dur-fast) ease;
+}
+
+.cs-sidebar-toggle:hover {
+  border-color: var(--na-accent);
+  color: var(--na-accent);
+  background: var(--na-accent-soft);
+}
+
+.cs-sidebar-mobile-btn {
+  display: none;
+}
+
+.cs-sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.cs-sidebar-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.62rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--na-text-secondary);
+  font-family: inherit;
+  font-size: 0.87rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--na-dur-fast) ease,
+    color var(--na-dur-fast) ease,
+    border-color var(--na-dur-fast) ease,
+    transform var(--na-dur-fast) var(--na-ease-out);
+}
+
+.cs-sidebar-item:hover:not(.cs-sidebar-item-active) {
+  background: var(--na-surface-soft);
+  color: var(--na-text);
+  transform: translateX(2px);
+}
+
+.cs-sidebar-item-active {
+  background: linear-gradient(90deg, var(--na-accent-soft) 0%, var(--na-orange-soft) 100%);
+  border-color: var(--na-accent-border);
+  color: var(--na-accent);
+  font-weight: 700;
+  box-shadow: var(--na-shadow-sm);
+}
+
+.cs-sidebar-item-active::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--na-accent), var(--na-orange));
+}
+
+.cs-sidebar-item-orange.cs-sidebar-item-active {
+  color: var(--na-orange);
+  border-color: var(--na-orange-border);
+}
+
+.cs-sidebar-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+}
+
+.cs-sidebar-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.cs-sidebar-item-badge {
+  flex-shrink: 0;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--na-orange-soft);
+  color: var(--na-orange);
+  border: 1px solid var(--na-orange-border);
+}
+
+.cs-sidebar-item-active .cs-sidebar-item-badge {
+  background: var(--na-orange);
+  color: #ffffff;
+  border-color: var(--na-orange);
+}
+
+.cs-sidebar-collapsed .cs-sidebar-item {
+  justify-content: center;
+  padding: 0.62rem 0.45rem;
+}
+
+.cs-sidebar-collapsed .cs-sidebar-item-label,
+.cs-sidebar-collapsed .cs-sidebar-item-badge {
+  display: none;
+}
+
+.cs-sidebar-footer {
+  margin-top: 0.25rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--na-border);
+  font-size: 0.76rem;
+  color: var(--na-text-secondary);
+}
+
+.cs-workspace-content {
+  min-width: 0;
+  display: grid;
+  gap: 1.15rem;
+}
+
+@media (max-width: 960px) {
+  .cs-workspace-grid,
+  .cs-workspace-grid-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.9rem;
+  }
+
+  .cs-sidebar {
+    position: static;
+  }
+
+  .cs-sidebar-collapse-btn {
+    display: none;
+  }
+
+  .cs-sidebar-mobile-btn {
+    display: inline-flex;
+  }
+
+  .cs-sidebar-nav {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+    scrollbar-width: thin;
+  }
+
+  .cs-sidebar-mobile-open .cs-sidebar-nav {
+    flex-direction: column;
+    overflow-x: visible;
+  }
+
+  .cs-sidebar-item {
+    width: auto;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .cs-sidebar-mobile-open .cs-sidebar-item {
+    width: 100%;
+    white-space: normal;
+  }
+
+  .cs-sidebar-collapsed .cs-sidebar-item-label,
+  .cs-sidebar-collapsed .cs-sidebar-item-badge {
+    display: inline-flex;
   }
 }
 

@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
 import { DoctorInsurancePanel } from "../components/v3/DoctorInsurancePanel";
@@ -785,65 +786,50 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   </div>
                 )}
 
-                <div className="cs-tabs" style={{ marginTop: "1rem" }}>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "timeline" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("timeline")}
+                <div style={{ marginTop: "1rem" }}>
+                  <PortalWorkspace
+                    navLabel="Doctor Chart Sections"
+                    sidebarTitle="Clinical Chart"
+                    activeId={activeTab}
+                    onSelect={setActiveTab}
+                    items={[
+                      {
+                        id: "timeline",
+                        label: "Longitudinal Timeline",
+                        badge: record?.encounters.length ?? 0,
+                      },
+                      {
+                        id: "encounter",
+                        label: "+ New Encounter & Analysis",
+                        accent: "orange",
+                      },
+                      {
+                        id: "history",
+                        label: "History & Surgeries",
+                        badge:
+                          (record?.history_entries.length ?? 0) +
+                          (record?.surgeries.length ?? 0),
+                      },
+                      {
+                        id: "reports",
+                        label: "Reports",
+                        badge: record?.reports.length ?? 0,
+                      },
+                      {
+                        id: "appointments",
+                        label: "Appointments",
+                        badge: record?.appointments.length ?? 0,
+                        accent: "orange",
+                      },
+                      { id: "nursing", label: "Vitals & Nurse Tasks" },
+                      {
+                        id: "insurance",
+                        label: "Insurance Clearance",
+                        accent: "orange",
+                      },
+                      { id: "v3ops", label: "Clinical Ops & Templates" },
+                    ]}
                   >
-                    Longitudinal Timeline ({record?.encounters.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "encounter" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("encounter")}
-                  >
-                    + New Encounter &amp; Analysis
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("history")}
-                  >
-                    History &amp; Surgeries (
-                    {(record?.history_entries.length ?? 0) + (record?.surgeries.length ?? 0)})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "reports" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("reports")}
-                  >
-                    Reports ({record?.reports.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "appointments" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("appointments")}
-                  >
-                    Appointments ({record?.appointments.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "nursing" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("nursing")}
-                  >
-                    Vitals &amp; Nurse Tasks
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "insurance" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("insurance")}
-                  >
-                    Insurance Clearance
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "v3ops" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("v3ops")}
-                  >
-                    Clinical Ops &amp; Templates
-                  </button>
-                </div>
 
                 {longitudinalQuery.isLoading ? (
                   <InlineSkeleton rows={4} label="Loading audited longitudinal record..." />
@@ -1862,6 +1848,8 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     </div>
                   </>
                 ) : null}
+                  </PortalWorkspace>
+                </div>
               </section>
             )}
           </>

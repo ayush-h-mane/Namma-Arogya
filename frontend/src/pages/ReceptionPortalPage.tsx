@@ -6,7 +6,9 @@ import { useNavigate } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { PaginationControls } from "../components/PaginationControls";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { PortalSkeleton } from "../components/PortalSkeleton";
+import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import {
   ApiProblemError,
@@ -488,29 +490,25 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
           </div>
         </section>
 
-        <nav className="cs-tabs" aria-label="Reception Portal sections">
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "queue" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("queue")}
-          >
-            Live Clinic Queue &amp; Check-In ({queue.length})
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "desk" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("desk")}
-          >
-            + Walk-In &amp; Front-Desk Booking
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "billing" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("billing")}
-          >
-            Billing &amp; Receipts
-          </button>
-        </nav>
+        <PortalWorkspace
+          navLabel="Reception Portal sections"
+          sidebarTitle="Front Desk"
+          activeId={activeTab}
+          onSelect={setActiveTab}
+          items={[
+            {
+              id: "queue",
+              label: "Live Clinic Queue & Check-In",
+              badge: queue.length,
+            },
+            {
+              id: "desk",
+              label: "+ Walk-In & Front-Desk Booking",
+              accent: "orange",
+            },
+            { id: "billing", label: "Billing & Receipts", accent: "orange" },
+          ]}
+        >
 
         {actionMsg && (
           <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
@@ -528,26 +526,19 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
             </p>
 
             <div className="cs-filter-bar">
-              <div className="cs-filter-chips" role="group" aria-label="Filter queue by status">
-                {(
-                  [
-                    ["all", `All (${queue.length})`],
-                    ["checked_in", `Checked In (${checkedInCount})`],
-                    ["scheduled", `Scheduled (${scheduledCount})`],
-                    ["completed", `Completed (${completedCount})`],
-                    ["inactive", `Cancelled / No-Show (${inactiveCount})`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`cs-chip ${statusFilter === key ? "cs-chip-active" : ""}`}
-                    onClick={() => setStatusFilter(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <SelectionBar
+                variant="orange"
+                ariaLabel="Filter queue by status"
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[
+                  { id: "all", label: "All", badge: queue.length },
+                  { id: "checked_in", label: "Checked In", badge: checkedInCount },
+                  { id: "scheduled", label: "Scheduled", badge: scheduledCount },
+                  { id: "completed", label: "Completed", badge: completedCount },
+                  { id: "inactive", label: "Cancelled / No-Show", badge: inactiveCount },
+                ]}
+              />
 
               <div className="cs-inline-form">
                 <select
@@ -1245,6 +1236,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
             )}
           </section>
         )}
+        </PortalWorkspace>
       </main>
     </div>
   );

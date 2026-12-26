@@ -5,6 +5,8 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
+import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
 import { NurseV3Panel } from "../components/v3/NurseV3Panel";
@@ -282,54 +284,48 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
               <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
             )}
 
-            <nav className="cs-tabs" aria-label="Nurse Portal Sections">
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "tasks" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("tasks")}
-              >
-                Assigned Care Tasks ({workspaceQuery.data.tasks.length})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "vitals" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("vitals")}
-              >
-                Record Vitals &amp; Observations ({workspaceQuery.data.recent_vitals.length})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "handovers" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("handovers")}
-              >
-                Handovers &amp; Escalations
-              </button>
-            </nav>
+            <PortalWorkspace
+              navLabel="Nurse Portal Sections"
+              sidebarTitle="Nursing Desk"
+              activeId={activeTab}
+              onSelect={setActiveTab}
+              items={[
+                {
+                  id: "tasks",
+                  label: "Assigned Care Tasks",
+                  badge: workspaceQuery.data.tasks.length,
+                },
+                {
+                  id: "vitals",
+                  label: "Record Vitals & Observations",
+                  badge: workspaceQuery.data.recent_vitals.length,
+                  accent: "orange",
+                },
+                { id: "handovers", label: "Handovers & Escalations" },
+              ]}
+            >
 
             {activeTab === "tasks" && (
               <section key="nurse-tasks" className="cs-card cs-tab-panel" data-testid="nurse-task-queue">
                 <h2>Doctor-Assigned Care Task Queue</h2>
                 {allTasks.length > 0 && (
                   <div className="cs-filter-bar">
-                    <div className="cs-filter-chips" role="group" aria-label="Filter care tasks">
-                      {(
-                        [
-                          ["all", `All (${allTasks.length})`],
-                          ["pending", `Open (${pendingCount + inProgressCount})`],
-                          ["urgent", "Urgent"],
-                          ["completed", `Completed (${completedCount})`],
-                        ] as const
-                      ).map(([key, label]) => (
-                        <button
-                          key={key}
-                          type="button"
-                          className={`cs-chip ${taskFilter === key ? "cs-chip-active" : ""}`}
-                          onClick={() => setTaskFilter(key)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
+                    <SelectionBar
+                      variant="green"
+                      ariaLabel="Filter care tasks"
+                      value={taskFilter}
+                      onChange={setTaskFilter}
+                      options={[
+                        { id: "all", label: "All", badge: allTasks.length },
+                        {
+                          id: "pending",
+                          label: "Open",
+                          badge: pendingCount + inProgressCount,
+                        },
+                        { id: "urgent", label: "Urgent" },
+                        { id: "completed", label: "Completed", badge: completedCount },
+                      ]}
+                    />
                   </div>
                 )}
                 {filteredTasks.length === 0 ? (
@@ -596,6 +592,7 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                 }))}
               />
             )}
+            </PortalWorkspace>
           </>
         ) : null}
 

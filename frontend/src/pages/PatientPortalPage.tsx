@@ -7,6 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PatientIdQrCard } from "../components/PatientIdQrCard";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { PatientInsurancePanel } from "../components/v3/PatientInsurancePanel";
 import { PatientV3Panel } from "../components/v3/PatientV3Panel";
 import { ApiProblemError, authApi, portalApi, type BloodGroup } from "../lib/apiClient";
@@ -419,87 +420,54 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </>
             )}
 
-            {/* Patient Portal Navigation Tabs */}
-            <nav className="cs-tabs" aria-label="Patient Portal Sections">
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "profile" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("profile")}
-              >
-                Profile
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "summary" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("summary")}
-              >
-                Summary
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "encounters" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("encounters")}
-              >
-                Examinations &amp; Visits ({records?.encounters.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("history")}
-              >
-                Medical, Dental &amp; Surgeries (
-                {(records?.history_entries.length ?? 0) + (records?.surgeries.length ?? 0)})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "prescriptions" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("prescriptions")}
-              >
-                Prescriptions ({records?.prescriptions.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "reports" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("reports")}
-              >
-                Reports ({records?.reports?.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "appointments" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("appointments")}
-              >
-                Appointments ({records?.appointments.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "bills" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("bills")}
-              >
-                Bills &amp; Receipts ({billsQuery.data?.items.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "insurance" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("insurance")}
-              >
-                Health Insurance
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "family" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("family")}
-              >
-                Family &amp; Consent
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "access" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("access")}
-              >
-                Who Viewed My Record
-              </button>
-            </nav>
+            {/* Patient Portal Collapsible Sidebar Workspace */}
+            <PortalWorkspace
+              navLabel="Patient Portal Sections"
+              sidebarTitle="Health Record"
+              activeId={activeTab}
+              onSelect={setActiveTab}
+              items={[
+                { id: "profile", label: "Profile" },
+                { id: "summary", label: "Summary" },
+                {
+                  id: "encounters",
+                  label: "Examinations & Visits",
+                  badge: records?.encounters.length ?? 0,
+                },
+                {
+                  id: "history",
+                  label: "Medical, Dental & Surgeries",
+                  badge:
+                    (records?.history_entries.length ?? 0) +
+                    (records?.surgeries.length ?? 0),
+                },
+                {
+                  id: "prescriptions",
+                  label: "Prescriptions",
+                  badge: records?.prescriptions.length ?? 0,
+                  accent: "orange",
+                },
+                {
+                  id: "reports",
+                  label: "Reports",
+                  badge: records?.reports?.length ?? 0,
+                },
+                {
+                  id: "appointments",
+                  label: "Appointments",
+                  badge: records?.appointments.length ?? 0,
+                  accent: "orange",
+                },
+                {
+                  id: "bills",
+                  label: "Bills & Receipts",
+                  badge: billsQuery.data?.items.length ?? 0,
+                },
+                { id: "insurance", label: "Health Insurance", accent: "orange" },
+                { id: "family", label: "Family & Consent" },
+                { id: "access", label: "Who Viewed My Record" },
+              ]}
+            >
 
             <div key={activeTab} className="cs-tab-panel">
             {activeTab === "profile" && (
@@ -1183,6 +1151,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </section>
             )}
             </div>
+            </PortalWorkspace>
 
             <section className="cs-card" data-testid="clinical-readonly-notice">
               <span className="cs-badge cs-badge-warn">Read-Only Policy</span>

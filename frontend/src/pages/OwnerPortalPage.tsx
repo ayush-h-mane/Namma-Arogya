@@ -7,6 +7,8 @@ import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PaginationControls } from "../components/PaginationControls";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
+import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import { OwnerFinancialsPanel } from "../components/v3/OwnerFinancialsPanel";
 import { ApiProblemError, authApi, ownerApi } from "../lib/apiClient";
@@ -412,50 +414,31 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
               <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
             )}
 
-            <nav className="cs-tabs" aria-label="Facility Administration Sections">
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "roster" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("roster")}
-              >
-                Doctors &amp; Staff Roster ({rosterQuery.data?.items.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "onboard_doctor" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("onboard_doctor")}
-              >
-                + Onboard Verified Doctor
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "onboard_staff" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("onboard_staff")}
-              >
-                + Onboard Nurse / Pharmacist / Staff
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "add_facility" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("add_facility")}
-              >
-                + Register Another Branch
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "billing" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("billing")}
-              >
-                Billing &amp; Revenue
-              </button>
-              <button
-                type="button"
-                className={`cs-tab-btn ${activeTab === "financials" ? "cs-tab-btn-active" : ""}`}
-                onClick={() => setActiveTab("financials")}
-              >
-                P&amp;L &amp; Payroll
-              </button>
-            </nav>
+            <PortalWorkspace
+              navLabel="Facility Administration Sections"
+              sidebarTitle="Facility Admin"
+              activeId={activeTab}
+              onSelect={setActiveTab}
+              items={[
+                {
+                  id: "roster",
+                  label: "Doctors & Staff Roster",
+                  badge: rosterQuery.data?.items.length ?? 0,
+                },
+                {
+                  id: "onboard_doctor",
+                  label: "+ Onboard Verified Doctor",
+                  accent: "orange",
+                },
+                {
+                  id: "onboard_staff",
+                  label: "+ Onboard Nurse / Pharmacist / Staff",
+                },
+                { id: "add_facility", label: "+ Register Another Branch" },
+                { id: "billing", label: "Billing & Revenue", accent: "orange" },
+                { id: "financials", label: "P&L & Payroll", accent: "orange" },
+              ]}
+            >
 
             <div key={activeTab} className="cs-tab-panel">
             {activeTab === "roster" && activeFacility && (
@@ -470,31 +453,24 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 ) : (
                   <>
                     <div className="cs-filter-bar">
-                      <div className="cs-filter-chips" role="group" aria-label="Filter roster by role">
-                        {(
-                          [
-                            ["all", `All (${rosterItems.length})`],
-                            ["doctor", "Doctors"],
-                            ["nurse", "Nurses"],
-                            ["pharmacist", "Pharmacists"],
-                            ["receptionist", "Receptionists"],
-                            ["lab_technician", "Lab Techs"],
-                            ["clinic_owner", "Owners"],
-                          ] as const
-                        ).map(([roleKey, label]) => (
-                          <button
-                            key={roleKey}
-                            type="button"
-                            className={`cs-chip ${roleFilter === roleKey ? "cs-chip-active" : ""}`}
-                            onClick={() => {
-                              setRoleFilter(roleKey);
-                              setRosterPage(1);
-                            }}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
+                      <SelectionBar
+                        variant="orange"
+                        ariaLabel="Filter roster by role"
+                        value={roleFilter}
+                        onChange={(roleKey) => {
+                          setRoleFilter(roleKey);
+                          setRosterPage(1);
+                        }}
+                        options={[
+                          { id: "all", label: "All", badge: rosterItems.length },
+                          { id: "doctor", label: "Doctors" },
+                          { id: "nurse", label: "Nurses" },
+                          { id: "pharmacist", label: "Pharmacists" },
+                          { id: "receptionist", label: "Receptionists" },
+                          { id: "lab_technician", label: "Lab Techs" },
+                          { id: "clinic_owner", label: "Owners" },
+                        ]}
+                      />
                       <input
                         type="search"
                         className="cs-search-input"
@@ -956,6 +932,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
               />
             )}
             </div>
+            </PortalWorkspace>
           </>
         ) : null}
 

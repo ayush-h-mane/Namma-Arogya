@@ -10,6 +10,7 @@ import { queryKeys } from "./lib/queryKeys";
 import { createReconnectManager } from "./lib/reconnectManager";
 import { NavigationHistoryProvider } from "./lib/navigationHistory";
 import { createSecurityChannelController } from "./lib/securityChannel";
+import { ThemeProvider } from "./lib/theme";
 import { LoginPage } from "./pages/LoginPage";
 
 // Route-based code splitting (Track B): keeps initial role-chooser/login bundle lean & mobile-fast
@@ -170,8 +171,10 @@ function AppRoutes() {
 
 export function App() {
   return (
-    <BrowserRouter>
-      <AppRoutes />
-    </BrowserRouter>
+    <ThemeProvider>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </ThemeProvider>
   );
 }

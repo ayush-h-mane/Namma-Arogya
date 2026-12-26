@@ -5,6 +5,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
+import { SelectionBar } from "../components/SelectionBar";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 
@@ -153,6 +155,9 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [portalGroupFilter, setPortalGroupFilter] = useState<
+    "all" | "primary" | "care_team" | "governance"
+  >("all");
 
   useEffect(() => {
     setError(null);
@@ -346,7 +351,10 @@ export function LoginPage() {
               </p>
             </div>
           </div>
-          <LanguageToggle />
+          <div className="cs-auth-header-actions">
+            <ThemeToggle />
+            <LanguageToggle />
+          </div>
         </header>
 
         {selectedPortal === null ? (
@@ -358,8 +366,26 @@ export function LoginPage() {
               </p>
             </div>
 
-            <p className="cs-role-section-label">{t("auth.sectionPrimaryPortals")}</p>
-            <div className="cs-role-grid-primary">
+            <div style={{ marginBottom: "1.1rem" }}>
+              <SelectionBar
+                testId="login-portal-filter"
+                variant="orange"
+                ariaLabel={t("auth.choosePortalTitle")}
+                value={portalGroupFilter}
+                onChange={setPortalGroupFilter}
+                options={[
+                  { id: "all", label: t("auth.filterAllPortals"), badge: 10 },
+                  { id: "primary", label: t("auth.filterPrimary"), badge: 2 },
+                  { id: "care_team", label: t("auth.filterCareTeam"), badge: 6 },
+                  { id: "governance", label: t("auth.filterGovernance"), badge: 2 },
+                ]}
+              />
+            </div>
+
+            {(portalGroupFilter === "all" || portalGroupFilter === "primary") && (
+              <>
+                <p className="cs-role-section-label">{t("auth.sectionPrimaryPortals")}</p>
+                <div className="cs-role-grid-primary">
               <button
                 type="button"
                 className="cs-role-card cs-stagger-1"
@@ -394,7 +420,11 @@ export function LoginPage() {
                 </span>
               </button>
             </div>
+              </>
+            )}
 
+            {(portalGroupFilter === "all" || portalGroupFilter === "care_team") && (
+              <>
             <p className="cs-role-section-label cs-role-section-label-spaced">
               {t("auth.sectionCareTeamPortals")}
             </p>
@@ -501,7 +531,11 @@ export function LoginPage() {
                 </span>
               </button>
             </div>
+              </>
+            )}
 
+            {(portalGroupFilter === "all" || portalGroupFilter === "governance") && (
+              <>
             <p className="cs-role-section-label cs-role-section-label-spaced">
               {t("auth.sectionGovernancePortals")}
             </p>
@@ -540,6 +574,8 @@ export function LoginPage() {
                 </span>
               </button>
             </div>
+              </>
+            )}
 
             <div className="cs-trust-strip" aria-label="Privacy guarantees">
               <span className="cs-trust-item">

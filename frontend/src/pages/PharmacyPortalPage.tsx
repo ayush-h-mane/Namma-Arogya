@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { PharmacyV3Panel } from "../components/v3/PharmacyV3Panel";
@@ -231,43 +232,24 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
           </div>
         </section>
 
-        <nav className="cs-tabs" aria-label="Pharmacy Portal sections">
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "lookup" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("lookup")}
-          >
-            Verify &amp; Dispense Prescriptions
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("history")}
-          >
-            Recent Dispense Log ({ws.recent_dispenses.length})
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "inventory" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("inventory")}
-          >
-            Inventory &amp; Expiry
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "substitutions" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("substitutions")}
-          >
-            Substitutions
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "bills" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("bills")}
-          >
-            GST Pharmacy Bills
-          </button>
-        </nav>
+        <PortalWorkspace
+          navLabel="Pharmacy Portal sections"
+          sidebarTitle="Dispensary"
+          activeId={activeTab}
+          onSelect={setActiveTab}
+          items={[
+            { id: "lookup", label: "Verify & Dispense Prescriptions" },
+            {
+              id: "history",
+              label: "Recent Dispense Log",
+              badge: ws.recent_dispenses.length,
+              accent: "orange",
+            },
+            { id: "inventory", label: "Inventory & Expiry" },
+            { id: "substitutions", label: "Substitutions" },
+            { id: "bills", label: "GST Pharmacy Bills", accent: "orange" },
+          ]}
+        >
 
         {actionMsg && (
           <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
@@ -558,6 +540,7 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
             defaultPatientId={lookupResult?.patient.namma_arogya_id ?? ""}
           />
         )}
+        </PortalWorkspace>
       </main>
     </div>
   );

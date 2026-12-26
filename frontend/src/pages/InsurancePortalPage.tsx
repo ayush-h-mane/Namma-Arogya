@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
@@ -240,22 +241,25 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
           <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
         )}
 
-        <nav className="cs-tabs" aria-label="Insurance Portal Sections">
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "queue" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("queue")}
-          >
-            Underwriting Queue ({ws.underwriting_requests.length})
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "plans" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("plans")}
-          >
-            Policy Catalog ({ws.plans.length})
-          </button>
-        </nav>
+        <PortalWorkspace
+          navLabel="Insurance Portal Sections"
+          sidebarTitle="Underwriting"
+          activeId={activeTab}
+          onSelect={setActiveTab}
+          items={[
+            {
+              id: "queue",
+              label: "Underwriting Queue",
+              badge: ws.underwriting_requests.length,
+              accent: "orange",
+            },
+            {
+              id: "plans",
+              label: "Policy Catalog",
+              badge: ws.plans.length,
+            },
+          ]}
+        >
 
         {activeTab === "queue" ? (
           <section className="cs-card" data-testid="insurance-queue-section">
@@ -549,6 +553,7 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
             </section>
           </div>
         )}
+        </PortalWorkspace>
       </main>
     </div>
   );

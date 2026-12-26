@@ -5,7 +5,9 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { PortalSkeleton } from "../components/PortalSkeleton";
+import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import {
   ApiProblemError,
@@ -293,6 +295,20 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
           </div>
         </section>
 
+        <PortalWorkspace
+          navLabel="Lab Portal Sections"
+          sidebarTitle="Diagnostics Lab"
+          activeId={statusFilter}
+          onSelect={setStatusFilter}
+          items={[
+            { id: "all", label: "All Lab Orders", badge: orders.length },
+            { id: "ordered", label: "New Orders", badge: orderedCount, accent: "orange" },
+            { id: "sample_collected", label: "Sample Collected", badge: collectedCount },
+            { id: "completed", label: "Completed & Verified", badge: completedCount },
+            { id: "cancelled", label: "Cancelled", badge: cancelledCount },
+          ]}
+        >
+
         {actionMsg && (
           <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
         )}
@@ -308,26 +324,19 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
           </p>
 
           <div className="cs-filter-bar">
-            <div className="cs-filter-chips" role="group" aria-label="Filter lab orders by status">
-              {(
-                [
-                  ["all", `All (${orders.length})`],
-                  ["ordered", `Ordered (${orderedCount})`],
-                  ["sample_collected", `Sample Collected (${collectedCount})`],
-                  ["completed", `Completed (${completedCount})`],
-                  ["cancelled", `Cancelled (${cancelledCount})`],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`cs-chip ${statusFilter === key ? "cs-chip-active" : ""}`}
-                  onClick={() => setStatusFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SelectionBar
+              variant="green"
+              ariaLabel="Filter lab orders by status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { id: "all", label: "All", badge: orders.length },
+                { id: "ordered", label: "Ordered", badge: orderedCount },
+                { id: "sample_collected", label: "Sample Collected", badge: collectedCount },
+                { id: "completed", label: "Completed", badge: completedCount },
+                { id: "cancelled", label: "Cancelled", badge: cancelledCount },
+              ]}
+            />
             <input
               type="search"
               className="cs-search-input"
@@ -496,6 +505,7 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
             </div>
           )}
         </section>
+        </PortalWorkspace>
       </main>
     </div>
   );

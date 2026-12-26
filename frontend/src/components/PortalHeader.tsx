@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { BackButton } from "./BackButton";
 import { BrandMark } from "./BrandMark";
 import { LanguageToggle } from "./LanguageToggle";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface PortalHeaderProps {
   badgeLabel: string;
@@ -42,6 +43,7 @@ export function PortalHeader({
 
       <div className="cs-topbar-actions">
         {extraActions}
+        <ThemeToggle />
         <LanguageToggle />
         <button type="button" className="cs-btn cs-btn-secondary" onClick={onSignOut}>
           {t("auth.signOut")}

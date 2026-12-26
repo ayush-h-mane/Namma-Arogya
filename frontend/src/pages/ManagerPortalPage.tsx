@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
+import { PortalWorkspace } from "../components/PortalSidebar";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
@@ -394,43 +395,19 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
           <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
         )}
 
-        <nav className="cs-tabs" aria-label="Manager Portal Tabs">
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "overview" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("overview")}
-          >
-            Live Operations
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "shifts" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("shifts")}
-          >
-            Staff &amp; Shifts
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "beds" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("beds")}
-          >
-            Wards &amp; Beds
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "payroll" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("payroll")}
-          >
-            Payroll
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "expenses" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("expenses")}
-          >
-            Expenses
-          </button>
-        </nav>
+        <PortalWorkspace
+          navLabel="Manager Portal Tabs"
+          sidebarTitle="Hospital Ops"
+          activeId={activeTab}
+          onSelect={setActiveTab}
+          items={[
+            { id: "overview", label: "Live Operations" },
+            { id: "shifts", label: "Staff & Shifts", accent: "orange" },
+            { id: "beds", label: "Wards & Beds" },
+            { id: "payroll", label: "Payroll", accent: "orange" },
+            { id: "expenses", label: "Expenses", accent: "orange" },
+          ]}
+        >
 
         {activeTab === "overview" && (
           <div style={{ display: "grid", gap: "1.2rem" }}>
@@ -1087,6 +1064,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
             </section>
           </div>
         )}
+        </PortalWorkspace>
       </main>
     </div>
   );
