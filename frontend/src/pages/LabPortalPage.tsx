@@ -257,6 +257,19 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
           <div className="cs-record-header" style={{ marginBottom: "0.75rem" }}>
             <div>
               <h2 style={{ marginBottom: "0.25rem" }}>{activeClinicName}</h2>
+              {(() => {
+                const activeLab = ws.clinics.find((c) => c.clinic_id === activeClinicId);
+                if (!activeLab?.license_number && !activeLab?.address_line && !activeLab?.is_external_facility) {
+                  return null;
+                }
+                return (
+                  <p className="cs-contour-pill" style={{ margin: "0.15rem 0 0.45rem" }}>
+                    {activeLab.is_external_facility ? "External Lab" : "Diagnostic Center"}
+                    {activeLab.license_number ? ` · Lic: ${activeLab.license_number}` : ""}
+                    {activeLab.address_line ? ` · ${activeLab.address_line}` : ""}
+                  </p>
+                );
+              })()}
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 Privacy scope: Lab technicians process clinic-ordered diagnostic tests and upload
                 magic-byte verified reports to private S3. Private doctor notes, prescriptions,

@@ -12,6 +12,7 @@
  * - Every lookup and dispense event writes an immutable zero-PHI `audit_logs` row.
  */
 
+import { randomBytes } from "node:crypto";
 import { createDatabaseConnector } from "@aws-amplifygen3/db-js";
 import pg from "pg";
 
@@ -26,6 +27,10 @@ export interface PharmacistProfileDTO {
   readonly staff_role: "pharmacist";
   readonly license_number: string | null;
   readonly verification_status: string;
+  readonly contact_phone?: string;
+  readonly store_or_lab_address?: string;
+  readonly gstin_number?: string | null;
+  readonly is_external?: boolean;
 }
 
 export interface PharmacistClinicMembershipDTO {
@@ -34,6 +39,10 @@ export interface PharmacistClinicMembershipDTO {
   readonly clinic_name: string;
   readonly clinic_slug: string;
   readonly city: string;
+  readonly address_line?: string;
+  readonly license_number?: string | null;
+  readonly gstin_number?: string | null;
+  readonly is_external_facility?: boolean;
 }
 
 export interface PrescriptionDispenseLogDTO {
@@ -109,6 +118,23 @@ export interface PharmacyRepository {
     clinics: PharmacistClinicMembershipDTO[];
   }>;
 
+  registerStandaloneChemist(params: {
+    userId: string;
+    fullName: string;
+    contactPhone: string;
+    storeName: string;
+    storeAddress: string;
+    city: string;
+    state: string;
+    licenseNumber: string;
+    gstinNumber: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{
+    pharmacist: PharmacistProfileDTO;
+    store: PharmacistClinicMembershipDTO;
+  }>;
+
   getPharmacyWorkspace(userId: string, clinicId?: string): Promise<PharmacyWorkspaceDTO>;
 
   lookupPatientPrescriptions(params: {
@@ -138,6 +164,25 @@ function toIso(val: Date | string): string {
   return val instanceof Date ? val.toISOString() : new Date(val).toISOString();
 }
 
+function slugifyPharmacyStore(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 56);
+  const suffix = randomBytes(2).toString("hex");
+  return `${base || "pharmacy"}-${suffix}`;
+}
+
+function generatePharmacyCode(city: string): string {
+  const prefix = city
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "")
+    .slice(0, 3)
+    .padEnd(3, "X");
+  return `NA-${prefix}-${randomBytes(2).toString("hex").toUpperCase()}`;
+}
+
 export class PostgresPharmacyRepository implements PharmacyRepository {
   private poolPromise: Promise<pg.Pool> | null = null;
 
@@ -161,7 +206,8 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
   }> {
     const pool = await this.getPool();
     const profRes = await pool.query<PharmacistProfileDTO>(
-      `select user_id, full_name, staff_role, license_number, verification_status
+      `select user_id, full_name, staff_role, license_number, verification_status,
+              contact_phone, store_or_lab_address, gstin_number, is_external
        from public.staff_profiles
        where user_id = $1 and staff_role = 'pharmacist'
        limit 1`,
@@ -176,7 +222,11 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
          c.id as clinic_id,
          c.name as clinic_name,
          c.slug as clinic_slug,
-         c.city
+         c.city,
+         c.address_line,
+         c.license_number,
+         c.gstin_number,
+         c.is_external_facility
        from public.clinic_memberships cm
        join public.clinics c on c.id = cm.clinic_id and c.status = 'active'
        where cm.user_id = $1 and cm.role_code = 'pharmacist' and cm.status = 'active'
@@ -184,6 +234,158 @@ export class PostgresPharmacyRepository implements PharmacyRepository {
       [userId],
     );
     return { profile, clinics: clinRes.rows };
+  }
+
+  async registerStandaloneChemist(params: {
+    userId: string;
+    fullName: string;
+    contactPhone: string;
+    storeName: string;
+    storeAddress: string;
+    city: string;
+    state: string;
+    licenseNumber: string;
+    gstinNumber: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{
+    pharmacist: PharmacistProfileDTO;
+    store: PharmacistClinicMembershipDTO;
+  }> {
+    const pool = await this.getPool();
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+
+      const dupLic = await client.query<{ id: string }>(
+        `select id from public.clinics where lower(license_number) = lower($1) limit 1`,
+        [params.licenseNumber],
+      );
+      if (dupLic.rows.length > 0) {
+        throw new PharmacyPortalError(
+          409,
+          "LICENSE_ALREADY_REGISTERED",
+          "License already registered",
+          "A pharmacy or healthcare facility with this license number is already registered on Namma Arogya.",
+        );
+      }
+
+      const dupGstin = await client.query<{ id: string }>(
+        `select id from public.clinics where upper(gstin_number) = upper($1) limit 1`,
+        [params.gstinNumber],
+      );
+      if (dupGstin.rows.length > 0) {
+        throw new PharmacyPortalError(
+          409,
+          "GSTIN_ALREADY_REGISTERED",
+          "GSTIN already registered",
+          "A pharmacy store with this GSTIN number is already registered on Namma Arogya.",
+        );
+      }
+
+      const slug = slugifyPharmacyStore(params.storeName);
+      const clinicCode = generatePharmacyCode(params.city);
+
+      const storeRes = await client.query<{
+        id: string;
+        name: string;
+        slug: string;
+        city: string;
+        address_line: string;
+        license_number: string;
+        gstin_number: string;
+        is_external_facility: boolean;
+      }>(
+        `insert into public.clinics
+           (slug, clinic_code, name, facility_type, license_number, gstin_number,
+            is_external_facility, city, state, address_line, contact_phone, status)
+         values ($1, $2, $3, 'pharmacy', $4, upper($5), true, $6, $7, $8, $9, 'active')
+         returning id, name, slug, city, address_line, license_number, gstin_number, is_external_facility`,
+        [
+          slug,
+          clinicCode,
+          params.storeName,
+          params.licenseNumber,
+          params.gstinNumber,
+          params.city,
+          params.state,
+          params.storeAddress,
+          params.contactPhone,
+        ],
+      );
+      const clinic = storeRes.rows[0]!;
+
+      const profRes = await client.query<PharmacistProfileDTO>(
+        `insert into public.staff_profiles
+           (user_id, full_name, staff_role, license_number, verification_status,
+            contact_phone, store_or_lab_address, gstin_number, is_external)
+         values ($1, $2, 'pharmacist', $3, 'verified', $4, $5, upper($6), true)
+         returning user_id, full_name, staff_role, license_number, verification_status,
+                   contact_phone, store_or_lab_address, gstin_number, is_external`,
+        [
+          params.userId,
+          params.fullName,
+          params.licenseNumber,
+          params.contactPhone,
+          params.storeAddress,
+          params.gstinNumber,
+        ],
+      );
+      const pharmacist = profRes.rows[0]!;
+
+      const memRes = await client.query<{ id: string }>(
+        `insert into public.clinic_memberships (clinic_id, user_id, role_code, status)
+         values ($1::uuid, $2, 'pharmacist', 'active')
+         returning id`,
+        [clinic.id, params.userId],
+      );
+
+      await client.query(
+        `insert into public.audit_logs
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'pharmacy.chemist.register', 'clinic', $2::uuid, 'success', $3, $4, $5::jsonb)`,
+        [
+          params.userId,
+          clinic.id,
+          params.requestId,
+          params.clientIp,
+          JSON.stringify(sanitizeAuditMetadata({ facility_type: "pharmacy", external: true })),
+        ],
+      );
+
+      await client.query("commit");
+      return {
+        pharmacist,
+        store: {
+          membership_id: memRes.rows[0]!.id,
+          clinic_id: clinic.id,
+          clinic_name: clinic.name,
+          clinic_slug: clinic.slug,
+          city: clinic.city,
+          address_line: clinic.address_line,
+          license_number: clinic.license_number,
+          gstin_number: clinic.gstin_number,
+          is_external_facility: clinic.is_external_facility,
+        },
+      };
+    } catch (err) {
+      await client.query("rollback").catch(() => undefined);
+      const pgCode =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code)
+          : "";
+      if (pgCode === "23505") {
+        throw new PharmacyPortalError(
+          409,
+          "CHEMIST_ALREADY_REGISTERED",
+          "License or GSTIN conflict",
+          "A chemist store with this license number or GSTIN is already registered.",
+        );
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async getPharmacyWorkspace(userId: string, clinicId?: string): Promise<PharmacyWorkspaceDTO> {

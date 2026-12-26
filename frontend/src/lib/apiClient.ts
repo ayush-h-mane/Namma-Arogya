@@ -1309,6 +1309,10 @@ export interface PharmacistProfile {
   staff_role: "pharmacist";
   license_number: string | null;
   verification_status: string;
+  contact_phone?: string;
+  store_or_lab_address?: string;
+  gstin_number?: string | null;
+  is_external?: boolean;
 }
 
 export interface PharmacistClinicMembership {
@@ -1317,6 +1321,10 @@ export interface PharmacistClinicMembership {
   clinic_name: string;
   clinic_slug: string;
   city: string;
+  address_line?: string;
+  license_number?: string | null;
+  gstin_number?: string | null;
+  is_external_facility?: boolean;
 }
 
 export interface PrescriptionDispenseLog {
@@ -1365,6 +1373,31 @@ export interface PharmacyWorkspace {
 }
 
 export const pharmacyApi = {
+  register: (payload: {
+    full_name: string;
+    email: string;
+    contact_phone: string;
+    password: string;
+    store_name: string;
+    store_address: string;
+    license_number: string;
+    gstin_number: string;
+    city: string;
+    state: string;
+  }) =>
+    apiRequest<{
+      session_active: boolean;
+      email_verification_required: boolean;
+      portal_role: "pharmacist";
+      pharmacist: PharmacistProfile;
+      store: PharmacistClinicMembership;
+      message: string;
+    }>("/api/v1/auth/pharmacy/register", {
+      method: "POST",
+      body: payload,
+      skipAuthHeader: true,
+    }),
+
   getWorkspace: (clinicId?: string, signal?: AbortSignal) =>
     apiRequest<PharmacyWorkspace>(
       clinicId
@@ -1632,6 +1665,9 @@ export interface LabTechProfile {
   staff_role: "lab_technician";
   license_number: string | null;
   verification_status: string;
+  contact_phone?: string;
+  store_or_lab_address?: string;
+  is_external?: boolean;
 }
 
 export interface LabClinicMembership {
@@ -1640,6 +1676,9 @@ export interface LabClinicMembership {
   clinic_name: string;
   clinic_slug: string;
   city: string;
+  address_line?: string;
+  license_number?: string | null;
+  is_external_facility?: boolean;
 }
 
 export interface LabDiagnosticOrder {
@@ -1688,6 +1727,31 @@ export interface LabOrderReportConfirmOutcome {
 }
 
 export const labApi = {
+  register: (payload: {
+    full_name: string;
+    email: string;
+    contact_phone: string;
+    password: string;
+    lab_name: string;
+    license_number: string;
+    is_external_lab: boolean;
+    lab_address: string;
+    city: string;
+    state: string;
+  }) =>
+    apiRequest<{
+      session_active: boolean;
+      email_verification_required: boolean;
+      portal_role: "lab_technician";
+      technician: LabTechProfile;
+      lab: LabClinicMembership;
+      message: string;
+    }>("/api/v1/auth/lab/register", {
+      method: "POST",
+      body: payload,
+      skipAuthHeader: true,
+    }),
+
   getWorkspace: (clinicId?: string, signal?: AbortSignal) =>
     apiRequest<LabWorkspace>(
       clinicId

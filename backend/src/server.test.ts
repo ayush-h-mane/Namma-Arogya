@@ -2275,12 +2275,113 @@ class InMemoryNurseRepository implements NurseRepository {
 
 class InMemoryPharmacyRepository implements PharmacyRepository {
   dispenseLogs: PrescriptionDispenseLogDTO[] = [];
+  private readonly storeMeta = new Map<
+    string,
+    { address_line: string; license_number: string; gstin_number: string; contact_phone: string }
+  >();
 
   constructor(
     private readonly patientRepo: InMemoryPatientRepository,
     private readonly clinicalRepo: InMemoryClinicalRepository,
     private readonly ownerRepo: InMemoryOwnerRepository,
   ) {}
+
+  async registerStandaloneChemist(params: {
+    userId: string;
+    fullName: string;
+    contactPhone: string;
+    storeName: string;
+    storeAddress: string;
+    city: string;
+    state: string;
+    licenseNumber: string;
+    gstinNumber: string;
+    requestId: string;
+    clientIp: string | null;
+  }) {
+    if (
+      this.ownerRepo.facilities.some(
+        (f) => f.license_number?.toLowerCase() === params.licenseNumber.toLowerCase(),
+      )
+    ) {
+      throw new PharmacyPortalError(
+        409,
+        "LICENSE_ALREADY_REGISTERED",
+        "License already registered",
+        "License conflict.",
+      );
+    }
+    for (const meta of this.storeMeta.values()) {
+      if (meta.gstin_number.toUpperCase() === params.gstinNumber.toUpperCase()) {
+        throw new PharmacyPortalError(
+          409,
+          "GSTIN_ALREADY_REGISTERED",
+          "GSTIN already registered",
+          "GSTIN conflict.",
+        );
+      }
+    }
+    const clinicId = randomUUID();
+    const slug = `pharm-${clinicId.slice(0, 8)}`;
+    const membershipId = randomUUID();
+    this.ownerRepo.facilities.push({
+      clinic_id: clinicId,
+      slug,
+      clinic_code: "NA-BLR-PHM1",
+      name: params.storeName,
+      facility_type: "pharmacy" as FacilityType,
+      license_number: params.licenseNumber,
+      city: params.city,
+      state: params.state,
+      address_line: params.storeAddress,
+      contact_phone: params.contactPhone,
+      status: "active",
+      active_doctors_count: 0,
+      active_staff_count: 1,
+      created_at: new Date().toISOString(),
+    });
+    this.ownerRepo.roster.push({
+      membership_id: membershipId,
+      clinic_id: clinicId,
+      user_id: params.userId,
+      full_name: params.fullName,
+      role_code: "pharmacist",
+      registration_or_license: params.licenseNumber,
+      specialty: null,
+      status: "active",
+      created_at: new Date().toISOString(),
+    });
+    this.storeMeta.set(clinicId, {
+      address_line: params.storeAddress,
+      license_number: params.licenseNumber,
+      gstin_number: params.gstinNumber.toUpperCase(),
+      contact_phone: params.contactPhone,
+    });
+    return {
+      pharmacist: {
+        user_id: params.userId,
+        full_name: params.fullName,
+        staff_role: "pharmacist" as const,
+        license_number: params.licenseNumber,
+        verification_status: "verified",
+        contact_phone: params.contactPhone,
+        store_or_lab_address: params.storeAddress,
+        gstin_number: params.gstinNumber.toUpperCase(),
+        is_external: true,
+      },
+      store: {
+        membership_id: membershipId,
+        clinic_id: clinicId,
+        clinic_name: params.storeName,
+        clinic_slug: slug,
+        city: params.city,
+        address_line: params.storeAddress,
+        license_number: params.licenseNumber,
+        gstin_number: params.gstinNumber.toUpperCase(),
+        is_external_facility: true,
+      },
+    };
+  }
 
   async getPharmacistContext(userId: string): Promise<{
     profile: PharmacistProfileDTO | null;
@@ -2291,6 +2392,7 @@ class InMemoryPharmacyRepository implements PharmacyRepository {
     );
     if (memberships.length === 0) return { profile: null, clinics: [] };
     const first = memberships[0]!;
+    const firstMeta = this.storeMeta.get(first.clinic_id);
     return {
       profile: {
         user_id: userId,
@@ -2298,15 +2400,32 @@ class InMemoryPharmacyRepository implements PharmacyRepository {
         staff_role: "pharmacist",
         license_number: first.registration_or_license,
         verification_status: "verified",
+        ...(firstMeta
+          ? {
+              contact_phone: firstMeta.contact_phone,
+              store_or_lab_address: firstMeta.address_line,
+              gstin_number: firstMeta.gstin_number,
+              is_external: true,
+            }
+          : {}),
       },
       clinics: memberships.map((m) => {
         const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === m.clinic_id);
+        const meta = this.storeMeta.get(m.clinic_id);
         return {
           membership_id: m.membership_id,
           clinic_id: m.clinic_id,
           clinic_name: fac?.name ?? "Clinic",
           clinic_slug: fac?.slug ?? "clinic",
           city: fac?.city ?? "Bengaluru",
+          ...(meta
+            ? {
+                address_line: meta.address_line,
+                license_number: meta.license_number,
+                gstin_number: meta.gstin_number,
+                is_external_facility: true,
+              }
+            : {}),
         };
       }),
     };
@@ -2678,6 +2797,10 @@ class InMemoryReceptionRepository implements ReceptionRepository {
 
 class InMemoryLabRepository implements LabRepository {
   orders: LabDiagnosticOrderDTO[] = [];
+  private readonly labMeta = new Map<
+    string,
+    { address_line: string; license_number: string; is_external: boolean; contact_phone: string }
+  >();
 
   constructor(
     private readonly patientRepo: InMemoryPatientRepository,
@@ -2688,6 +2811,91 @@ class InMemoryLabRepository implements LabRepository {
     private readonly reportRepo: InMemoryReportRepository,
   ) {}
 
+  async registerExternalLabTechnician(params: {
+    userId: string;
+    fullName: string;
+    contactPhone: string;
+    labName: string;
+    licenseNumber: string;
+    isExternalLab: boolean;
+    labAddress: string;
+    city: string;
+    state: string;
+    requestId: string;
+    clientIp: string | null;
+  }) {
+    if (
+      this.ownerRepo.facilities.some(
+        (f) => f.license_number?.toLowerCase() === params.licenseNumber.toLowerCase(),
+      )
+    ) {
+      throw new LabPortalError(
+        409,
+        "LICENSE_ALREADY_REGISTERED",
+        "Lab license already registered",
+        "Lab license conflict.",
+      );
+    }
+    const clinicId = randomUUID();
+    const slug = `lab-${clinicId.slice(0, 8)}`;
+    const membershipId = randomUUID();
+    this.ownerRepo.facilities.push({
+      clinic_id: clinicId,
+      slug,
+      clinic_code: "NA-BLR-LAB1",
+      name: params.labName,
+      facility_type: "diagnostic_center",
+      license_number: params.licenseNumber,
+      city: params.city,
+      state: params.state,
+      address_line: params.labAddress,
+      contact_phone: params.contactPhone,
+      status: "active",
+      active_doctors_count: 0,
+      active_staff_count: 1,
+      created_at: new Date().toISOString(),
+    });
+    this.ownerRepo.roster.push({
+      membership_id: membershipId,
+      clinic_id: clinicId,
+      user_id: params.userId,
+      full_name: params.fullName,
+      role_code: "lab_technician",
+      registration_or_license: params.licenseNumber,
+      specialty: null,
+      status: "active",
+      created_at: new Date().toISOString(),
+    });
+    this.labMeta.set(clinicId, {
+      address_line: params.labAddress,
+      license_number: params.licenseNumber,
+      is_external: params.isExternalLab,
+      contact_phone: params.contactPhone,
+    });
+    return {
+      technician: {
+        user_id: params.userId,
+        full_name: params.fullName,
+        staff_role: "lab_technician" as const,
+        license_number: params.licenseNumber,
+        verification_status: "verified",
+        contact_phone: params.contactPhone,
+        store_or_lab_address: params.labAddress,
+        is_external: params.isExternalLab,
+      },
+      lab: {
+        membership_id: membershipId,
+        clinic_id: clinicId,
+        clinic_name: params.labName,
+        clinic_slug: slug,
+        city: params.city,
+        address_line: params.labAddress,
+        license_number: params.licenseNumber,
+        is_external_facility: params.isExternalLab,
+      },
+    };
+  }
+
   async getLabTechContext(userId: string): Promise<{
     profile: LabTechProfileDTO | null;
     clinics: LabClinicMembershipDTO[];
@@ -2697,6 +2905,7 @@ class InMemoryLabRepository implements LabRepository {
     );
     if (memberships.length === 0) return { profile: null, clinics: [] };
     const first = memberships[0]!;
+    const firstMeta = this.labMeta.get(first.clinic_id);
     return {
       profile: {
         user_id: userId,
@@ -2704,15 +2913,30 @@ class InMemoryLabRepository implements LabRepository {
         staff_role: "lab_technician",
         license_number: first.registration_or_license,
         verification_status: "verified",
+        ...(firstMeta
+          ? {
+              contact_phone: firstMeta.contact_phone,
+              store_or_lab_address: firstMeta.address_line,
+              is_external: firstMeta.is_external,
+            }
+          : {}),
       },
       clinics: memberships.map((m) => {
         const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === m.clinic_id);
+        const meta = this.labMeta.get(m.clinic_id);
         return {
           membership_id: m.membership_id,
           clinic_id: m.clinic_id,
           clinic_name: fac?.name ?? "Clinic",
           clinic_slug: fac?.slug ?? "clinic",
           city: fac?.city ?? "Bengaluru",
+          ...(meta
+            ? {
+                address_line: meta.address_line,
+                license_number: meta.license_number,
+                is_external_facility: meta.is_external,
+              }
+            : {}),
         };
       }),
     };
@@ -6149,5 +6373,150 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
         })
       ).status,
     ).toBe(403);
+  });
+
+  it("supports standalone Chemist registration (Store Address, License, GSTIN) and External Lab Technician registration", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Chemist invalid GSTIN -> 422 VALIDATION_ERROR
+    const badChemist = await fetch(`${baseUrl}/api/v1/auth/pharmacy/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Kiran Chemist",
+        email: "bad.chemist@example.org",
+        contact_phone: "+919845011111",
+        password: "ChemistPass#2026",
+        store_name: "Namma Medicals",
+        store_address: "42 12th Main Indiranagar Bengaluru 560038",
+        license_number: "KA-DL-2026-901",
+        gstin_number: "INVALID-GSTIN",
+      }),
+    });
+    expect(badChemist.status).toBe(422);
+
+    // 2. Chemist valid self-registration -> 201 + workspace shows store GSTIN, address & license
+    const regChemist = await fetch(`${baseUrl}/api/v1/auth/pharmacy/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Kiran Chemist",
+        email: "kiran.chemist@example.org",
+        contact_phone: "+919845011111",
+        password: "ChemistPass#2026",
+        store_name: "Namma Janatha Medicals",
+        store_address: "42 12th Main Indiranagar Bengaluru 560038",
+        license_number: "KA-DL-2026-901",
+        gstin_number: "29abcde1234f1z5",
+      }),
+    });
+    expect(regChemist.status).toBe(201);
+    const chemistBody = (await regChemist.json()) as {
+      portal_role: string;
+      store: { gstin_number: string; address_line: string; license_number: string };
+    };
+    expect(chemistBody.portal_role).toBe("pharmacist");
+    expect(chemistBody.store.gstin_number).toBe("29ABCDE1234F1Z5");
+    expect(chemistBody.store.address_line).toContain("Indiranagar");
+
+    const chemistCookie = (regChemist.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const pharmWs = await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, {
+      headers: { cookie: chemistCookie },
+    });
+    expect(pharmWs.status).toBe(200);
+    const pharmWsBody = (await pharmWs.json()) as PharmacyWorkspaceDTO;
+    expect(pharmWsBody.clinics[0]?.gstin_number).toBe("29ABCDE1234F1Z5");
+
+    // 3. Duplicate GSTIN rejected -> 409
+    const dupGstin = await fetch(`${baseUrl}/api/v1/auth/pharmacy/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Other Chemist",
+        email: "other.chemist@example.org",
+        contact_phone: "+919845022222",
+        password: "ChemistPass#2026",
+        store_name: "Second Store",
+        store_address: "100 Feet Road Bengaluru 560038",
+        license_number: "KA-DL-2026-902",
+        gstin_number: "29ABCDE1234F1Z5",
+      }),
+    });
+    expect(dupGstin.status).toBe(409);
+
+    // 4. External Lab Technician without lab_address when is_external_lab=true -> 422
+    const badLab = await fetch(`${baseUrl}/api/v1/auth/lab/register`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.44",
+      },
+      body: JSON.stringify({
+        full_name: "Meera Lab Tech",
+        email: "bad.lab@example.org",
+        contact_phone: "+919845033333",
+        password: "LabTechPass#2026",
+        lab_name: "Namma Precision Diagnostics",
+        license_number: "NABL-MC-2026-4410",
+        is_external_lab: true,
+        lab_address: "",
+      }),
+    });
+    expect(badLab.status).toBe(422);
+
+    // 5. External Lab Technician valid registration -> 201 + workspace accessible
+    const regLab = await fetch(`${baseUrl}/api/v1/auth/lab/register`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.45",
+      },
+      body: JSON.stringify({
+        full_name: "Meera Lab Tech",
+        email: "meera.lab@example.org",
+        contact_phone: "+919845033333",
+        password: "LabTechPass#2026",
+        lab_name: "Namma Precision Diagnostics",
+        license_number: "NABL-MC-2026-4410",
+        is_external_lab: true,
+        lab_address: "88 MG Road 2nd Floor Bengaluru 560001",
+      }),
+    });
+    expect(regLab.status).toBe(201);
+    const labBody = (await regLab.json()) as {
+      portal_role: string;
+      lab: { is_external_facility: boolean; address_line: string; license_number: string };
+    };
+    expect(labBody.portal_role).toBe("lab_technician");
+    expect(labBody.lab.is_external_facility).toBe(true);
+    expect(labBody.lab.license_number).toBe("NABL-MC-2026-4410");
+
+    const labCookie = (regLab.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const labWs = await fetch(`${baseUrl}/api/v1/lab/workspace`, {
+      headers: { cookie: labCookie },
+    });
+    expect(labWs.status).toBe(200);
+    const labWsBody = (await labWs.json()) as LabWorkspaceDTO;
+    expect(labWsBody.clinics[0]?.address_line).toContain("MG Road");
+
+    // 6. Duplicate Lab license -> 409
+    const dupLab = await fetch(`${baseUrl}/api/v1/auth/lab/register`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.46",
+      },
+      body: JSON.stringify({
+        full_name: "Another Tech",
+        email: "another.lab@example.org",
+        contact_phone: "+919845044444",
+        password: "LabTechPass#2026",
+        lab_name: "Duplicate License Lab",
+        license_number: "NABL-MC-2026-4410",
+        is_external_lab: true,
+        lab_address: "10 Church Street Bengaluru 560001",
+      }),
+    });
+    expect(dupLab.status).toBe(409);
   });
 });
