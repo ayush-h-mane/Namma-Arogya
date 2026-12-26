@@ -231,8 +231,8 @@ export class PostgresMfaRepository implements MfaRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'doctor', 'doctor.mfa.enroll_start', 'doctor_mfa_factor', $2, 'success', $3::uuid, $4, $5::jsonb)`,
+           (request_contour, actor_user_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, 'doctor.mfa.enroll_start', 'doctor_mfa_factor', $2, 'success', $3, $4, $5::jsonb)`,
         [
           params.userId,
           inserted.rows[0]!.id,
@@ -327,8 +327,8 @@ export class PostgresMfaRepository implements MfaRepository {
       if (!totpCheck.valid && !usedRecoveryCode) {
         await client.query(
           `insert into public.security_events
-             (event_type, severity, actor_user_id, request_id, ip_address, metadata)
-           values ('doctor.mfa.verify_failed', 'medium', $1, $2::uuid, $3, $4::jsonb)`,
+             (event_type, severity, actor_user_id, request_id, client_ip, details_json)
+           values ('doctor.mfa.verify_failed', 'medium', $1, $2, $3, $4::jsonb)`,
           [
             params.userId,
             params.requestId,
@@ -396,8 +396,8 @@ export class PostgresMfaRepository implements MfaRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'doctor', $2, 'doctor_mfa_factor', $3, 'success', $4::uuid, $5, $6::jsonb)`,
+           (request_contour, actor_user_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2, 'doctor_mfa_factor', $3, 'success', $4, $5, $6::jsonb)`,
         [
           params.userId,
           newlyEnrolled

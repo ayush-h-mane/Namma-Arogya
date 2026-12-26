@@ -303,8 +303,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'clinic_owner', $2::uuid, 'owner.facility.register', 'clinic', $2::text, 'success', $3::uuid, $4, $5::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'owner.facility.register', 'clinic', $2::uuid, 'success', $3, $4, $5::jsonb)`,
         [
           params.ownerUserId,
           clinic.id,
@@ -500,8 +500,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'clinic_owner', $2::uuid, 'owner.facility.create', 'clinic', $2::text, 'success', $3::uuid, $4, $5::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'owner.facility.create', 'clinic', $2::uuid, 'success', $3, $4, $5::jsonb)`,
         [
           params.ownerUserId,
           clinic.id,
@@ -678,8 +678,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'clinic_owner', $2::uuid, 'owner.doctor.onboard', 'clinic_membership', $3, 'success', $4::uuid, $5, $6::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'owner.doctor.onboard', 'clinic_membership', $3, 'success', $4, $5, $6::jsonb)`,
         [
           params.ownerUserId,
           params.clinicId,
@@ -752,8 +752,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'clinic_owner', $2::uuid, 'owner.staff.onboard', 'clinic_membership', $3, 'success', $4::uuid, $5, $6::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'owner.staff.onboard', 'clinic_membership', $3, 'success', $4, $5, $6::jsonb)`,
         [
           params.ownerUserId,
           params.clinicId,
@@ -858,8 +858,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `update public.clinic_memberships
-         set status = $2,
-             revoked_at = case when $2 = 'active' then null else now() end
+         set status = $2::text,
+             revoked_at = case when $2::text = 'active' then null else now() end
          where id = $1::uuid`,
         [target.id, params.status],
       );
@@ -876,8 +876,8 @@ export class PostgresOwnerRepository implements OwnerRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'clinic_owner', $2::uuid, 'owner.member.status_update', 'clinic_membership', $3, 'success', $4::uuid, $5, $6::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'owner.member.status_update', 'clinic_membership', $3, 'success', $4, $5, $6::jsonb)`,
         [
           params.ownerUserId,
           params.clinicId,

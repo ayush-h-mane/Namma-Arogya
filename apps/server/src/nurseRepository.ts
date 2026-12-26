@@ -383,8 +383,8 @@ export class PostgresNurseRepository implements NurseRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'doctor', $2::uuid, $3::uuid, 'doctor.nurse_task.assign', 'nurse_care_task', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'doctor.nurse_task.assign', 'nurse_care_task', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.doctorUserId,
           params.clinicId,
@@ -485,10 +485,10 @@ export class PostgresNurseRepository implements NurseRepository {
       const completedAt = params.status === "completed" ? new Date().toISOString() : null;
       await client.query(
         `update public.nurse_care_tasks
-         set status = $2,
-             completion_notes = $3,
-             completed_by_nurse_user_id = case when $2 = 'completed' then $4 else completed_by_nurse_user_id end,
-             completed_at = case when $2 = 'completed' then now() else completed_at end,
+         set status = $2::text,
+             completion_notes = $3::text,
+             completed_by_nurse_user_id = case when $2::text = 'completed' then $4::text else completed_by_nurse_user_id end,
+             completed_at = case when $2::text = 'completed' then now() else completed_at end,
              updated_at = now()
          where id = $1::uuid`,
         [row.id, params.status, params.completionNotes, params.nurseUserId],
@@ -496,8 +496,8 @@ export class PostgresNurseRepository implements NurseRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'nurse', $2::uuid, $3::uuid, 'nurse.care_task.update', 'nurse_care_task', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'nurse.care_task.update', 'nurse_care_task', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.nurseUserId,
           row.clinic_id,
@@ -607,8 +607,8 @@ export class PostgresNurseRepository implements NurseRepository {
 
       await client.query(
         `insert into public.audit_logs
-           (actor_user_id, actor_role, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, ip_address, metadata)
-         values ($1, 'nurse', $2::uuid, $3::uuid, 'nurse.vitals.record', 'patient_vitals_observation', $4, 'success', $5::uuid, $6, $7::jsonb)`,
+           (request_contour, actor_user_id, clinic_id, patient_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, $3::uuid, 'nurse.vitals.record', 'patient_vitals_observation', $4, 'success', $5, $6, $7::jsonb)`,
         [
           params.nurseUserId,
           params.clinicId,
