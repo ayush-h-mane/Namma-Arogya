@@ -7,6 +7,8 @@ import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
+import { DoctorInsurancePanel } from "../components/v3/DoctorInsurancePanel";
+import { DoctorV3OpsPanel } from "../components/v3/DoctorV3OpsPanel";
 import {
   ApiProblemError,
   authApi,
@@ -23,7 +25,15 @@ interface DoctorPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type DoctorTab = "timeline" | "encounter" | "history" | "reports" | "appointments" | "nursing";
+type DoctorTab =
+  | "timeline"
+  | "encounter"
+  | "history"
+  | "reports"
+  | "appointments"
+  | "nursing"
+  | "insurance"
+  | "v3ops";
 
 export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const { t } = useTranslation();
@@ -805,6 +815,20 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     onClick={() => setActiveTab("nursing")}
                   >
                     Vitals &amp; Nurse Tasks
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "insurance" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("insurance")}
+                  >
+                    Insurance Clearance
+                  </button>
+                  <button
+                    type="button"
+                    className={`cs-tab-btn ${activeTab === "v3ops" ? "cs-tab-btn-active" : ""}`}
+                    onClick={() => setActiveTab("v3ops")}
+                  >
+                    Clinical Ops &amp; Templates
                   </button>
                 </div>
 
@@ -1804,6 +1828,23 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                           ))}
                         </div>
                       </div>
+                    )}
+
+                    {activeTab === "insurance" && activePatient && (
+                      <DoctorInsurancePanel
+                        clinicSlug={clinicSlug}
+                        patientId={activePatient.patient_id}
+                        patientName={activePatient.full_name}
+                        onAfterClinicalUpdate={refreshLongitudinal}
+                      />
+                    )}
+
+                    {activeTab === "v3ops" && activePatient && (
+                      <DoctorV3OpsPanel
+                        clinicSlug={clinicSlug}
+                        patientId={activePatient.patient_id}
+                        patientName={activePatient.full_name}
+                      />
                     )}
                     </div>
                   </>

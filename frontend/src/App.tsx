@@ -48,8 +48,17 @@ const MfaChallengePage = lazy(() =>
 const ResetPasswordPage = lazy(() =>
   import("./pages/ResetPasswordPage").then((m) => ({ default: m.ResetPasswordPage })),
 );
-const WorkspaceShellPage = lazy(() =>
-  import("./pages/WorkspaceShellPage").then((m) => ({ default: m.WorkspaceShellPage })),
+const ManagerPortalPage = lazy(() =>
+  import("./pages/ManagerPortalPage").then((m) => ({ default: m.ManagerPortalPage })),
+);
+const PlatformPortalPage = lazy(() =>
+  import("./pages/PlatformPortalPage").then((m) => ({ default: m.PlatformPortalPage })),
+);
+const InsurerRegisterPage = lazy(() =>
+  import("./pages/InsurerRegisterPage").then((m) => ({ default: m.InsurerRegisterPage })),
+);
+const InsurancePortalPage = lazy(() =>
+  import("./pages/InsurancePortalPage").then((m) => ({ default: m.InsurancePortalPage })),
 );
 
 function RouteLoadingFallback() {
@@ -133,8 +142,17 @@ function AppRoutes() {
               element={<LabPortalPage securityChannel={securityChannel} />}
             />
             <Route
+              path="/manager/*"
+              element={<ManagerPortalPage securityChannel={securityChannel} />}
+            />
+            <Route
               path="/platform/*"
-              element={<WorkspaceShellPage contour="platform" securityChannel={securityChannel} />}
+              element={<PlatformPortalPage securityChannel={securityChannel} />}
+            />
+            <Route path="/insurance/register" element={<InsurerRegisterPage />} />
+            <Route
+              path="/insurance/*"
+              element={<InsurancePortalPage securityChannel={securityChannel} />}
             />
             <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>

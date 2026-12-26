@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
 import { ToastBanner } from "../components/ToastBanner";
+import { OwnerFinancialsPanel } from "../components/v3/OwnerFinancialsPanel";
 import { ApiProblemError, authApi, ownerApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { printBillingReceiptSheet } from "../lib/printDocuments";
@@ -16,7 +17,13 @@ interface OwnerPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility" | "billing";
+type OwnerTab =
+  | "roster"
+  | "onboard_doctor"
+  | "onboard_staff"
+  | "add_facility"
+  | "billing"
+  | "financials";
 type OwnerRoleFilter =
   | "all"
   | "doctor"
@@ -393,6 +400,13 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 onClick={() => setActiveTab("billing")}
               >
                 Billing &amp; Revenue
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "financials" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("financials")}
+              >
+                P&amp;L &amp; Payroll
               </button>
             </nav>
 
@@ -861,6 +875,18 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                   </>
                 ) : null}
               </section>
+            )}
+
+            {activeTab === "financials" && activeFacility && (
+              <OwnerFinancialsPanel
+                clinicId={activeFacility.clinic_id}
+                clinicName={activeFacility.name}
+                staffMembers={rosterItems.map((m) => ({
+                  user_id: m.user_id,
+                  full_name: m.full_name,
+                  roleLabel: m.role_code,
+                }))}
+              />
             )}
             </div>
           </>

@@ -10,6 +10,7 @@
     "choosePortalSubtitle": "Each portal is strictly isolated by role to safeguard patient privacy and clinical attribution.",
     "sectionPrimaryPortals": "Patients & Treating Doctors",
     "sectionCareTeamPortals": "Facility & Care Team Portals",
+    "sectionGovernancePortals": "Insurance & Governance Portals",
     "trustZeroAadhaar": "Zero Aadhaar required",
     "trustAuditedAccess": "Every record lookup audited",
     "trustZeroPhi": "Zero-PHI browser storage",
@@ -37,6 +38,15 @@
     "labOptionTitle": "Lab / Diagnostic Technician",
     "labOptionDesc": "Process clinic-ordered lab & imaging tests and upload verified diagnostic reports.",
     "labOptionAction": "Continue to Lab Portal",
+    "managerOptionTitle": "Hospital / Clinic Manager",
+    "managerOptionDesc": "Coordinate live clinic shifts, ward beds, operational volume reports, payroll, and facility expenses.",
+    "managerOptionAction": "Continue to Manager Portal",
+    "insuranceOptionTitle": "Health Insurance Underwriter",
+    "insuranceOptionDesc": "Review doctor-certified no-active-condition clearances and issue underwriting quotes for consented patients.",
+    "insuranceOptionAction": "Continue to Insurance Portal",
+    "platformOptionTitle": "Platform Admin Governance",
+    "platformOptionDesc": "Verify registered facilities, doctors, care-team staff, and insurers, and review zero-PHI security events.",
+    "platformOptionAction": "Continue to Platform Portal",
     "changePortal": "Change role",
     "signInTitle": "Sign in to Namma Arogya",
     "patientSignInTitle": "Patient Sign In",
@@ -57,6 +67,16 @@
     "labSignInTitle": "Lab / Diagnostic Technician Sign In",
     "labSignInHint": "Sign in with your facility-provisioned lab technician credentials to collect samples and upload verified reports.",
     "labVerificationNote": "Lab technician accounts are provisioned by your clinic or hospital owner. Private doctor notes and full history are never exposed here.",
+    "managerSignInTitle": "Hospital / Clinic Manager Sign In",
+    "managerSignInHint": "Sign in with your clinic-assigned manager credentials to coordinate shifts, beds, and daily operations.",
+    "managerVerificationNote": "Manager accounts are provisioned by your clinic or hospital owner. Individual patient PHI is never exposed here.",
+    "insuranceSignInTitle": "Health Insurance Underwriter Sign In",
+    "insuranceSignInHint": "Sign in with your IRDAI-registered underwriter credentials to review consented health clearances.",
+    "insuranceVerificationNote": "Only patient-consented underwriting requests and doctor clearance certificates appear here. Raw notes stay private.",
+    "createInsurerAccount": "New IRDAI health insurer? Register Underwriter Portal",
+    "platformSignInTitle": "Platform Admin Governance Sign In",
+    "platformSignInHint": "Sign in with platform governance privileges to review entity verifications and security events.",
+    "platformVerificationNote": "Restricted governance portal. Individual patient medical records and clinical PHI are strictly inaccessible here.",
     "createOwnerAccount": "New facility? Register your Clinic or Hospital",
     "doctorVerificationNote": "Doctor accounts are verified and provisioned through participating clinics. Patient accounts cannot sign in here.",
     "email": "Email address",
@@ -193,6 +213,15 @@
   },
   "lab": {
     "badge": "Lab / Diagnostic Portal"
+  },
+  "manager": {
+    "badge": "Hospital / Clinic Manager Portal"
+  },
+  "platform": {
+    "badge": "Platform Admin Portal"
+  },
+  "insurance": {
+    "badge": "Health Insurance Portal"
   },
   "workspace": {
     "foundationTitle": "Clinic Workspace Foundation",

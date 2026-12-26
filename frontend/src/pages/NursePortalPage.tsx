@@ -7,6 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
+import { NurseV3Panel } from "../components/v3/NurseV3Panel";
 import { ApiProblemError, authApi, nurseApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { queryKeys } from "../lib/queryKeys";
@@ -16,7 +17,7 @@ interface NursePortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type NurseTab = "tasks" | "vitals";
+type NurseTab = "tasks" | "vitals" | "handovers";
 type NurseTaskFilter = "all" | "pending" | "urgent" | "completed";
 
 export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
@@ -275,6 +276,13 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                 onClick={() => setActiveTab("vitals")}
               >
                 Record Vitals &amp; Observations ({workspaceQuery.data.recent_vitals.length})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "handovers" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("handovers")}
+              >
+                Handovers &amp; Escalations
               </button>
             </nav>
 
@@ -556,6 +564,17 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                   <VitalsCards observations={workspaceQuery.data.recent_vitals} />
                 )}
               </section>
+            )}
+
+            {activeTab === "handovers" && (
+              <NurseV3Panel
+                clinicId={selectedClinicId || workspaceQuery.data.clinics[0]?.clinic_id || ""}
+                tasks={allTasks.map((tk) => ({
+                  id: tk.id,
+                  title: tk.title,
+                  status: tk.status,
+                }))}
+              />
             )}
           </>
         ) : null}

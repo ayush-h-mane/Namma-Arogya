@@ -6,7 +6,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { PatientIdQrCard } from "../components/PatientIdQrCard";
 import { PortalHeader } from "../components/PortalHeader";
-import { ApiProblemError, authApi, portalApi } from "../lib/apiClient";
+import { PatientInsurancePanel } from "../components/v3/PatientInsurancePanel";
+import { PatientV3Panel } from "../components/v3/PatientV3Panel";
+import { ApiProblemError, authApi, portalApi, type BloodGroup } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
 import {
@@ -29,6 +31,8 @@ type PatientTab =
   | "reports"
   | "appointments"
   | "bills"
+  | "insurance"
+  | "family"
   | "profile"
   | "access";
 
@@ -43,6 +47,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const [contactNumber, setContactNumber] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
   const [preferredLocale, setPreferredLocale] = useState<SupportedLocale>("en");
+  const [bloodGroup, setBloodGroup] = useState<BloodGroup | "">("");
+  const [emergencyName, setEmergencyName] = useState("");
+  const [emergencyPhone, setEmergencyPhone] = useState("");
+  const [knownAllergies, setKnownAllergies] = useState("");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -147,6 +155,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     setContactNumber(profile.contact_number);
     setPermanentAddress(profile.permanent_address);
     setPreferredLocale(profile.preferred_locale);
+    setBloodGroup(profile.blood_group ?? "");
+    setEmergencyName(profile.emergency_contact_name ?? "");
+    setEmergencyPhone(profile.emergency_contact_phone ?? "");
+    setKnownAllergies(profile.known_allergies_summary ?? "");
   }, [profileQuery.data]);
 
   const updateMutation = useMutation({
@@ -156,6 +168,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
         contact_number: contactNumber.trim(),
         permanent_address: permanentAddress.trim(),
         preferred_locale: preferredLocale,
+        blood_group: bloodGroup || null,
+        emergency_contact_name: emergencyName.trim() || null,
+        emergency_contact_phone: emergencyPhone.trim() || null,
+        known_allergies_summary: knownAllergies.trim() || null,
       }),
     onSuccess: async (updated) => {
       setSaveError(null);
@@ -446,6 +462,20 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </button>
               <button
                 type="button"
+                className={`cs-tab-btn ${activeTab === "insurance" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("insurance")}
+              >
+                Health Insurance
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "family" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("family")}
+              >
+                Family &amp; Consent
+              </button>
+              <button
+                type="button"
                 className={`cs-tab-btn ${activeTab === "access" ? "cs-tab-btn-active" : ""}`}
                 onClick={() => setActiveTab("access")}
               >
@@ -534,6 +564,59 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <option value="kn">ಕನ್ನಡ (Kannada)</option>
                     </select>
                   </label>
+
+                  <div className="cs-grid-2">
+                    <label className="cs-field" htmlFor="patient-blood-group">
+                      <span>Blood Group (optional)</span>
+                      <select
+                        id="patient-blood-group"
+                        name="blood_group"
+                        value={bloodGroup}
+                        onChange={(e) => setBloodGroup(e.target.value as BloodGroup | "")}
+                      >
+                        <option value="">Not specified</option>
+                        {(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const).map((bg) => (
+                          <option key={bg} value={bg}>
+                            {bg}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="cs-field" htmlFor="patient-emergency-name">
+                      <span>Emergency Contact Name (optional)</span>
+                      <input
+                        id="patient-emergency-name"
+                        name="emergency_contact_name"
+                        minLength={2}
+                        maxLength={150}
+                        value={emergencyName}
+                        onChange={(e) => setEmergencyName(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field" htmlFor="patient-emergency-phone">
+                      <span>Emergency Contact Phone (optional)</span>
+                      <input
+                        id="patient-emergency-phone"
+                        name="emergency_contact_phone"
+                        type="tel"
+                        minLength={10}
+                        maxLength={20}
+                        value={emergencyPhone}
+                        onChange={(e) => setEmergencyPhone(e.target.value)}
+                      />
+                    </label>
+                    <label className="cs-field" htmlFor="patient-known-allergies">
+                      <span>Known Allergies Summary (optional)</span>
+                      <input
+                        id="patient-known-allergies"
+                        name="known_allergies_summary"
+                        maxLength={500}
+                        placeholder="e.g., Penicillin, Sulfa drugs"
+                        value={knownAllergies}
+                        onChange={(e) => setKnownAllergies(e.target.value)}
+                      />
+                    </label>
+                  </div>
 
                   {saveError && (
                     <p className="cs-alert cs-alert-error" role="alert">
@@ -1020,6 +1103,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 )}
               </section>
             )}
+
+            {activeTab === "insurance" && <PatientInsurancePanel />}
+
+            {activeTab === "family" && <PatientV3Panel />}
 
             {activeTab === "bills" && (
               <section className="cs-card" data-testid="patient-bills-section">

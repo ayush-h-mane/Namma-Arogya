@@ -7,6 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { PortalHeader } from "../components/PortalHeader";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
+import { PharmacyV3Panel } from "../components/v3/PharmacyV3Panel";
 import {
   ApiProblemError,
   authApi,
@@ -28,7 +29,9 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"lookup" | "history">("lookup");
+  const [activeTab, setActiveTab] = useState<
+    "lookup" | "history" | "inventory" | "substitutions" | "bills"
+  >("lookup");
   const [patientIdInput, setPatientIdInput] = useState("");
   const [lookupResult, setLookupResult] = useState<PharmacyPatientLookupResult | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -234,6 +237,27 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
             onClick={() => setActiveTab("history")}
           >
             Recent Dispense Log ({ws.recent_dispenses.length})
+          </button>
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "inventory" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("inventory")}
+          >
+            Inventory &amp; Expiry
+          </button>
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "substitutions" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("substitutions")}
+          >
+            Substitutions
+          </button>
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "bills" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("bills")}
+          >
+            GST Pharmacy Bills
           </button>
         </nav>
 
@@ -515,6 +539,16 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
               </ul>
             )}
           </section>
+        )}
+
+        {(activeTab === "inventory" ||
+          activeTab === "substitutions" ||
+          activeTab === "bills") && (
+          <PharmacyV3Panel
+            clinicId={activeClinicId}
+            section={activeTab}
+            defaultPatientId={lookupResult?.patient.namma_arogya_id ?? ""}
+          />
         )}
       </main>
     </div>

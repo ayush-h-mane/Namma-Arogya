@@ -85,6 +85,38 @@ function LabIcon() {
   );
 }
 
+function ManagerIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M3 20h18M5 16v-4M10 16V8M15 16v-6M20 16V5" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+function InsuranceIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M12 3l7 3v5c0 4.8-3 8.4-7 10-4-1.6-7-5.2-7-10V6l7-3z" strokeLinejoin="round" />
+        <path d="M9 12h6M12 9v6" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+function PlatformIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
 function ShieldCheckIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -107,7 +139,10 @@ export function LoginPage() {
     initialPortalParam === "nurse" ||
     initialPortalParam === "pharmacist" ||
     initialPortalParam === "receptionist" ||
-    initialPortalParam === "lab_technician"
+    initialPortalParam === "lab_technician" ||
+    initialPortalParam === "manager" ||
+    initialPortalParam === "platform_admin" ||
+    initialPortalParam === "insurer"
       ? initialPortalParam
       : null;
 
@@ -144,6 +179,9 @@ export function LoginPage() {
     if (portal === "pharmacist") return t("pharmacy.badge");
     if (portal === "receptionist") return t("reception.badge");
     if (portal === "lab_technician") return t("lab.badge");
+    if (portal === "manager") return t("manager.badge");
+    if (portal === "platform_admin") return t("platform.badge");
+    if (portal === "insurer") return t("insurance.badge");
     return t("owner.badge");
   }
 
@@ -205,6 +243,24 @@ export function LoginPage() {
       if (selectedPortal === "lab_technician") {
         // Strict Lab-only route — clinic-ordered tests & S3 magic-byte verified reports
         navigate("/lab", { replace: true });
+        return;
+      }
+
+      if (selectedPortal === "manager") {
+        // Strict Manager-only route — zero individual patient PHI
+        navigate("/manager", { replace: true });
+        return;
+      }
+
+      if (selectedPortal === "platform_admin") {
+        // Strict Platform Governance route — zero patient PHI
+        navigate("/platform", { replace: true });
+        return;
+      }
+
+      if (selectedPortal === "insurer") {
+        // Strict Insurer-only route — patient-consented clearance certificates only
+        navigate("/insurance", { replace: true });
         return;
       }
 
@@ -271,7 +327,13 @@ export function LoginPage() {
               ? "cs-reception-theme"
               : selectedPortal === "lab_technician"
                 ? "cs-lab-theme"
-                : "";
+                : selectedPortal === "manager"
+                  ? "cs-manager-theme"
+                  : selectedPortal === "platform_admin"
+                    ? "cs-platform-theme"
+                    : selectedPortal === "insurer"
+                      ? "cs-insurance-theme"
+                      : "";
 
   return (
     <main className={`cs-auth-layout ${themeClass}`}>
@@ -425,6 +487,62 @@ export function LoginPage() {
                   </span>
                 </span>
               </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-compact cs-role-card-manager cs-stagger-8"
+                data-testid="choose-manager-portal"
+                onClick={() => choosePortal("manager")}
+              >
+                <ManagerIcon />
+                <span className="cs-role-title">{t("auth.managerOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.managerOptionDesc")}</p>
+                <span className="cs-role-cta">
+                  {t("auth.managerOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
+              </button>
+            </div>
+
+            <p className="cs-role-section-label cs-role-section-label-spaced">
+              {t("auth.sectionGovernancePortals")}
+            </p>
+            <div className="cs-role-grid-primary">
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-compact cs-role-card-insurance cs-stagger-9"
+                data-testid="choose-insurance-portal"
+                onClick={() => choosePortal("insurer")}
+              >
+                <InsuranceIcon />
+                <span className="cs-role-title">{t("auth.insuranceOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.insuranceOptionDesc")}</p>
+                <span className="cs-role-cta">
+                  {t("auth.insuranceOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-compact cs-role-card-platform cs-stagger-10"
+                data-testid="choose-platform-portal"
+                onClick={() => choosePortal("platform_admin")}
+              >
+                <PlatformIcon />
+                <span className="cs-role-title">{t("auth.platformOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.platformOptionDesc")}</p>
+                <span className="cs-role-cta">
+                  {t("auth.platformOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
+              </button>
             </div>
 
             <div className="cs-trust-strip" aria-label="Privacy guarantees">
@@ -476,7 +594,13 @@ export function LoginPage() {
                           ? t("auth.receptionSignInTitle")
                           : selectedPortal === "lab_technician"
                             ? t("auth.labSignInTitle")
-                            : t("auth.ownerSignInTitle")}
+                            : selectedPortal === "manager"
+                              ? t("auth.managerSignInTitle")
+                              : selectedPortal === "platform_admin"
+                                ? t("auth.platformSignInTitle")
+                                : selectedPortal === "insurer"
+                                  ? t("auth.insuranceSignInTitle")
+                                  : t("auth.ownerSignInTitle")}
               </h2>
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 {selectedPortal === "patient"
@@ -491,7 +615,13 @@ export function LoginPage() {
                           ? t("auth.receptionSignInHint")
                           : selectedPortal === "lab_technician"
                             ? t("auth.labSignInHint")
-                            : t("auth.ownerSignInHint")}
+                            : selectedPortal === "manager"
+                              ? t("auth.managerSignInHint")
+                              : selectedPortal === "platform_admin"
+                                ? t("auth.platformSignInHint")
+                                : selectedPortal === "insurer"
+                                  ? t("auth.insuranceSignInHint")
+                                  : t("auth.ownerSignInHint")}
               </p>
             </div>
 
@@ -573,6 +703,23 @@ export function LoginPage() {
               <p className="cs-alert cs-alert-subtle" data-testid="lab-verification-note">
                 {t("auth.labVerificationNote")}
               </p>
+            ) : selectedPortal === "manager" ? (
+              <p className="cs-alert cs-alert-subtle" data-testid="manager-verification-note">
+                {t("auth.managerVerificationNote")}
+              </p>
+            ) : selectedPortal === "platform_admin" ? (
+              <p className="cs-alert cs-alert-subtle" data-testid="platform-verification-note">
+                {t("auth.platformVerificationNote")}
+              </p>
+            ) : selectedPortal === "insurer" ? (
+              <>
+                <Link to="/insurance/register" className="cs-btn cs-btn-secondary cs-link-btn">
+                  {t("auth.createInsurerAccount")}
+                </Link>
+                <p className="cs-alert cs-alert-subtle" data-testid="insurance-verification-note">
+                  {t("auth.insuranceVerificationNote")}
+                </p>
+              </>
             ) : (
               <p className="cs-alert cs-alert-subtle" data-testid="doctor-verification-note">
                 {t("auth.doctorVerificationNote")}
