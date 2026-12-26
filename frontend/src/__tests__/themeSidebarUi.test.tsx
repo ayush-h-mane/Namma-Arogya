@@ -263,4 +263,52 @@ describe("Green/Orange/White Palette, Night Mode Toggle, Sidebars & Selection Ba
       expect(css.toLowerCase()).not.toContain(legacyPurpleHex);
     }
   });
+
+  it("supports PortalShell mobile drawer open/close and enforces mobile layout ratio protections", () => {
+    const onSelect = vi.fn();
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/portal/profile"]}>
+          <PortalShell
+            badgeLabel="Patient Portal"
+            subtitle="Ananya Synthetic · NA-1001"
+            navLabel="Patient Portal Sections"
+            sidebarTitle="Health Record"
+            activeId="profile"
+            onSelect={onSelect}
+            items={[
+              { id: "profile", label: "Profile" },
+              { id: "prescriptions", label: "Prescriptions" },
+            ]}
+            onSignOut={vi.fn()}
+          >
+            <div>Mobile Ratio Content</div>
+          </PortalShell>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const sidebar = screen.getByTestId("portal-sidebar");
+    const openBtn = screen.getByTestId("sidebar-mobile-toggle");
+    const closeBtn = screen.getByTestId("sidebar-mobile-close");
+
+    expect(sidebar.className).not.toContain("cs-app-sidebar-open");
+    fireEvent.click(openBtn);
+    expect(sidebar.className).toContain("cs-app-sidebar-open");
+    fireEvent.click(closeBtn);
+    expect(sidebar.className).not.toContain("cs-app-sidebar-open");
+
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const css = fs.readFileSync(path.resolve(here, "../styles.css"), "utf8");
+    const indexHtml = fs.readFileSync(path.resolve(here, "../../index.html"), "utf8");
+
+    expect(indexHtml).toContain("viewport-fit=cover");
+    expect(css).toContain("100dvh");
+    expect(css).toContain("overflow-x: clip");
+    expect(css).toContain(".cs-app-sidebar .cs-app-sidebar-nav");
+    expect(css).toContain("font-size: 16px");
+    expect(css).toContain("env(safe-area-inset-bottom");
+    expect(css).toContain(".cs-auth-form-card");
+    expect(css).toContain("order: -1");
+  });
 });

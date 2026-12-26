@@ -378,7 +378,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
               </p>
             </div>
             {ws.clinics.length > 0 && (
-              <label className="cs-field" htmlFor="manager-clinic-select" style={{ minWidth: 220 }}>
+              <label className="cs-field" htmlFor="manager-clinic-select" style={{ minWidth: 0, width: "100%", maxWidth: 280 }}>
                 <span>Active Facility</span>
                 <select
                   id="manager-clinic-select"

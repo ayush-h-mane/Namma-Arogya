@@ -81,6 +81,8 @@ export function ThemeToggle() {
             type="button"
             data-testid={opt.testId}
             aria-pressed={active}
+            aria-label={opt.label}
+            title={opt.label}
             className={`cs-theme-segment-btn cs-theme-segment-${opt.id} ${
               active ? "cs-theme-segment-active" : ""
             }`}
