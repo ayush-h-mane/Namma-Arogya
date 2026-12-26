@@ -36,6 +36,9 @@ const NursePortalPage = lazy(() =>
 const PharmacyPortalPage = lazy(() =>
   import("./pages/PharmacyPortalPage").then((m) => ({ default: m.PharmacyPortalPage })),
 );
+const ReceptionPortalPage = lazy(() =>
+  import("./pages/ReceptionPortalPage").then((m) => ({ default: m.ReceptionPortalPage })),
+);
 const MfaChallengePage = lazy(() =>
   import("./pages/MfaChallengePage").then((m) => ({ default: m.MfaChallengePage })),
 );
@@ -117,6 +120,10 @@ function AppRoutes() {
             <Route
               path="/pharmacy/*"
               element={<PharmacyPortalPage securityChannel={securityChannel} />}
+            />
+            <Route
+              path="/reception/*"
+              element={<ReceptionPortalPage securityChannel={securityChannel} />}
             />
             <Route
               path="/platform/*"

@@ -39,6 +39,10 @@
   --na-pharmacy-hover: #604529;
   --na-pharmacy-soft: #f7f1e9;
   --na-pharmacy-border: #dfd0be;
+  --na-reception-accent: #3d4f6b;
+  --na-reception-hover: #2f3f57;
+  --na-reception-soft: #eef1f6;
+  --na-reception-border: #c7d0df;
   --na-success: #216347;
   --na-success-bg: #ecf6f1;
   --na-success-border: #bfdcca;
@@ -87,6 +91,13 @@
   --na-accent-hover: var(--na-pharmacy-hover);
   --na-accent-soft: var(--na-pharmacy-soft);
   --na-accent-border: var(--na-pharmacy-border);
+}
+
+.cs-reception-theme {
+  --na-accent: var(--na-reception-accent);
+  --na-accent-hover: var(--na-reception-hover);
+  --na-accent-soft: var(--na-reception-soft);
+  --na-accent-border: var(--na-reception-border);
 }
 
 /* ---------- Clinical Motion Keyframes ---------- */
@@ -363,7 +374,7 @@ a {
 
 .cs-role-grid-secondary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.9rem;
 }
 
@@ -451,6 +462,12 @@ a {
   --card-border: var(--na-pharmacy-border);
 }
 
+.cs-role-card-reception {
+  --card-accent: var(--na-reception-accent);
+  --card-soft: var(--na-reception-soft);
+  --card-border: var(--na-reception-border);
+}
+
 .cs-stagger-1 {
   animation-delay: 20ms;
 }
@@ -465,6 +482,9 @@ a {
 }
 .cs-stagger-5 {
   animation-delay: 200ms;
+}
+.cs-stagger-6 {
+  animation-delay: 245ms;
 }
 
 .cs-role-icon {

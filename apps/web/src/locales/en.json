@@ -31,6 +31,9 @@
     "pharmacyOptionTitle": "Pharmacist / Chemist",
     "pharmacyOptionDesc": "Verify doctor-finalized prescriptions by Patient ID and record audited medicine dispensing.",
     "pharmacyOptionAction": "Continue to Pharmacy Portal",
+    "receptionOptionTitle": "Receptionist / Front Desk",
+    "receptionOptionDesc": "Check in arriving patients, issue queue tokens, and manage clinic appointment slots.",
+    "receptionOptionAction": "Continue to Reception Portal",
     "changePortal": "Change role",
     "signInTitle": "Sign in to Namma Arogya",
     "patientSignInTitle": "Patient Sign In",
@@ -45,6 +48,9 @@
     "pharmacySignInTitle": "Pharmacist / Chemist Sign In",
     "pharmacySignInHint": "Sign in with your facility-provisioned pharmacist credentials to verify and dispense prescriptions.",
     "pharmacyVerificationNote": "Pharmacist accounts are provisioned by your clinic or hospital owner. Full private clinical history is never exposed here.",
+    "receptionSignInTitle": "Receptionist / Front Desk Sign In",
+    "receptionSignInHint": "Sign in with your facility-provisioned front-desk credentials to manage patient check-ins and appointments.",
+    "receptionVerificationNote": "Receptionist accounts are provisioned by your clinic or hospital owner. Clinical notes, diagnoses, and reports are never exposed here.",
     "createOwnerAccount": "New facility? Register your Clinic or Hospital",
     "doctorVerificationNote": "Doctor accounts are verified and provisioned through participating clinics. Patient accounts cannot sign in here.",
     "email": "Email address",
@@ -175,6 +181,9 @@
     "badge": "Pharmacy Portal",
     "readyToDispense": "Ready to dispense",
     "dispensed": "Dispensed"
+  },
+  "reception": {
+    "badge": "Reception / Front Desk Portal"
   },
   "workspace": {
     "foundationTitle": "Clinic Workspace Foundation",

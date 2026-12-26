@@ -24,7 +24,7 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders all 5 role portal cards with balanced grouping, trust strip, and 1-click Kannada LanguageToggle", async () => {
+  it("renders all 6 role portal cards with balanced grouping, trust strip, and 1-click Kannada LanguageToggle", async () => {
     render(
       <MemoryRouter initialEntries={["/login"]}>
         <Routes>
@@ -38,22 +38,29 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     expect(screen.getByTestId("choose-owner-portal")).toBeInTheDocument();
     expect(screen.getByTestId("choose-nurse-portal")).toBeInTheDocument();
     expect(screen.getByTestId("choose-pharmacy-portal")).toBeInTheDocument();
+    expect(screen.getByTestId("choose-reception-portal")).toBeInTheDocument();
     expect(screen.getByLabelText("Privacy guarantees")).toBeInTheDocument();
 
-    // Select Pharmacy Portal and toggle language via 1-click segmented button
-    fireEvent.click(screen.getByTestId("choose-pharmacy-portal"));
-    expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent("Pharmacy Portal");
+    // Select Reception Portal and toggle language via 1-click segmented button
+    fireEvent.click(screen.getByTestId("choose-reception-portal"));
+    expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent(
+      "Reception / Front Desk Portal",
+    );
 
     const toggle = screen.getByTestId("language-toggle");
     expect(toggle).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "ಕನ್ನಡ" }));
 
     await waitFor(() => {
-      expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent("ಫಾರ್ಮಸಿ ಪೋರ್ಟಲ್");
+      expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent(
+        "ರಿಸೆಪ್ಷನ್ / ಫ್ರಂಟ್ ಡೆಸ್ಕ್ ಪೋರ್ಟಲ್",
+      );
     });
 
     fireEvent.click(screen.getByRole("button", { name: /ಪಾಸ್‌ವರ್ಡ್ ಮರೆತಿರಾ/i }));
-    expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent("ಫಾರ್ಮಸಿ ಪೋರ್ಟಲ್");
+    expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent(
+      "ರಿಸೆಪ್ಷನ್ / ಫ್ರಂಟ್ ಡೆಸ್ಕ್ ಪೋರ್ಟಲ್",
+    );
   });
 
   it("provides explicit id/name attributes and an accessible password visibility toggle on login", () => {

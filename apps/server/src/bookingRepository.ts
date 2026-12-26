@@ -37,8 +37,10 @@ export interface DirectoryClinicDTO {
 export interface DoctorQueueAppointmentDTO extends AppointmentDTO {
   readonly patient_name: string;
   readonly patient_namma_arogya_id: string;
-  readonly booked_by_role: "doctor" | "patient";
+  readonly booked_by_role: "doctor" | "patient" | "receptionist";
   readonly cancellation_reason: string | null;
+  readonly queue_token: string | null;
+  readonly checked_in_at: string | null;
 }
 
 export class BookingError extends Error {
@@ -275,7 +277,7 @@ export class PostgresBookingRepository implements BookingRepository {
         `select id
          from public.appointments
          where doctor_user_id = $1
-           and status = 'scheduled'
+           and status in ('scheduled', 'checked_in')
            and scheduled_start_at < $3::timestamptz
            and scheduled_end_at > $2::timestamptz
          limit 1`,
@@ -350,6 +352,8 @@ export class PostgresBookingRepository implements BookingRepository {
         scheduled_end_at: toIso(row.scheduled_end_at),
         visit_type: row.visit_type,
         status: row.status,
+        queue_token: null,
+        checked_in_at: null,
         notes: row.notes,
         created_at: toIso(row.created_at),
         booked_by_role: "patient",
@@ -386,7 +390,9 @@ export class PostgresBookingRepository implements BookingRepository {
         scheduled_start_at: Date;
         scheduled_end_at: Date;
         visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
-        status: "scheduled" | "completed" | "cancelled";
+        status: "scheduled" | "checked_in" | "completed" | "cancelled" | "no_show";
+        queue_token: string | null;
+        checked_in_at: Date | null;
         notes: string;
         created_at: Date;
       }>(
@@ -394,7 +400,7 @@ export class PostgresBookingRepository implements BookingRepository {
            a.id, a.patient_id, a.clinic_id, c.name as clinic_name, c.city as clinic_city,
            a.doctor_user_id, dp.full_name as doctor_name, dp.specialty as doctor_specialty,
            a.encounter_id, a.scheduled_start_at, a.scheduled_end_at, a.visit_type, a.status,
-           a.notes, a.created_at
+           a.queue_token, a.checked_in_at, a.notes, a.created_at
          from public.appointments a
          join public.patients p on p.id = a.patient_id and p.user_id = $2
          join public.clinics c on c.id = a.clinic_id
@@ -458,6 +464,8 @@ export class PostgresBookingRepository implements BookingRepository {
         scheduled_end_at: toIso(row.scheduled_end_at),
         visit_type: row.visit_type,
         status: "cancelled",
+        queue_token: row.queue_token,
+        checked_in_at: row.checked_in_at ? toIso(row.checked_in_at) : null,
         notes: row.notes,
         created_at: toIso(row.created_at),
       };
@@ -489,10 +497,12 @@ export class PostgresBookingRepository implements BookingRepository {
       scheduled_start_at: Date;
       scheduled_end_at: Date;
       visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
-      status: "scheduled" | "completed" | "cancelled";
+      status: "scheduled" | "checked_in" | "completed" | "cancelled" | "no_show";
       notes: string;
-      booked_by_role: "doctor" | "patient";
+      booked_by_role: "doctor" | "patient" | "receptionist";
       cancellation_reason: string | null;
+      queue_token: string | null;
+      checked_in_at: Date | null;
       created_at: Date;
     }>(
       `select
@@ -500,15 +510,15 @@ export class PostgresBookingRepository implements BookingRepository {
          a.clinic_id, c.name as clinic_name, c.city as clinic_city,
          a.doctor_user_id, dp.full_name as doctor_name, dp.specialty as doctor_specialty,
          a.encounter_id, a.scheduled_start_at, a.scheduled_end_at, a.visit_type, a.status,
-         a.notes, a.booked_by_role, a.cancellation_reason, a.created_at
+         a.notes, a.booked_by_role, a.cancellation_reason, a.queue_token, a.checked_in_at, a.created_at
        from public.appointments a
        join public.patients p on p.id = a.patient_id
        join public.clinics c on c.id = a.clinic_id
        join public.doctor_profiles dp on dp.user_id = a.doctor_user_id
        where a.clinic_id = $1::uuid and a.doctor_user_id = $2
        order by
-         case when a.status = 'scheduled' then 0 else 1 end,
-         a.scheduled_start_at asc
+         case when a.status = 'checked_in' then 0 when a.status = 'scheduled' then 1 else 2 end,
+         coalesce(a.checked_in_at, a.scheduled_start_at) asc
        limit 50`,
       [params.clinicId, params.doctorUserId],
     );
@@ -532,6 +542,8 @@ export class PostgresBookingRepository implements BookingRepository {
       notes: r.notes,
       booked_by_role: r.booked_by_role,
       cancellation_reason: r.cancellation_reason,
+      queue_token: r.queue_token,
+      checked_in_at: r.checked_in_at ? toIso(r.checked_in_at) : null,
       created_at: toIso(r.created_at),
     }));
   }
@@ -564,10 +576,12 @@ export class PostgresBookingRepository implements BookingRepository {
         scheduled_start_at: Date;
         scheduled_end_at: Date;
         visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
-        status: "scheduled" | "completed" | "cancelled";
+        status: "scheduled" | "checked_in" | "completed" | "cancelled" | "no_show";
         notes: string;
-        booked_by_role: "doctor" | "patient";
+        booked_by_role: "doctor" | "patient" | "receptionist";
         cancellation_reason: string | null;
+        queue_token: string | null;
+        checked_in_at: Date | null;
         created_at: Date;
       }>(
         `select
@@ -575,7 +589,7 @@ export class PostgresBookingRepository implements BookingRepository {
            a.clinic_id, c.name as clinic_name, c.city as clinic_city,
            a.doctor_user_id, dp.full_name as doctor_name, dp.specialty as doctor_specialty,
            a.encounter_id, a.scheduled_start_at, a.scheduled_end_at, a.visit_type, a.status,
-           a.notes, a.booked_by_role, a.cancellation_reason, a.created_at
+           a.notes, a.booked_by_role, a.cancellation_reason, a.queue_token, a.checked_in_at, a.created_at
          from public.appointments a
          join public.patients p on p.id = a.patient_id
          join public.clinics c on c.id = a.clinic_id
@@ -593,7 +607,7 @@ export class PostgresBookingRepository implements BookingRepository {
           "No matching appointment exists in your active clinic queue.",
         );
       }
-      if (row.status !== "scheduled") {
+      if (row.status !== "scheduled" && row.status !== "checked_in") {
         throw new BookingError(
           409,
           "APPOINTMENT_ALREADY_FINAL",
@@ -646,6 +660,8 @@ export class PostgresBookingRepository implements BookingRepository {
         notes: row.notes,
         booked_by_role: row.booked_by_role,
         cancellation_reason: nextReason,
+        queue_token: row.queue_token,
+        checked_in_at: row.checked_in_at ? toIso(row.checked_in_at) : null,
         created_at: toIso(row.created_at),
       };
     } catch (err) {

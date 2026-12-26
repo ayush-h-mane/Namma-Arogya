@@ -50,7 +50,7 @@ export class ApiProblemError extends Error {
   }
 }
 
-export type PortalRole = "patient" | "doctor" | "owner" | "nurse" | "pharmacist";
+export type PortalRole = "patient" | "doctor" | "owner" | "nurse" | "pharmacist" | "receptionist";
 
 export interface AuthTokenResponse {
   session_active?: boolean;
@@ -253,7 +253,9 @@ export interface ClinicalAppointment {
   scheduled_start_at: string;
   scheduled_end_at: string;
   visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
-  status: "scheduled" | "completed" | "cancelled";
+  status: "scheduled" | "checked_in" | "completed" | "cancelled" | "no_show";
+  queue_token?: string | null;
+  checked_in_at?: string | null;
   notes: string;
   created_at: string;
 }
@@ -279,8 +281,10 @@ export interface DirectoryClinic {
 export interface DoctorQueueAppointment extends ClinicalAppointment {
   patient_name: string;
   patient_namma_arogya_id: string;
-  booked_by_role: "doctor" | "patient";
+  booked_by_role: "doctor" | "patient" | "receptionist";
   cancellation_reason: string | null;
+  queue_token?: string | null;
+  checked_in_at?: string | null;
 }
 
 export interface RecentEncounterHeadline {
@@ -1328,5 +1332,122 @@ export const pharmacyApi = {
     apiRequest<PrescriptionDispenseLog>(
       `/api/v1/pharmacy/prescriptions/${encodeURIComponent(prescriptionId)}/dispense`,
       { method: "POST", body: payload },
+    ),
+};
+
+export type ReceptionAppointmentStatus =
+  | "scheduled"
+  | "checked_in"
+  | "completed"
+  | "cancelled"
+  | "no_show";
+
+export interface ReceptionistProfile {
+  user_id: string;
+  full_name: string;
+  staff_role: "receptionist";
+  license_number: string | null;
+  verification_status: string;
+}
+
+export interface ReceptionClinicMembership {
+  membership_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_slug: string;
+  city: string;
+}
+
+export interface ReceptionClinicDoctor {
+  clinic_id: string;
+  doctor_user_id: string;
+  full_name: string;
+  registration_number: string;
+  discipline: "medical" | "dental";
+  specialty: string;
+}
+
+export interface ReceptionQueueAppointment {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_city: string;
+  doctor_user_id: string;
+  doctor_name: string;
+  doctor_specialty: string;
+  encounter_id: string | null;
+  scheduled_start_at: string;
+  scheduled_end_at: string;
+  visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
+  status: ReceptionAppointmentStatus;
+  booked_by_role: "doctor" | "patient" | "receptionist";
+  cancellation_reason: string | null;
+  queue_token: string | null;
+  checked_in_at: string | null;
+  checked_in_by_name: string | null;
+  notes: string;
+  created_at: string;
+}
+
+export interface ReceptionPatientLookupResult {
+  patient_id: string;
+  namma_arogya_id: string;
+  full_name: string;
+  preferred_locale: "en" | "kn";
+}
+
+export interface ReceptionWorkspace {
+  receptionist: ReceptionistProfile;
+  clinics: ReceptionClinicMembership[];
+  doctors: ReceptionClinicDoctor[];
+  queue: ReceptionQueueAppointment[];
+}
+
+export const receptionApi = {
+  getWorkspace: (clinicId?: string, signal?: AbortSignal) =>
+    apiRequest<ReceptionWorkspace>(
+      clinicId
+        ? `/api/v1/reception/workspace?clinic_id=${encodeURIComponent(clinicId)}`
+        : "/api/v1/reception/workspace",
+      { signal },
+    ),
+
+  lookupPatient: (payload: { clinic_id: string; namma_arogya_id: string }) =>
+    apiRequest<ReceptionPatientLookupResult>("/api/v1/reception/patients/lookup", {
+      method: "POST",
+      body: payload,
+    }),
+
+  bookAppointment: (payload: {
+    clinic_id: string;
+    namma_arogya_id: string;
+    doctor_user_id: string;
+    scheduled_start_at: string;
+    scheduled_end_at: string;
+    visit_type: "consultation" | "follow_up" | "dental_procedure" | "review";
+    notes: string;
+    check_in_immediately: boolean;
+  }) =>
+    apiRequest<ReceptionQueueAppointment>("/api/v1/reception/appointments", {
+      method: "POST",
+      body: payload,
+    }),
+
+  checkInAppointment: (appointmentId: string) =>
+    apiRequest<ReceptionQueueAppointment>(
+      `/api/v1/reception/appointments/${encodeURIComponent(appointmentId)}/check-in`,
+      { method: "POST" },
+    ),
+
+  updateAppointmentStatus: (
+    appointmentId: string,
+    payload: { status: "cancelled" | "no_show"; reason?: string },
+  ) =>
+    apiRequest<ReceptionQueueAppointment>(
+      `/api/v1/reception/appointments/${encodeURIComponent(appointmentId)}`,
+      { method: "PATCH", body: payload },
     ),
 };

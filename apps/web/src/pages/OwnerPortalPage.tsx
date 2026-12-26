@@ -16,7 +16,7 @@ interface OwnerPortalPageProps {
 }
 
 type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility";
-type OwnerRoleFilter = "all" | "doctor" | "nurse" | "pharmacist" | "clinic_owner";
+type OwnerRoleFilter = "all" | "doctor" | "nurse" | "pharmacist" | "receptionist" | "clinic_owner";
 
 export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const { t } = useTranslation();
@@ -394,6 +394,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                             ["doctor", "Doctors"],
                             ["nurse", "Nurses"],
                             ["pharmacist", "Pharmacists"],
+                            ["receptionist", "Receptionists"],
                             ["clinic_owner", "Owners"],
                           ] as const
                         ).map(([roleKey, label]) => (

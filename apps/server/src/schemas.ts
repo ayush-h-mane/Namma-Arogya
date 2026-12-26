@@ -135,7 +135,9 @@ export const LoginSchema = z
       .max(254)
       .transform((v) => v.toLowerCase()),
     password: z.string().min(1).max(128),
-    portal_role: z.enum(["patient", "doctor", "owner", "nurse", "pharmacist"]).optional(),
+    portal_role: z
+      .enum(["patient", "doctor", "owner", "nurse", "pharmacist", "receptionist"])
+      .optional(),
   })
   .strict();
 
@@ -680,6 +682,55 @@ export const RecordPrescriptionDispenseSchema = z
       .max(1000)
       .transform((v) => v.trim())
       .default(""),
+  })
+  .strict();
+
+export const ReceptionPatientLookupSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select your assigned clinic or hospital."),
+    namma_arogya_id: z
+      .string()
+      .trim()
+      .min(5, "Enter a Namma Arogya Patient ID (e.g., NA-XXXX-XXXX-C).")
+      .max(32, "Patient ID exceeds maximum length."),
+  })
+  .strict();
+
+export const ReceptionBookAppointmentSchema = z
+  .object({
+    clinic_id: z.string().uuid("Select your assigned clinic or hospital."),
+    namma_arogya_id: z
+      .string()
+      .trim()
+      .min(5, "Enter a Namma Arogya Patient ID (e.g., NA-XXXX-XXXX-C).")
+      .max(32, "Patient ID exceeds maximum length."),
+    doctor_user_id: z.string().min(2, "Select a verified doctor.").max(128),
+    scheduled_start_at: z.string().datetime({ offset: true }),
+    scheduled_end_at: z.string().datetime({ offset: true }),
+    visit_type: z
+      .enum(["consultation", "follow_up", "dental_procedure", "review"])
+      .default("consultation"),
+    notes: z
+      .string()
+      .max(500)
+      .transform((v) => v.trim())
+      .default(""),
+    check_in_immediately: z.boolean().default(false),
+  })
+  .strict()
+  .refine(
+    (d) => new Date(d.scheduled_end_at).getTime() > new Date(d.scheduled_start_at).getTime(),
+    { message: "scheduled_end_at must be after scheduled_start_at." },
+  );
+
+export const ReceptionUpdateAppointmentStatusSchema = z
+  .object({
+    status: z.enum(["cancelled", "no_show"]),
+    reason: z
+      .string()
+      .max(200)
+      .transform((v) => v.trim())
+      .optional(),
   })
   .strict();
 
