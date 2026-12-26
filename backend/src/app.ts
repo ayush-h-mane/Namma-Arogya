@@ -19,10 +19,15 @@ import { BillingPortalError, type BillingRepository } from "./billingRepository.
 import { BookingError, type BookingRepository } from "./bookingRepository.js";
 import { ClinicalDomainError, type ClinicalRepository } from "./clinicalRepository.js";
 import {
+  ConsentFamilyPortalError,
+  type ConsentFamilyRepository,
+} from "./consentFamilyRepository.js";
+import {
   DoctorAccessError,
   DoctorSessionConflictError,
   type DoctorRepository,
 } from "./doctorRepository.js";
+import { FinancialsPortalError, type FinancialsRepository } from "./financialsRepository.js";
 import { LabPortalError, type LabRepository } from "./labRepository.js";
 import {
   PatientAccessGrantRequiredError,
@@ -38,12 +43,19 @@ import {
   FixedWindowRateLimiter,
   type RateLimitDecision,
 } from "./rateLimit.js";
+import { ManagerPortalError, type ManagerRepository } from "./managerRepository.js";
 import { MfaError, type MfaRepository } from "./mfaRepository.js";
 import { NursePortalError, type NurseRepository } from "./nurseRepository.js";
 import { OwnerPortalError, type OwnerRepository } from "./ownerRepository.js";
+import {
+  PharmacyInventoryError,
+  type PharmacyInventoryRepository,
+} from "./pharmacyInventoryRepository.js";
 import { PharmacyPortalError, type PharmacyRepository } from "./pharmacyRepository.js";
+import { PlatformPortalError, type PlatformRepository } from "./platformRepository.js";
 import { ReceptionPortalError, type ReceptionRepository } from "./receptionRepository.js";
 import type { ReportRepository } from "./reportRepository.js";
+import { handleV3Routes } from "./v3Routes.js";
 import {
   DuplicatePatientError,
   PatientIdAllocationError,
@@ -163,8 +175,14 @@ export interface ApiAppDependencies {
   readonly receptionRepo?: ReceptionRepository;
   readonly labRepo?: LabRepository;
   readonly billingRepo?: BillingRepository;
+  readonly consentFamilyRepo?: ConsentFamilyRepository;
+  readonly managerRepo?: ManagerRepository;
+  readonly pharmacyInventoryRepo?: PharmacyInventoryRepository;
+  readonly financialsRepo?: FinancialsRepository;
+  readonly platformRepo?: PlatformRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
+  readonly requireWriteConsentOtp?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -596,20 +614,84 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           : { profile: null, clinics: [] };
         const isActiveLabTech =
           labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0;
+        const managerCtx = deps.managerRepo
+          ? await deps.managerRepo.getManagerContext(result.user.id)
+          : { profile: null, clinics: [] };
+        const isActiveManager =
+          managerCtx.profile?.verification_status === "verified" &&
+          managerCtx.clinics.length > 0;
+        const platformAdmin = deps.platformRepo
+          ? await deps.platformRepo.getPlatformAdminContext(result.user.id)
+          : null;
+        const isPlatformAdmin = platformAdmin?.status === "active";
         const requestedPortal = parsed.data.portal_role;
-        const actualPortalLabel = isVerifiedDoctor
-          ? "doctor"
-          : isActiveOwner
-            ? "owner"
-            : isActiveNurse
-              ? "nurse"
-              : isActivePharmacist
-                ? "pharmacist"
-                : isActiveReceptionist
-                  ? "receptionist"
-                  : isActiveLabTech
-                    ? "lab_technician"
-                    : "patient";
+        const actualPortalLabel = isPlatformAdmin
+          ? "platform_admin"
+          : isVerifiedDoctor
+            ? "doctor"
+            : isActiveOwner
+              ? "owner"
+              : isActiveManager
+                ? "manager"
+                : isActiveNurse
+                  ? "nurse"
+                  : isActivePharmacist
+                    ? "pharmacist"
+                    : isActiveReceptionist
+                      ? "receptionist"
+                      : isActiveLabTech
+                        ? "lab_technician"
+                        : "patient";
+
+        if (requestedPortal === "platform_admin" && !isPlatformAdmin) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "platform_admin",
+              actual_portal: actualPortalLabel,
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Platform governance access denied",
+            detail:
+              "This account does not have active Platform Admin governance privileges.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        if (requestedPortal === "manager" && !isActiveManager) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "manager",
+              actual_portal: actualPortalLabel,
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Manager portal access denied",
+            detail:
+              "This account does not have an active Hospital / Clinic Manager assignment. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "lab_technician" && !isActiveLabTech) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -763,8 +845,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
         if (requestedPortal === "patient") {
           const patientProfile =
+            isPlatformAdmin ||
             isVerifiedDoctor ||
             isActiveOwner ||
+            isActiveManager ||
             isActiveNurse ||
             isActivePharmacist ||
             isActiveReceptionist ||
@@ -777,8 +861,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                   clientIp,
                 });
           if (
+            isPlatformAdmin ||
             isVerifiedDoctor ||
             isActiveOwner ||
+            isActiveManager ||
             isActiveNurse ||
             isActivePharmacist ||
             isActiveReceptionist ||
@@ -794,38 +880,46 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                 event: "auth_portal_role_mismatch",
                 request_id: requestId,
                 requested_portal: "patient",
-                actual_portal: isVerifiedDoctor
-                  ? "doctor"
-                  : isActiveOwner
-                    ? "owner"
-                    : isActiveNurse
-                      ? "nurse"
-                      : isActivePharmacist
-                        ? "pharmacist"
-                        : isActiveReceptionist
-                          ? "receptionist"
-                          : isActiveLabTech
-                            ? "lab_technician"
-                            : "unregistered",
+                actual_portal: isPlatformAdmin
+                  ? "platform_admin"
+                  : isVerifiedDoctor
+                    ? "doctor"
+                    : isActiveOwner
+                      ? "owner"
+                      : isActiveManager
+                        ? "manager"
+                        : isActiveNurse
+                          ? "nurse"
+                          : isActivePharmacist
+                            ? "pharmacist"
+                            : isActiveReceptionist
+                              ? "receptionist"
+                              : isActiveLabTech
+                                ? "lab_technician"
+                                : "unregistered",
               }),
             );
             sendProblem(res, {
               status: 403,
               code: "PORTAL_ROLE_MISMATCH",
               title: "Patient portal access denied",
-              detail: isVerifiedDoctor
-                ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
-                : isActiveOwner
-                  ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
-                  : isActiveNurse
-                    ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
-                    : isActivePharmacist
-                      ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
-                      : isActiveReceptionist
-                        ? "Receptionist accounts cannot sign in through the Patient Portal. Please select Receptionist / Front Desk instead."
-                        : isActiveLabTech
-                          ? "Lab technician accounts cannot sign in through the Patient Portal. Please select Lab / Diagnostic Technician instead."
-                          : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+              detail: isPlatformAdmin
+                ? "Platform Admin accounts cannot sign in through the Patient Portal."
+                : isVerifiedDoctor
+                  ? "Verified doctor accounts cannot sign in through the Patient Portal. Please select Doctor instead."
+                  : isActiveOwner
+                    ? "Clinic owner accounts cannot sign in through the Patient Portal. Please select Clinic / Hospital Owner instead."
+                    : isActiveManager
+                      ? "Hospital / Clinic Manager accounts cannot sign in through the Patient Portal. Please select Manager instead."
+                      : isActiveNurse
+                        ? "Clinic nurse accounts cannot sign in through the Patient Portal. Please select Nurse instead."
+                        : isActivePharmacist
+                          ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
+                          : isActiveReceptionist
+                            ? "Receptionist accounts cannot sign in through the Patient Portal. Please select Receptionist / Front Desk instead."
+                            : isActiveLabTech
+                              ? "Lab technician accounts cannot sign in through the Patient Portal. Please select Lab / Diagnostic Technician instead."
+                              : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -1449,6 +1543,16 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           : { profile: null, clinics: [] };
         const isActiveLabTech =
           labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0;
+        const managerCtx = deps.managerRepo
+          ? await deps.managerRepo.getManagerContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveManager =
+          managerCtx.profile?.verification_status === "verified" &&
+          managerCtx.clinics.length > 0;
+        const platformAdmin = deps.platformRepo
+          ? await deps.platformRepo.getPlatformAdminContext(user.id)
+          : null;
+        const isPlatformAdmin = platformAdmin?.status === "active";
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1471,14 +1575,19 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             user_id: user.id,
             email: user.email,
             status: "active",
-            is_platform_admin: false,
+            is_platform_admin: isPlatformAdmin,
             aal: mfaStatus.aal,
             mfa_enforced_by_role: mfaStatus.mfa_enforced_by_role,
             mfa_required: mfaStatus.mfa_required,
             mfa_enrollment_required: mfaStatus.enrollment_required,
             idle_timeout_minutes: 30,
             profile: {
-              full_name: doctorCtx.profile?.full_name ?? user.name ?? "",
+              full_name:
+                doctorCtx.profile?.full_name ??
+                platformAdmin?.full_name ??
+                managerCtx.profile?.full_name ??
+                user.name ??
+                "",
               preferred_locale: "en",
               timezone: "Asia/Kolkata",
               avatar_storage_path: null,
@@ -1503,19 +1612,23 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             is_verified_doctor: isVerifiedDoctor,
             is_clinic_owner: isClinicOwner,
             owner_profile: ownerProfile,
-            portal_role: isVerifiedDoctor
-              ? "doctor"
-              : isClinicOwner
-                ? "owner"
-                : isActiveNurse
-                  ? "nurse"
-                  : isActivePharmacist
-                    ? "pharmacist"
-                    : isActiveReceptionist
-                      ? "receptionist"
-                      : isActiveLabTech
-                        ? "lab_technician"
-                        : "patient",
+            portal_role: isPlatformAdmin
+              ? "platform_admin"
+              : isVerifiedDoctor
+                ? "doctor"
+                : isClinicOwner
+                  ? "owner"
+                  : isActiveManager
+                    ? "manager"
+                    : isActiveNurse
+                      ? "nurse"
+                      : isActivePharmacist
+                        ? "pharmacist"
+                        : isActiveReceptionist
+                          ? "receptionist"
+                          : isActiveLabTech
+                            ? "lab_technician"
+                            : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -1552,6 +1665,27 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             }
           }
         }
+      }
+
+      // Dispatch V3 Modules A–E routes (inherits global Doctor AAL2 MFA guard above)
+      if (
+        await handleV3Routes({
+          req,
+          res,
+          method,
+          pathname,
+          urlObj,
+          requestId,
+          clientIp,
+          deps,
+          getHeader,
+          readJsonBody,
+          sendJson,
+          sendProblem,
+          formatZodError,
+        })
+      ) {
+        return;
       }
 
       // GET /api/v1/clinics/:clinicIdOrSlug/doctor/workspace (protected by DOC-01 active clinic lease)
@@ -2094,6 +2228,25 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
+        if (deps.requireWriteConsentOtp && deps.consentFamilyRepo) {
+          const consentOk = await deps.consentFamilyRepo.hasActiveWriteConsentSession({
+            doctorUserId: user.id,
+            clinicId: ws.activeSession.clinic_id,
+            patientId: patientIdParam,
+          });
+          if (!consentOk) {
+            sendProblem(res, {
+              status: 403,
+              code: "WRITE_CONSENT_OTP_REQUIRED",
+              title: "Patient consent OTP required",
+              detail:
+                "Verify the patient's consultation consent OTP (or record an emergency override) before creating clinical encounters.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+        }
         const created = await deps.clinicalRepo.createEncounter({
           doctorUserId: user.id,
           clinicId: ws.activeSession.clinic_id,
@@ -2319,6 +2472,25 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             requestId,
           });
           return;
+        }
+        if (deps.requireWriteConsentOtp && deps.consentFamilyRepo) {
+          const consentOk = await deps.consentFamilyRepo.hasActiveWriteConsentSession({
+            doctorUserId: user.id,
+            clinicId: ws.activeSession.clinic_id,
+            patientId: patientIdParam,
+          });
+          if (!consentOk) {
+            sendProblem(res, {
+              status: 403,
+              code: "WRITE_CONSENT_OTP_REQUIRED",
+              title: "Patient consent OTP required",
+              detail:
+                "Verify the patient's consultation consent OTP (or record an emergency override) before adding clinical history.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
         }
         const entry = await deps.clinicalRepo.createHistoryEntry({
           doctorUserId: user.id,
@@ -4286,6 +4458,10 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           contactNumber: parsed.data.contact_number,
           permanentAddress: parsed.data.permanent_address,
           preferredLocale: parsed.data.preferred_locale,
+          bloodGroup: parsed.data.blood_group,
+          emergencyContactName: parsed.data.emergency_contact_name,
+          emergencyContactPhone: parsed.data.emergency_contact_phone,
+          knownAllergiesSummary: parsed.data.known_allergies_summary,
           requestId,
           clientIp,
         });
@@ -4369,6 +4545,61 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof NursePortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof ConsentFamilyPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof ManagerPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof PharmacyInventoryError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof FinancialsPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof PlatformPortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

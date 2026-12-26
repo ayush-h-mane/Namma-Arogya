@@ -25,6 +25,8 @@
     "/reception/*": { "to": "/index.html" },
     "/lab": { "to": "/index.html" },
     "/lab/*": { "to": "/index.html" },
+    "/manager": { "to": "/index.html" },
+    "/manager/*": { "to": "/index.html" },
     "/platform": { "to": "/index.html" },
     "/platform/*": { "to": "/index.html" }
   },

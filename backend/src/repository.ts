@@ -31,6 +31,10 @@ export interface PatientProfileDTO {
   readonly contact_number: string;
   readonly permanent_address: string;
   readonly preferred_locale: "en" | "kn";
+  readonly blood_group: string | null;
+  readonly emergency_contact_name: string | null;
+  readonly emergency_contact_phone: string | null;
+  readonly known_allergies_summary: string | null;
   readonly status: string;
   readonly created_at: string;
   readonly updated_at: string;
@@ -58,6 +62,10 @@ export interface UpdatePatientParams {
   readonly contactNumber?: string;
   readonly permanentAddress?: string;
   readonly preferredLocale?: "en" | "kn";
+  readonly bloodGroup?: string | null;
+  readonly emergencyContactName?: string | null;
+  readonly emergencyContactPhone?: string | null;
+  readonly knownAllergiesSummary?: string | null;
   readonly requestId: string;
   readonly clientIp: string | null;
 }
@@ -96,6 +104,10 @@ interface PatientDbRow {
   contact_number: string;
   permanent_address: string;
   preferred_locale: string;
+  blood_group: string | null;
+  emergency_contact_name: string | null;
+  emergency_contact_phone: string | null;
+  known_allergies_summary: string | null;
   status: string;
   created_at: Date | string;
   updated_at: Date | string;
@@ -126,6 +138,10 @@ function mapProfile(
     contact_number: row.contact_number,
     permanent_address: row.permanent_address,
     preferred_locale: row.preferred_locale === "kn" ? "kn" : "en",
+    blood_group: row.blood_group ?? null,
+    emergency_contact_name: row.emergency_contact_name ?? null,
+    emergency_contact_phone: row.emergency_contact_phone ?? null,
+    known_allergies_summary: row.known_allergies_summary ?? null,
     status: row.status,
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
@@ -202,7 +218,9 @@ export class PostgresPatientRepository implements PatientRepository {
     const patRes = await client.query<PatientDbRow>(
       `
       SELECT id, user_id, namma_arogya_id, full_name, contact_number,
-             permanent_address, preferred_locale, status, created_at, updated_at
+             permanent_address, preferred_locale, blood_group,
+             emergency_contact_name, emergency_contact_phone, known_allergies_summary,
+             status, created_at, updated_at
       FROM public.patients
       WHERE user_id = $1
       LIMIT 1
@@ -245,7 +263,9 @@ export class PostgresPatientRepository implements PatientRepository {
               permanent_address, preferred_locale, status
             ) VALUES ($1, $2, $3, $4, $5, $6, 'active')
             RETURNING id, user_id, namma_arogya_id, full_name, contact_number,
-                      permanent_address, preferred_locale, status, created_at, updated_at
+                      permanent_address, preferred_locale, blood_group,
+                      emergency_contact_name, emergency_contact_phone, known_allergies_summary,
+                      status, created_at, updated_at
             `,
             [
               params.userId,
@@ -366,6 +386,10 @@ export class PostgresPatientRepository implements PatientRepository {
       if (params.contactNumber !== undefined) updatedFields.push("contact_number");
       if (params.permanentAddress !== undefined) updatedFields.push("permanent_address");
       if (params.preferredLocale !== undefined) updatedFields.push("preferred_locale");
+      if (params.bloodGroup !== undefined) updatedFields.push("blood_group");
+      if (params.emergencyContactName !== undefined) updatedFields.push("emergency_contact_name");
+      if (params.emergencyContactPhone !== undefined) updatedFields.push("emergency_contact_phone");
+      if (params.knownAllergiesSummary !== undefined) updatedFields.push("known_allergies_summary");
       updatedFields.sort();
 
       await client.query(
@@ -376,14 +400,26 @@ export class PostgresPatientRepository implements PatientRepository {
           contact_number = COALESCE($2, contact_number),
           permanent_address = COALESCE($3, permanent_address),
           preferred_locale = COALESCE($4, preferred_locale),
+          blood_group = CASE WHEN $5::boolean THEN $6 ELSE blood_group END,
+          emergency_contact_name = CASE WHEN $7::boolean THEN $8 ELSE emergency_contact_name END,
+          emergency_contact_phone = CASE WHEN $9::boolean THEN $10 ELSE emergency_contact_phone END,
+          known_allergies_summary = CASE WHEN $11::boolean THEN $12 ELSE known_allergies_summary END,
           updated_at = now()
-        WHERE id = $5 AND user_id = $6
+        WHERE id = $13 AND user_id = $14
         `,
         [
           params.fullName ?? null,
           params.contactNumber ?? null,
           params.permanentAddress ?? null,
           params.preferredLocale ?? null,
+          params.bloodGroup !== undefined,
+          params.bloodGroup ?? null,
+          params.emergencyContactName !== undefined,
+          params.emergencyContactName ?? null,
+          params.emergencyContactPhone !== undefined,
+          params.emergencyContactPhone ?? null,
+          params.knownAllergiesSummary !== undefined,
+          params.knownAllergiesSummary ?? null,
           existing.patient_id,
           params.userId,
         ],

@@ -10,7 +10,7 @@ Namma Arogya is a bilingual (**English / ಕನ್ನಡ**) multi-portal healthc
 
 ---
 
-## Strictly Isolated Role Portals (7 Portals)
+## Strictly Isolated Role Portals (9 Backend Portals)
 
 Every portal enforces strict role isolation on sign-in (`403 PORTAL_ROLE_MISMATCH`), `/api/v1/auth/me`, and API route guards with zero cross-portal bleed:
 
@@ -23,6 +23,8 @@ Every portal enforces strict role isolation on sign-in (`403 PORTAL_ROLE_MISMATC
 | **Pharmacist / Chemist Portal** | `/pharmacy/*` | Owner-provisioned pharmacists only; rate-limited Patient ID lookup returning **finalized/amended prescriptions only** and immutable dispensing logs — zero private doctor notes, diagnoses, history, reports, or contact PII. |
 | **Receptionist / Front-Desk Portal** | `/reception/*` | Owner-provisioned receptionists only; zero-PHI Patient ID lookup (`patient_id`, `namma_arogya_id`, `full_name`, `preferred_locale` only), walk-in booking & scheduled appointment check-in issuing IST daily sequential queue tokens (`Q-001`, `Q-002`, ...), and `no_show` / `cancelled` queue management. |
 | **Lab / Diagnostic Technician Portal** | `/lab/*` | Owner-provisioned lab technicians only; clinic-scoped doctor-ordered diagnostic tests, sample collection workflow, and 2-phase S3 upload with server-side magic-byte & SHA-256 verification auto-completing orders and publishing verified reports to the ordering encounter. |
+| **Hospital / Clinic Manager API (`clinic_admin`)** | `/manager/*` | Facility-scoped staff roster, shift scheduling, ward/bed occupancy, live operational counts, nurse handover/escalation oversight, payroll, and clinic expense tracking with strictly zero individual patient PHI. |
+| **Platform Admin API (`platform_admin`)** | `/platform/*` | Internal operator verification queue (clinics, doctors, pharmacists) and zero-PHI security event & emergency-override oversight. |
 
 ---
 
@@ -38,6 +40,7 @@ Every portal enforces strict role isolation on sign-in (`403 PORTAL_ROLE_MISMATC
 | **Slice 6 — Pre-PHI Security Gates & Doctor MFA (`AAL2`)** | RFC 6238 TOTP authenticator enrollment/verification + scrypt recovery codes, strict HTTP security headers + SPA CSP, and automated live verification via `backend/scripts/verify-pre-phi-gates.mjs` (18/18 gates). |
 | **Track B — Calm Clinical UI/UX & Motion** | Warm linen (`#f6f4ee`) theme, role-distinct muted accents, GPU-composited motion honoring `prefers-reduced-motion`, route-based lazy code-splitting, 1-click EN/ಕನ್ನಡ toggle, local QR Patient ID modal, clickable KPI strips, and printable summary/Rx views. |
 | **Track C — Booking & Hospital/Clinic Modules 1–6** | Participating clinic directory & patient self-service booking/cancellation + Module 1 (Facility Owner), Module 2 (Nurse), Module 3 (Pharmacy), Module 4 (Reception / Front Desk), Module 5 (Lab / Diagnostic Technician + S3 report upload), Module 6 (Clinic Billing & Printable GST-Ready Receipts), and PostgreSQL 17 `audit_logs` / `42P08` schema guardrails (`auditSqlSchema.test.ts`). |
+| **Track V3 — Modules A–E Complete Backend & Database** | 16 additional PostgreSQL 17 tables (42 total across 18 migrations): patient family linking, consultation write-consent OTPs, immutable emergency overrides & notifications (Module A); manager shifts, beds, inpatient admissions, nurse handovers & escalations (Module B); pharmacy batch/expiry inventory & substitution approvals (Module C); pharmacy bills, staff payroll, expenses & owner multi-clinic P&L analytics (Module D); platform governance, doctor Rx templates & referrals (Module E). |
 
 ---
 
@@ -48,7 +51,7 @@ frontend/                    # React 19 + Vite + TypeScript zero-PHI bilingual S
 backend/                     # Node.js 24 TypeScript API (@aws-amplifygen3/adapter-nodejs, pg, Zod, S3 SDK)
   scripts/                   # Pre-PHI gate verifier (verify-pre-phi-gates.mjs) & operator scripts
 database/                    # Database schema reference, migration inventory & Amplify Gen 3 DB CLI runbook
-migrations/                  # 13 additive PostgreSQL 17 SQL migrations (must live at root next to amplify.jsonc)
+migrations/                  # 18 additive PostgreSQL 17 SQL migrations (must live at root next to amplify.jsonc)
 docs/                        # Namma Arogya V1 requirements & architecture gap analysis
 amplify.jsonc                # AWS Amplify Gen 3 app, auth, build & SPA route configuration
 .github/workflows/ci.yml     # Automated CI (LF migration check, security scan, typecheck, Vitest, Amplify build)

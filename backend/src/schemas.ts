@@ -113,6 +113,30 @@ export const UpdatePatientProfileSchema = z
       .transform((v, ctx) => normalizeNonBlank(v, "Permanent address", 5, ctx))
       .optional(),
     preferred_locale: z.enum(["en", "kn"]).optional(),
+    blood_group: z
+      .enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"])
+      .nullable()
+      .optional(),
+    emergency_contact_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Emergency contact name", 2, ctx))
+      .nullable()
+      .optional(),
+    emergency_contact_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx))
+      .nullable()
+      .optional(),
+    known_allergies_summary: z
+      .string()
+      .max(500)
+      .transform((v) => v.trim())
+      .nullable()
+      .optional(),
   })
   .strict()
   .refine(
@@ -120,7 +144,11 @@ export const UpdatePatientProfileSchema = z
       data.full_name !== undefined ||
       data.contact_number !== undefined ||
       data.permanent_address !== undefined ||
-      data.preferred_locale !== undefined,
+      data.preferred_locale !== undefined ||
+      data.blood_group !== undefined ||
+      data.emergency_contact_name !== undefined ||
+      data.emergency_contact_phone !== undefined ||
+      data.known_allergies_summary !== undefined,
     { message: "Provide at least one profile field to update." },
   );
 
@@ -144,6 +172,8 @@ export const LoginSchema = z
         "pharmacist",
         "receptionist",
         "lab_technician",
+        "manager",
+        "platform_admin",
       ])
       .optional(),
   })
@@ -865,6 +895,377 @@ export const VoidClinicBillSchema = z
       .min(5)
       .max(240)
       .transform((v, ctx) => normalizeNonBlank(v, "Void reason", 5, ctx)),
+  })
+  .strict();
+
+// V3 Module A — Consent OTP, Emergency Override & Family Linking
+export const CreateFamilyLinkSchema = z
+  .object({
+    dependent_namma_arogya_id: z.string().trim().min(6).max(32),
+    relationship: z.enum(["child", "parent", "spouse", "guardian", "other"]),
+    can_view_records: z.boolean().default(true),
+    can_approve_emergency: z.boolean().default(true),
+  })
+  .strict();
+
+export const RequestWriteConsentOtpSchema = z
+  .object({
+    purpose: z
+      .string()
+      .min(3)
+      .max(48)
+      .transform((v, ctx) => normalizeNonBlank(v, "Purpose", 3, ctx))
+      .default("consultation_write"),
+  })
+  .strict();
+
+export const VerifyWriteConsentOtpSchema = z
+  .object({
+    otp_code: z.string().trim().regex(/^\d{6}$/, "OTP must be a 6-digit numeric code."),
+  })
+  .strict();
+
+export const CreateEmergencyOverrideSchema = z
+  .object({
+    clinical_urgency: z.enum(["unconscious", "life_threatening", "trauma", "other_emergency"]),
+    override_reason: z
+      .string()
+      .min(10)
+      .max(500)
+      .transform((v, ctx) => normalizeNonBlank(v, "Emergency override reason", 10, ctx)),
+  })
+  .strict();
+
+// V3 Module B — Manager Shifts, Beds, Admissions, Handovers & Escalations
+export const UpsertStaffShiftSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    staff_user_id: z.string().trim().min(2).max(128),
+    ward_or_department: z
+      .string()
+      .min(2)
+      .max(100)
+      .transform((v, ctx) => normalizeNonBlank(v, "Ward or department", 2, ctx)),
+    shift_label: z.enum(["morning", "evening", "night", "general"]),
+    shift_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Shift date must use YYYY-MM-DD."),
+    status: z.enum(["scheduled", "on_duty", "completed", "on_leave", "cancelled"]).default("scheduled"),
+    notes: z
+      .string()
+      .max(300)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const UpdateShiftStatusSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    status: z.enum(["scheduled", "on_duty", "completed", "on_leave", "cancelled"]),
+  })
+  .strict();
+
+export const CreateClinicBedSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    ward_name: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Ward name", 2, ctx)),
+    bed_code: z
+      .string()
+      .min(1)
+      .max(32)
+      .transform((v, ctx) => normalizeNonBlank(v, "Bed code", 1, ctx)),
+    bed_type: z
+      .enum(["general", "semi_private", "private", "icu", "emergency", "maternity", "pediatric"])
+      .default("general"),
+    daily_rate_paise: z.number().int().min(0).max(5_000_000).default(0),
+  })
+  .strict();
+
+export const UpdateBedStatusSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    status: z.enum(["available", "occupied", "maintenance", "reserved"]),
+  })
+  .strict();
+
+export const CreatePatientAdmissionSchema = z
+  .object({
+    bed_id: z.string().uuid().nullable().default(null),
+    ward_name: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Ward name", 2, ctx)),
+    admission_reason: z
+      .string()
+      .min(5)
+      .max(400)
+      .transform((v, ctx) => normalizeNonBlank(v, "Admission reason", 5, ctx)),
+  })
+  .strict();
+
+export const DischargeAdmissionSchema = z
+  .object({
+    discharge_notes: z
+      .string()
+      .max(500)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const CreateNurseHandoverSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    ward_name: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Ward name", 2, ctx)),
+    shift_label: z.enum(["morning", "evening", "night", "general"]),
+    pending_task_count: z.number().int().min(0).max(500).default(0),
+    handover_notes: z
+      .string()
+      .min(5)
+      .max(1000)
+      .transform((v, ctx) => normalizeNonBlank(v, "Handover notes", 5, ctx)),
+  })
+  .strict();
+
+export const EscalateNurseTaskSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    severity: z.enum(["medium", "high", "critical"]).default("high"),
+    reason: z
+      .string()
+      .min(5)
+      .max(400)
+      .transform((v, ctx) => normalizeNonBlank(v, "Escalation reason", 5, ctx)),
+  })
+  .strict();
+
+// V3 Module C — Pharmacy Inventory & Substitutions
+export const UpsertPharmacyInventorySchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    medicine_name: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Medicine name", 2, ctx)),
+    generic_name: z
+      .string()
+      .max(160)
+      .transform((v) => v.trim())
+      .default(""),
+    batch_number: z
+      .string()
+      .min(1)
+      .max(64)
+      .transform((v, ctx) => normalizeNonBlank(v, "Batch number", 1, ctx)),
+    expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expiry date must use YYYY-MM-DD."),
+    quantity_in_stock: z.number().int().min(0).max(1_000_000),
+    reorder_level: z.number().int().min(0).max(100_000).default(10),
+    unit_price_paise: z.number().int().min(0).max(10_000_000),
+  })
+  .strict();
+
+export const AdjustPharmacyStockSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    quantity_delta: z.number().int().min(-100_000).max(100_000),
+    reason: z
+      .string()
+      .min(3)
+      .max(200)
+      .transform((v, ctx) => normalizeNonBlank(v, "Reason", 3, ctx)),
+  })
+  .strict();
+
+export const CreateSubstitutionRequestSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    original_medicine: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Original medicine", 2, ctx)),
+    proposed_medicine: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Proposed medicine", 2, ctx)),
+    reason: z
+      .string()
+      .min(5)
+      .max(300)
+      .transform((v, ctx) => normalizeNonBlank(v, "Reason", 5, ctx)),
+  })
+  .strict();
+
+export const ReviewSubstitutionRequestSchema = z
+  .object({
+    decision: z.enum(["approved", "rejected"]),
+    reviewer_notes: z
+      .string()
+      .max(300)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+// V3 Module D — Financials: Pharmacy Bills, Payroll & Expenses
+export const PharmacyBillLineItemInputSchema = z
+  .object({
+    medicine_name: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Medicine name", 2, ctx)),
+    batch_number: z
+      .string()
+      .max(64)
+      .transform((v) => v.trim())
+      .default(""),
+    quantity: z.number().int().min(1).max(10_000),
+    unit_price_paise: z.number().int().min(0).max(10_000_000),
+    gst_rate_bps: z.number().int().min(0).max(2800).default(1200),
+  })
+  .strict();
+
+export const CreatePharmacyBillSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    namma_arogya_id: z.string().trim().min(6).max(32),
+    prescription_id: z.string().uuid().nullable().default(null),
+    items: z.array(PharmacyBillLineItemInputSchema).min(1).max(30),
+    mark_paid_immediately: z.boolean().default(false),
+    payment_method: z.enum(["cash", "upi", "card", "bank_transfer", "insurance"]).nullable().default(null),
+    payment_reference: z
+      .string()
+      .max(120)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict()
+  .refine((d) => !d.mark_paid_immediately || Boolean(d.payment_method), {
+    message: "Select a payment method when recording immediate payment.",
+  });
+
+export const VoidPharmacyBillSchema = VoidClinicBillSchema;
+
+export const CreatePayrollRecordSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    staff_user_id: z.string().trim().min(2).max(128),
+    pay_period: z.string().regex(/^\d{4}-\d{2}$/, "Pay period must use YYYY-MM."),
+    base_salary_paise: z.number().int().min(0).max(100_000_000),
+    allowances_paise: z.number().int().min(0).max(50_000_000).default(0),
+    deductions_paise: z.number().int().min(0).max(50_000_000).default(0),
+  })
+  .strict();
+
+export const MarkPayrollPaidSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    payment_reference: z
+      .string()
+      .min(3)
+      .max(120)
+      .transform((v, ctx) => normalizeNonBlank(v, "Payment reference", 3, ctx)),
+  })
+  .strict();
+
+export const CreateClinicExpenseSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    category: z.enum(["supplies", "utilities", "equipment", "rent", "maintenance", "other"]),
+    vendor_name: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Vendor name", 2, ctx)),
+    description: z
+      .string()
+      .min(3)
+      .max(400)
+      .transform((v, ctx) => normalizeNonBlank(v, "Description", 3, ctx)),
+    amount_paise: z.number().int().min(1).max(500_000_000),
+    expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expense date must use YYYY-MM-DD."),
+    receipt_reference: z
+      .string()
+      .max(120)
+      .transform((v) => v.trim())
+      .default(""),
+  })
+  .strict();
+
+export const ReviewClinicExpenseSchema = z
+  .object({
+    clinic_id: z.string().uuid().optional(),
+    decision: z.enum(["approved", "rejected"]),
+  })
+  .strict();
+
+// V3 Module E — Platform Governance, Rx Templates & Referrals
+export const ReviewPlatformVerificationSchema = z
+  .object({
+    entity_type: z.enum(["clinic", "doctor", "staff"]),
+    entity_id: z.string().trim().min(2).max(128),
+    decision: z.enum(["verified", "suspended"]),
+  })
+  .strict();
+
+export const RxTemplateItemSchema = z
+  .object({
+    medicine_name: z
+      .string()
+      .min(2)
+      .max(160)
+      .transform((v, ctx) => normalizeNonBlank(v, "Medicine name", 2, ctx)),
+    dosage: z.string().min(1).max(80).transform((v) => v.trim()),
+    frequency: z.string().min(1).max(80).transform((v) => v.trim()),
+    duration: z.string().min(1).max(80).transform((v) => v.trim()),
+    instructions: z.string().max(240).transform((v) => v.trim()).default(""),
+  })
+  .strict();
+
+export const CreateDoctorRxTemplateSchema = z
+  .object({
+    template_name: z
+      .string()
+      .min(2)
+      .max(120)
+      .transform((v, ctx) => normalizeNonBlank(v, "Template name", 2, ctx)),
+    specialty: z.string().max(100).transform((v) => v.trim()).default(""),
+    notes: z.string().max(300).transform((v) => v.trim()).default(""),
+    items: z.array(RxTemplateItemSchema).min(1).max(20),
+  })
+  .strict();
+
+export const CreatePatientReferralSchema = z
+  .object({
+    to_clinic_id: z.string().uuid().nullable().default(null),
+    target_specialty: z
+      .string()
+      .min(2)
+      .max(120)
+      .transform((v, ctx) => normalizeNonBlank(v, "Target specialty", 2, ctx)),
+    urgency: z.enum(["routine", "urgent", "emergency"]).default("routine"),
+    reason: z
+      .string()
+      .min(5)
+      .max(500)
+      .transform((v, ctx) => normalizeNonBlank(v, "Referral reason", 5, ctx)),
+  })
+  .strict();
+
+export const UpdateReferralStatusSchema = z
+  .object({
+    status: z.enum(["accepted", "completed", "cancelled"]),
   })
   .strict();
 
