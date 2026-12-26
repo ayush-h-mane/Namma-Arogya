@@ -13,5 +13,5 @@ amplify.local.json
 **/.env.*
 !**/.env.example
 **/node_modules/
-apps/web/dist/
-apps/server/dist/
+frontend/dist/
+backend/dist/

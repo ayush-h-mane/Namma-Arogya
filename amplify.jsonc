@@ -2,7 +2,7 @@
   "name": "namma-arogya",
   "deploy": {
     "install": "npm ci",
-    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint apps/server/dist/server.js --route /api --static-dir apps/web/dist",
+    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint backend/dist/server.js --route /api --static-dir frontend/dist",
     "output_directory": ".amplify"
   },
   "spa_fallback": "/index.html",

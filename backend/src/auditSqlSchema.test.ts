@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "../../..");
+const repoRoot = path.resolve(here, "../..");
 const migrationsDir = path.join(repoRoot, "migrations");
 const srcDir = here;
 
