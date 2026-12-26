@@ -10,13 +10,19 @@ import { createApiRequestHandler } from "./app.js";
 import { PostgresBillingRepository } from "./billingRepository.js";
 import { PostgresBookingRepository } from "./bookingRepository.js";
 import { PostgresClinicalRepository } from "./clinicalRepository.js";
+import { PostgresConsentFamilyRepository } from "./consentFamilyRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
+import { PostgresFinancialsRepository } from "./financialsRepository.js";
+import { PostgresInsuranceRepository } from "./insuranceRepository.js";
 import { PostgresLabRepository } from "./labRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
+import { PostgresManagerRepository } from "./managerRepository.js";
 import { PostgresMfaRepository } from "./mfaRepository.js";
 import { PostgresNurseRepository } from "./nurseRepository.js";
 import { PostgresOwnerRepository } from "./ownerRepository.js";
+import { PostgresPharmacyInventoryRepository } from "./pharmacyInventoryRepository.js";
 import { PostgresPharmacyRepository } from "./pharmacyRepository.js";
+import { PostgresPlatformRepository } from "./platformRepository.js";
 import { FixedWindowRateLimiter } from "./rateLimit.js";
 import { PostgresReceptionRepository } from "./receptionRepository.js";
 import { PostgresReportRepository } from "./reportRepository.js";
@@ -43,9 +49,16 @@ const pharmacyRepo = new PostgresPharmacyRepository();
 const receptionRepo = new PostgresReceptionRepository();
 const labRepo = new PostgresLabRepository(reportStorage);
 const billingRepo = new PostgresBillingRepository();
+const consentFamilyRepo = new PostgresConsentFamilyRepository();
+const managerRepo = new PostgresManagerRepository();
+const pharmacyInventoryRepo = new PostgresPharmacyInventoryRepository();
+const financialsRepo = new PostgresFinancialsRepository();
+const platformRepo = new PostgresPlatformRepository();
+const insuranceRepo = new PostgresInsuranceRepository();
 const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
+const requireWriteConsentOtp = process.env.REQUIRE_WRITE_CONSENT_OTP === "true";
 
 async function checkBackendHealth(): Promise<boolean> {
   if (!backendUrl) return false;
@@ -71,8 +84,15 @@ const handler = createApiRequestHandler({
   receptionRepo,
   labRepo,
   billingRepo,
+  consentFamilyRepo,
+  managerRepo,
+  pharmacyInventoryRepo,
+  financialsRepo,
+  platformRepo,
+  insuranceRepo,
   mfaRepo,
   enforceDoctorMfa,
+  requireWriteConsentOtp,
   rateLimiter,
   backendHealthCheck: checkBackendHealth,
   appUrl,

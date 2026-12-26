@@ -5,7 +5,7 @@
 
 ---
 
-## PostgreSQL 17 Migration Ledger (13 Additive Migrations)
+## PostgreSQL 17 Migration Ledger (19 Additive Migrations, 48 Tables)
 
 | Migration File | Scope / Key Tables & Functions |
 |---|---|
@@ -17,11 +17,17 @@
 | `20261225231500_namma_arogya_slice6_doctor_mfa.sql` | Doctor TOTP MFA (`AAL2`) factors + scrypt recovery codes |
 | `20261226001500_namma_arogya_v2_booking.sql` | Participating clinic directory & patient self-service `appointments` |
 | `20261226003000_namma_arogya_v2_facility_owner.sql` | Clinic/Hospital Owner registration, facility license uniqueness, role-isolated staff memberships |
-| `20261226004500_namma_arogya_v2_nurse_portal.sql` | Clinic-scoped `nurse_care_tasks` and append-only `patient_vitals_logs` |
+| `20261226004500_namma_arogya_v2_nurse_portal.sql` | Clinic-scoped `nurse_care_tasks` and append-only `patient_vitals_observations` |
 | `20261226011500_namma_arogya_v2_pharmacy_portal.sql` | Append-only `prescription_dispense_logs` with patient read-only RLS |
 | `20261226213000_namma_arogya_v2_receptionist_portal.sql` | IST daily sequential clinic queue tokens (`Q-001`, `Q-002`, ...) & walk-in / check-in state |
 | `20261226214500_namma_arogya_v2_lab_portal.sql` | Clinic-scoped `lab_diagnostic_orders` & verified S3 diagnostic report attachment |
 | `20261226221500_namma_arogya_v2_clinic_billing.sql` | `clinic_bills`, append-only `clinic_bill_items`, integer INR paise GST totals & invoice lock triggers |
+| `20261226230000_namma_arogya_v3_consent_family.sql` | Extended patient profile (`blood_group`, `emergency_contact_*`), `patient_family_links`, `patient_write_consent_otps`, immutable `emergency_override_logs`, `user_notifications` |
+| `20261226231500_namma_arogya_v3_manager_operations.sql` | `staff_shifts`, `clinic_wards_beds`, `patient_admissions`, handover-locked `nurse_shift_handovers`, append-only `nurse_task_escalations` |
+| `20261226233000_namma_arogya_v3_pharmacy_inventory.sql` | Batch/expiry extensions on `prescription_dispense_logs`, `pharmacy_inventory_items`, `prescription_substitution_requests` |
+| `20261226234500_namma_arogya_v3_financials_payroll.sql` | `pharmacy_bills`, append-only `pharmacy_bill_items`, `staff_payroll_records`, `clinic_expense_records` with DB lock triggers |
+| `20261227000000_namma_arogya_v3_platform_referrals.sql` | `platform_admins` (9th portal), `doctor_prescription_templates`, `patient_referrals` |
+| `20261227001500_namma_arogya_v3_health_insurance.sql` | Health Insurance Loop (10th portal `insurer`): `insurer_profiles`, immutable `patient_condition_resolutions`, immutable `insurance_clearance_certificates`, `insurance_policy_catalog`, consented `insurance_underwriting_requests`, purchase-ready `patient_insurance_policies` |
 
 ---
 
@@ -29,7 +35,7 @@
 
 1. **Row Level Security Everywhere:** Every `public.*` table enables RLS (`ENABLE ROW LEVEL SECURITY`) with least-privilege policies using `(select auth.uid())`.
 2. **Hardened Trigger Functions:** All helper/trigger functions live in the `private` schema and pin `SET search_path = ''`.
-3. **Database-Layer Immutability:** Finalized encounters, prescriptions, vitals, dispense logs, bill line items, and forensic `audit_logs` / `security_events` reject post-finalization mutations with `SQLSTATE 55000`.
+3. **Database-Layer Immutability:** Finalized encounters, prescriptions, vitals, dispense logs, clinic/pharmacy bill items, paid bills/payroll, reviewed expenses, handovers, task escalations, emergency overrides, and forensic `audit_logs` / `security_events` reject post-finalization mutations with `SQLSTATE 55000`.
 4. **Immutable Applied Files & LF Line Endings:** Never edit an already-applied migration (`checksum_mismatch`). `.gitattributes` and GitHub Actions CI enforce pure LF (`\n`) across all `migrations/*.sql` files.
 5. **Static SQL Guardrail:** [`backend/src/auditSqlSchema.test.ts`](../backend/src/auditSqlSchema.test.ts) parses all `migrations/*.sql` files on every `npm test` run to catch `audit_logs` / `security_events` column drift or untyped `$n` parameter casts (`42P08`) before deployment.
 
