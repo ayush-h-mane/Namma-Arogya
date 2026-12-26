@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useMemo } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { PortalSkeleton } from "./components/PortalSkeleton";
 import { SecurityGate } from "./components/SecurityGate";
@@ -67,6 +67,7 @@ function RouteLoadingFallback() {
 
 function AppRoutes() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const queryClient = useMemo(() => createNammaArogyaQueryClient(), []);
   const securityChannel = useMemo(
@@ -102,6 +103,7 @@ function AppRoutes() {
         onReturnToSignIn={() => navigate("/login", { replace: true })}
       >
         <Suspense fallback={<RouteLoadingFallback />}>
+          <div key={location.pathname} className="cs-page-transition">
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<PatientRegisterPage />} />
@@ -156,6 +158,7 @@ function AppRoutes() {
             />
             <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
+          </div>
         </Suspense>
       </SecurityGate>
     </QueryClientProvider>

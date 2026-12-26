@@ -1417,26 +1417,47 @@ export class PostgresClinicalRepository implements ClinicalRepository {
       const rxId = rxIns.rows[0]!.id;
 
       const insertedItems: PrescriptionItemDTO[] = [];
-      for (let idx = 0; idx < params.items.length; idx += 1) {
-        const it = params.items[idx]!;
-        const itRes = await client.query<{ id: string }>(
+      if (params.items.length > 0) {
+        const itRes = await client.query<{
+          id: string;
+          medicine_name: string;
+          dosage: string;
+          frequency: string;
+          duration: string;
+          instructions: string;
+          sort_order: number;
+        }>(
           `
           INSERT INTO public.prescription_items (
             prescription_id, medicine_name, dosage, frequency, duration, instructions, sort_order
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-          RETURNING id
+          )
+          SELECT $1, t.medicine_name, t.dosage, t.frequency, t.duration, t.instructions, t.sort_order
+          FROM unnest(
+            $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::integer[]
+          ) AS t(medicine_name, dosage, frequency, duration, instructions, sort_order)
+          RETURNING id, medicine_name, dosage, frequency, duration, instructions, sort_order
           `,
-          [rxId, it.medicine_name, it.dosage, it.frequency, it.duration, it.instructions, idx],
+          [
+            rxId,
+            params.items.map((it) => it.medicine_name),
+            params.items.map((it) => it.dosage),
+            params.items.map((it) => it.frequency),
+            params.items.map((it) => it.duration),
+            params.items.map((it) => it.instructions),
+            params.items.map((_it, idx) => idx),
+          ],
         );
-        insertedItems.push({
-          id: itRes.rows[0]!.id,
-          medicine_name: it.medicine_name,
-          dosage: it.dosage,
-          frequency: it.frequency,
-          duration: it.duration,
-          instructions: it.instructions,
-          sort_order: idx,
-        });
+        for (const r of itRes.rows) {
+          insertedItems.push({
+            id: r.id,
+            medicine_name: r.medicine_name,
+            dosage: r.dosage,
+            frequency: r.frequency,
+            duration: r.duration,
+            instructions: r.instructions,
+            sort_order: Number(r.sort_order),
+          });
+        }
       }
 
       if (finalStatus === "finalized") {

@@ -165,21 +165,32 @@ function mapProfile(
   };
 }
 
-export class PostgresPatientRepository implements PatientRepository {
-  private poolPromise: Promise<pg.Pool> | null = null;
+let sharedPoolPromise: Promise<pg.Pool> | null = null;
 
-  private getPool(): Promise<pg.Pool> {
-    if (!this.poolPromise) {
-      this.poolPromise = (async () => {
-        const connector = createDatabaseConnector();
-        const cfg = await connector.pgConfig();
-        return new pg.Pool(cfg);
-      })().catch((err) => {
-        this.poolPromise = null;
-        throw err;
+/**
+ * Shared lazy PostgreSQL 17 connection pool backed by Amplify Gen 3's connector,
+ * configured with a 15-second query timeout guard for stateless server scaling.
+ */
+export function getSharedPool(): Promise<pg.Pool> {
+  if (!sharedPoolPromise) {
+    sharedPoolPromise = (async () => {
+      const connector = createDatabaseConnector();
+      const cfg = await connector.pgConfig();
+      return new pg.Pool({
+        ...cfg,
+        statement_timeout: 15_000,
       });
-    }
-    return this.poolPromise;
+    })().catch((err) => {
+      sharedPoolPromise = null;
+      throw err;
+    });
+  }
+  return sharedPoolPromise;
+}
+
+export class PostgresPatientRepository implements PatientRepository {
+  private getPool(): Promise<pg.Pool> {
+    return getSharedPool();
   }
 
   private async insertAudit(

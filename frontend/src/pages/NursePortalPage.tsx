@@ -73,6 +73,20 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
         status: payload.status,
         completion_notes: payload.notes,
       }),
+    onMutate: async (payload) => {
+      const wsKey = queryKeys.nurse.workspace(selectedClinicId || undefined);
+      await queryClient.cancelQueries({ queryKey: wsKey });
+      const previous = queryClient.getQueryData<{ tasks?: Array<{ id: string; status: string }> }>(wsKey);
+      if (previous?.tasks) {
+        queryClient.setQueryData(wsKey, {
+          ...previous,
+          tasks: previous.tasks.map((task) =>
+            task.id === payload.taskId ? { ...task, status: payload.status } : task,
+          ),
+        });
+      }
+      return { previous, wsKey };
+    },
     onSuccess: (updated) => {
       setActionError(null);
       setFeedback(`Care task "${updated.title}" marked ${updated.status.replace("_", " ")}.`);
@@ -80,7 +94,10 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
       setCompletionNote("");
       refreshWorkspace();
     },
-    onError: (err) => {
+    onError: (err, _payload, context) => {
+      if (context?.previous && context.wsKey) {
+        queryClient.setQueryData(context.wsKey, context.previous);
+      }
       setFeedback(null);
       setActionError(err instanceof ApiProblemError ? err.detail : "Unable to update task.");
     },

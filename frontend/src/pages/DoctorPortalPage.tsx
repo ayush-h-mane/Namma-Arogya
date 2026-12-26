@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
+import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PortalHeader } from "../components/PortalHeader";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
@@ -833,7 +834,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                 </div>
 
                 {longitudinalQuery.isLoading ? (
-                  <p className="cs-muted">Loading audited longitudinal record...</p>
+                  <InlineSkeleton rows={4} label="Loading audited longitudinal record..." />
                 ) : longError ? (
                   <p className="cs-alert cs-alert-error" role="alert">
                     {longError.detail}

@@ -10,6 +10,8 @@
 
 import { createServerAdmin, createServerAuth } from "@aws-amplifygen3/auth-js/server";
 
+import { CircuitBreaker, CircuitBreakerOpenError, type CircuitBreakerRegistry } from "./circuitBreaker.js";
+
 export interface AuthUserIdentity {
   readonly id: string;
   readonly email: string;
@@ -113,8 +115,14 @@ export class AmplifyAuthGateway implements AuthGateway {
   private readonly publishableKey: string;
   private readonly backendOrigin: string;
   private readonly region: string | undefined;
+  private readonly authBreaker: CircuitBreaker;
 
-  constructor(options?: { backendUrl?: string; publishableKey?: string; region?: string }) {
+  constructor(options?: {
+    backendUrl?: string;
+    publishableKey?: string;
+    region?: string;
+    breakerRegistry?: CircuitBreakerRegistry;
+  }) {
     const rawUrl = (options?.backendUrl ?? process.env.AMPLIFY_BACKEND_URL ?? "").replace(/\/+$/, "");
     const key = options?.publishableKey ?? process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
     if (!rawUrl || !key) {
@@ -131,6 +139,15 @@ export class AmplifyAuthGateway implements AuthGateway {
       process.env.AWS_DEFAULT_REGION ??
       process.env.BUCKET_REGION ??
       undefined;
+    const breakerOpts = {
+      name: "amplify_auth",
+      failureThreshold: 5,
+      cooldownMs: 30_000,
+      timeoutMs: 8_000,
+    };
+    this.authBreaker = options?.breakerRegistry
+      ? options.breakerRegistry.getOrCreate(breakerOpts)
+      : new CircuitBreaker(breakerOpts);
   }
 
   private get admin() {
@@ -147,20 +164,23 @@ export class AmplifyAuthGateway implements AuthGateway {
   }): Promise<SignUpOutcome> {
     let resp: Response;
     try {
-      resp = await fetch(`${this.backendUrl}/auth/sign-up/email`, {
-        method: "POST",
-        headers: {
-          apikey: this.publishableKey,
-          "content-type": "application/json",
-          origin: this.backendOrigin,
-        },
-        body: JSON.stringify({
-          email: input.email,
-          password: input.password,
-          name: input.fullName,
+      resp = await this.authBreaker.execute(() =>
+        fetch(`${this.backendUrl}/auth/sign-up/email`, {
+          method: "POST",
+          headers: {
+            apikey: this.publishableKey,
+            "content-type": "application/json",
+            origin: this.backendOrigin,
+          },
+          body: JSON.stringify({
+            email: input.email,
+            password: input.password,
+            name: input.fullName,
+          }),
         }),
-      });
-    } catch {
+      );
+    } catch (err) {
+      if (err instanceof CircuitBreakerOpenError) throw err;
       throw new AuthGatewayError(
         503,
         "AUTH_PROVIDER_UNAVAILABLE",
@@ -238,19 +258,22 @@ export class AmplifyAuthGateway implements AuthGateway {
   async signInWithEmail(input: { email: string; password: string }): Promise<SignInOutcome> {
     let resp: Response;
     try {
-      resp = await fetch(`${this.backendUrl}/auth/sign-in/email`, {
-        method: "POST",
-        headers: {
-          apikey: this.publishableKey,
-          "content-type": "application/json",
-          origin: this.backendOrigin,
-        },
-        body: JSON.stringify({
-          email: input.email,
-          password: input.password,
+      resp = await this.authBreaker.execute(() =>
+        fetch(`${this.backendUrl}/auth/sign-in/email`, {
+          method: "POST",
+          headers: {
+            apikey: this.publishableKey,
+            "content-type": "application/json",
+            origin: this.backendOrigin,
+          },
+          body: JSON.stringify({
+            email: input.email,
+            password: input.password,
+          }),
         }),
-      });
-    } catch {
+      );
+    } catch (err) {
+      if (err instanceof CircuitBreakerOpenError) throw err;
       throw new AuthGatewayError(
         503,
         "AUTH_PROVIDER_UNAVAILABLE",

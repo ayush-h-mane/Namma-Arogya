@@ -1,4 +1,4 @@
-﻿# Namma Arogya — AWS Security Provisioning Script (Project 729077033117 | Selected Region: ap-south-1)
+# Namma Arogya — AWS Security Provisioning Script (Project 729077033117 | Selected Region: ap-south-1)
 # Run ONLY after explicit approval from the project owner.
 # Prerequisites: validated policies in infrastructure/security/*.json and AWS CLI v2.
 
@@ -67,6 +67,27 @@ $topicArn = (& $AwsBin sns create-topic --name namma-arogya-security-alerts --pr
   --statistic Sum `
   --period 300 `
   --threshold 25 `
+  --comparison-operator GreaterThanOrEqualToThreshold `
+  --evaluation-periods 1 `
+  --treat-missing-data notBreaching `
+  --alarm-actions $topicArn `
+  --profile $Profile --region $Region
+
+& $AwsBin logs put-metric-filter `
+  --log-group-name "/aws/amplifygen3/namma-arogya/production/runtime-logs.local" `
+  --filter-name "NammaArogyaApiLatencyMs" `
+  --filter-pattern '{ $.event = "api_request_complete" && $.duration_ms >= 0 }' `
+  --metric-transformations "metricName=ApiLatencyMs,metricNamespace=NammaArogya/API,metricValue=$.duration_ms" `
+  --profile $Profile --region $Region
+
+& $AwsBin cloudwatch put-metric-alarm `
+  --alarm-name "NammaArogya-API-P95-LatencyHigh" `
+  --alarm-description "Triggers when production API p95 latency reaches >= 1000 ms over 5 minutes." `
+  --metric-name "ApiLatencyMs" `
+  --namespace "NammaArogya/API" `
+  --extended-statistic "p95" `
+  --period 300 `
+  --threshold 1000 `
   --comparison-operator GreaterThanOrEqualToThreshold `
   --evaluation-periods 1 `
   --treat-missing-data notBreaching `

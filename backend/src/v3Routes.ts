@@ -11,10 +11,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import type { ApiAppDependencies } from "./app.js";
+import type { CircuitBreakerRegistry } from "./circuitBreaker.js";
 import { isFieldEncryptionConfigured } from "./fieldCrypto.js";
+import { executeIdempotent, type IdempotencyStore } from "./idempotency.js";
+import type { BackgroundJobQueue } from "./jobQueue.js";
 import { OwnerPortalError } from "./ownerRepository.js";
+import { paginateArray, parsePaginationParams } from "./pagination.js";
 import { getRbacPolicyMatrixSummary } from "./rbac.js";
+import type { StatelessCache } from "./redisCache.js";
 import type { SecurityShield } from "./securityShield.js";
+import type { LatencyHistogram } from "./telemetry.js";
 import {
   AdjustPharmacyStockSchema,
   CreateClinicBedSchema,
@@ -123,6 +129,11 @@ export interface V3RouteHelpers {
   readonly clientIp: string;
   readonly deps: ApiAppDependencies;
   readonly securityShield?: SecurityShield;
+  readonly cache?: StatelessCache;
+  readonly idempotencyStore?: IdempotencyStore;
+  readonly jobQueue?: BackgroundJobQueue;
+  readonly latencyHistogram?: LatencyHistogram;
+  readonly circuitBreakers?: CircuitBreakerRegistry;
   readonly getHeader: (req: IncomingMessage, name: string) => string;
   readonly readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   readonly sendJson: (res: ServerResponse, status: number, body: unknown, requestId: string) => void;
@@ -1432,7 +1443,13 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
         urlObj.searchParams.get("clinic_id") ?? undefined,
       );
       const items = await deps.financialsRepo.listPharmacyBills({ clinicId });
-      sendJson(res, 200, { clinic_id: clinicId, items }, requestId);
+      const page = paginateArray(items, parsePaginationParams(urlObj));
+      sendJson(
+        res,
+        200,
+        { clinic_id: clinicId, items: page.items, pagination: page.pagination },
+        requestId,
+      );
       return true;
     }
     const parsed = CreatePharmacyBillSchema.safeParse(await readJsonBody(req));
@@ -1441,19 +1458,31 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       return true;
     }
     const clinicId = await resolvePharmacyClinicId(user.id, parsed.data.clinic_id);
-    const bill = await deps.financialsRepo.createPharmacyBill({
-      pharmacistUserId: user.id,
-      clinicId,
-      nammaArogyaId: parsed.data.namma_arogya_id,
-      prescriptionId: parsed.data.prescription_id,
-      items: parsed.data.items,
-      markPaidImmediately: parsed.data.mark_paid_immediately,
-      paymentMethod: parsed.data.payment_method,
-      paymentReference: parsed.data.payment_reference,
-      requestId,
-      clientIp,
+    const outcome = await executeIdempotent({
+      store: ctx.idempotencyStore,
+      actorUserId: user.id,
+      idempotencyKey: getHeader(req, "idempotency-key"),
+      method,
+      routePath: pathname,
+      body: parsed.data,
+      execute: async () => ({
+        statusCode: 201,
+        body: await deps.financialsRepo!.createPharmacyBill({
+          pharmacistUserId: user.id,
+          clinicId,
+          nammaArogyaId: parsed.data.namma_arogya_id,
+          prescriptionId: parsed.data.prescription_id,
+          items: parsed.data.items,
+          markPaidImmediately: parsed.data.mark_paid_immediately,
+          paymentMethod: parsed.data.payment_method,
+          paymentReference: parsed.data.payment_reference,
+          requestId,
+          clientIp,
+        }),
+      }),
     });
-    sendJson(res, 201, bill, requestId);
+    if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+    sendJson(res, outcome.statusCode, outcome.body, requestId);
     return true;
   }
 
@@ -1486,16 +1515,28 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       user.id,
       urlObj.searchParams.get("clinic_id") ?? undefined,
     );
-    const updated = await deps.financialsRepo.recordPharmacyBillPayment({
-      pharmacistUserId: user.id,
-      clinicId,
-      billId,
-      paymentMethod: parsed.data.payment_method,
-      paymentReference: parsed.data.payment_reference,
-      requestId,
-      clientIp,
+    const outcome = await executeIdempotent({
+      store: ctx.idempotencyStore,
+      actorUserId: user.id,
+      idempotencyKey: getHeader(req, "idempotency-key"),
+      method,
+      routePath: pathname,
+      body: parsed.data,
+      execute: async () => ({
+        statusCode: 200,
+        body: await deps.financialsRepo!.recordPharmacyBillPayment({
+          pharmacistUserId: user.id,
+          clinicId,
+          billId,
+          paymentMethod: parsed.data.payment_method,
+          paymentReference: parsed.data.payment_reference,
+          requestId,
+          clientIp,
+        }),
+      }),
     });
-    sendJson(res, 200, updated, requestId);
+    if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+    sendJson(res, outcome.statusCode, outcome.body, requestId);
     return true;
   }
 
@@ -1560,18 +1601,30 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       return true;
     }
     const ws = await resolveManagerClinic(user.id, parsed.data.clinic_id);
-    const created = await deps.financialsRepo.createPayrollRecord({
+    const outcome = await executeIdempotent({
+      store: ctx.idempotencyStore,
       actorUserId: user.id,
-      clinicId: ws.selected_clinic_id!,
-      staffUserId: parsed.data.staff_user_id,
-      payPeriod: parsed.data.pay_period,
-      baseSalaryPaise: parsed.data.base_salary_paise,
-      allowancesPaise: parsed.data.allowances_paise,
-      deductionsPaise: parsed.data.deductions_paise,
-      requestId,
-      clientIp,
+      idempotencyKey: getHeader(req, "idempotency-key"),
+      method,
+      routePath: pathname,
+      body: parsed.data,
+      execute: async () => ({
+        statusCode: 201,
+        body: await deps.financialsRepo!.createPayrollRecord({
+          actorUserId: user.id,
+          clinicId: ws.selected_clinic_id!,
+          staffUserId: parsed.data.staff_user_id,
+          payPeriod: parsed.data.pay_period,
+          baseSalaryPaise: parsed.data.base_salary_paise,
+          allowancesPaise: parsed.data.allowances_paise,
+          deductionsPaise: parsed.data.deductions_paise,
+          requestId,
+          clientIp,
+        }),
+      }),
     });
-    sendJson(res, 201, created, requestId);
+    if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+    sendJson(res, outcome.statusCode, outcome.body, requestId);
     return true;
   }
 
@@ -1625,19 +1678,31 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       return true;
     }
     const ws = await resolveManagerClinic(user.id, parsed.data.clinic_id);
-    const created = await deps.financialsRepo.createExpenseRecord({
+    const outcome = await executeIdempotent({
+      store: ctx.idempotencyStore,
       actorUserId: user.id,
-      clinicId: ws.selected_clinic_id!,
-      category: parsed.data.category,
-      vendorName: parsed.data.vendor_name,
-      description: parsed.data.description,
-      amountPaise: parsed.data.amount_paise,
-      expenseDate: parsed.data.expense_date,
-      receiptReference: parsed.data.receipt_reference,
-      requestId,
-      clientIp,
+      idempotencyKey: getHeader(req, "idempotency-key"),
+      method,
+      routePath: pathname,
+      body: parsed.data,
+      execute: async () => ({
+        statusCode: 201,
+        body: await deps.financialsRepo!.createExpenseRecord({
+          actorUserId: user.id,
+          clinicId: ws.selected_clinic_id!,
+          category: parsed.data.category,
+          vendorName: parsed.data.vendor_name,
+          description: parsed.data.description,
+          amountPaise: parsed.data.amount_paise,
+          expenseDate: parsed.data.expense_date,
+          receiptReference: parsed.data.receipt_reference,
+          requestId,
+          clientIp,
+        }),
+      }),
     });
-    sendJson(res, 201, created, requestId);
+    if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+    sendJson(res, outcome.statusCode, outcome.body, requestId);
     return true;
   }
 
@@ -1863,7 +1928,8 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       return true;
     }
     const items = await deps.platformRepo.listVerificationQueue(user.id);
-    sendJson(res, 200, { items }, requestId);
+    const page = paginateArray(items, parsePaginationParams(urlObj));
+    sendJson(res, 200, { items: page.items, pagination: page.pagination }, requestId);
     return true;
   }
 
@@ -1899,7 +1965,8 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       return true;
     }
     const items = await deps.platformRepo.listSecurityEvents(user.id);
-    sendJson(res, 200, { items }, requestId);
+    const page = paginateArray(items, parsePaginationParams(urlObj));
+    sendJson(res, 200, { items: page.items, pagination: page.pagination }, requestId);
     return true;
   }
 
@@ -1944,6 +2011,30 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
         emergency_overrides_24h: ws.emergency_overrides_24h,
         severity_breakdown: severityCounts,
         shield: shieldSnapshot,
+        latency_p95_ms: ctx.latencyHistogram?.getSummary().global.p95_ms ?? 0,
+        cache_mode: ctx.cache?.getStats().mode ?? "memory_fallback",
+      },
+      requestId,
+    );
+    return true;
+  }
+
+  if (pathname === "/api/v1/platform/observability" && method === "GET") {
+    const user = await requireAuth("Sign in as a Platform Admin.");
+    if (!user) return true;
+    if (!deps.platformRepo) {
+      failUnavailable("PLATFORM_UNAVAILABLE", "Service unavailable", "Platform admin module not configured.");
+      return true;
+    }
+    await deps.platformRepo.getPlatformWorkspace(user.id);
+    sendJson(
+      res,
+      200,
+      {
+        latency: ctx.latencyHistogram?.getSummary() ?? null,
+        cache: ctx.cache?.getStats() ?? null,
+        circuit_breakers: ctx.circuitBreakers?.getSnapshot() ?? [],
+        job_queue: ctx.jobQueue?.getStats() ?? null,
       },
       requestId,
     );
@@ -2007,7 +2098,19 @@ export async function handleV3Routes(ctx: V3RouteHelpers): Promise<boolean> {
       return true;
     }
     await deps.platformRepo.getPlatformWorkspace(user.id);
-    sendJson(res, 200, getRbacPolicyMatrixSummary(), requestId);
+    const cacheKey = "rbac:matrix:v1";
+    const cached = ctx.cache ? await ctx.cache.getJson<ReturnType<typeof getRbacPolicyMatrixSummary>>(cacheKey) : null;
+    if (cached) {
+      res.setHeader("X-Cache", "HIT");
+      sendJson(res, 200, cached, requestId);
+      return true;
+    }
+    const summary = getRbacPolicyMatrixSummary();
+    if (ctx.cache) {
+      await ctx.cache.setJson(cacheKey, summary, 300);
+      res.setHeader("X-Cache", "MISS");
+    }
+    sendJson(res, 200, summary, requestId);
     return true;
   }
 

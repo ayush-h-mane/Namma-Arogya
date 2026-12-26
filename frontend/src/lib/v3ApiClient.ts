@@ -1,4 +1,4 @@
-import { apiRequest, type BillPaymentMethod } from "./apiClient";
+import { apiRequest, createIdempotencyKey, type BillPaymentMethod } from "./apiClient";
 
 export function formatInrPaise(paise: number): string {
   return `₹${(paise / 100).toLocaleString("en-IN", {
@@ -704,6 +704,7 @@ export const managerApi = {
     apiRequest<StaffPayrollDTO>("/api/v1/manager/payroll", {
       method: "POST",
       body: payload,
+      headers: { "Idempotency-Key": createIdempotencyKey() },
     }),
 
   markPayrollPaid: (payrollId: string, payload: { clinic_id?: string; payment_reference: string }) =>
@@ -730,6 +731,7 @@ export const managerApi = {
     apiRequest<ClinicExpenseDTO>("/api/v1/manager/expenses", {
       method: "POST",
       body: payload,
+      headers: { "Idempotency-Key": createIdempotencyKey() },
     }),
 
   reviewExpense: (
@@ -1276,6 +1278,7 @@ export const pharmacyV3Api = {
     apiRequest<PharmacyBillDTO>("/api/v1/pharmacy/bills", {
       method: "POST",
       body: payload,
+      headers: { "Idempotency-Key": createIdempotencyKey() },
     }),
 
   payBill: (
@@ -1285,7 +1288,11 @@ export const pharmacyV3Api = {
   ) =>
     apiRequest<PharmacyBillDTO>(
       `/api/v1/pharmacy/bills/${encodeURIComponent(billId)}/pay${clinicParam(clinicId)}`,
-      { method: "POST", body: payload },
+      {
+        method: "POST",
+        body: payload,
+        headers: { "Idempotency-Key": createIdempotencyKey() },
+      },
     ),
 
   voidBill: (billId: string, reason: string, clinicId?: string) =>
