@@ -50,7 +50,14 @@ export class ApiProblemError extends Error {
   }
 }
 
-export type PortalRole = "patient" | "doctor" | "owner" | "nurse" | "pharmacist" | "receptionist";
+export type PortalRole =
+  | "patient"
+  | "doctor"
+  | "owner"
+  | "nurse"
+  | "pharmacist"
+  | "receptionist"
+  | "lab_technician";
 
 export interface AuthTokenResponse {
   session_active?: boolean;
@@ -934,7 +941,7 @@ export const ownerApi = {
       full_name: string;
       email: string;
       initial_password: string;
-      staff_role: "nurse" | "pharmacist" | "clinic_admin" | "receptionist";
+      staff_role: "nurse" | "pharmacist" | "clinic_admin" | "receptionist" | "lab_technician";
       license_number?: string;
     },
   ) =>
@@ -1241,6 +1248,28 @@ export const doctorApi = {
       `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/nurse-observations`,
       { signal },
     ),
+
+  createLabOrder: (
+    clinicSlugOrId: string,
+    patientId: string,
+    payload: {
+      encounter_id: string;
+      test_name: string;
+      order_category: LabOrderCategory;
+      priority: "routine" | "urgent";
+      specimen_or_instructions: string;
+    },
+  ) =>
+    apiRequest<LabDiagnosticOrder>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/lab-orders`,
+      { method: "POST", body: payload },
+    ),
+
+  getPatientLabOrders: (clinicSlugOrId: string, patientId: string, signal?: AbortSignal) =>
+    apiRequest<{ items: LabDiagnosticOrder[] }>(
+      `/api/v1/clinics/${encodeURIComponent(clinicSlugOrId)}/doctor/patients/${encodeURIComponent(patientId)}/lab-orders`,
+      { signal },
+    ),
 };
 
 export interface PharmacistProfile {
@@ -1449,5 +1478,108 @@ export const receptionApi = {
     apiRequest<ReceptionQueueAppointment>(
       `/api/v1/reception/appointments/${encodeURIComponent(appointmentId)}`,
       { method: "PATCH", body: payload },
+    ),
+};
+
+export type LabOrderCategory = "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other";
+export type LabOrderStatus = "ordered" | "sample_collected" | "completed" | "cancelled";
+
+export interface LabTechProfile {
+  user_id: string;
+  full_name: string;
+  staff_role: "lab_technician";
+  license_number: string | null;
+  verification_status: string;
+}
+
+export interface LabClinicMembership {
+  membership_id: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_slug: string;
+  city: string;
+}
+
+export interface LabDiagnosticOrder {
+  id: string;
+  clinic_id: string;
+  clinic_name: string;
+  patient_id: string;
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  encounter_id: string;
+  ordered_by_doctor_user_id: string;
+  ordered_by_doctor_name: string;
+  test_name: string;
+  order_category: LabOrderCategory;
+  priority: "routine" | "urgent";
+  specimen_or_instructions: string;
+  status: LabOrderStatus;
+  report_id: string | null;
+  processed_by_user_id: string | null;
+  processed_by_name: string | null;
+  technician_notes: string;
+  sample_collected_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LabWorkspace {
+  technician: LabTechProfile;
+  clinics: LabClinicMembership[];
+  orders: LabDiagnosticOrder[];
+}
+
+export interface LabOrderReportUploadInit {
+  order_id: string;
+  report_id: string;
+  upload_url: string;
+  upload_method: "PUT";
+  required_content_type: AllowedReportMime;
+  expires_in_seconds: number;
+}
+
+export interface LabOrderReportConfirmOutcome {
+  order: LabDiagnosticOrder;
+  report: ClinicalReport;
+}
+
+export const labApi = {
+  getWorkspace: (clinicId?: string, signal?: AbortSignal) =>
+    apiRequest<LabWorkspace>(
+      clinicId
+        ? `/api/v1/lab/workspace?clinic_id=${encodeURIComponent(clinicId)}`
+        : "/api/v1/lab/workspace",
+      { signal },
+    ),
+
+  updateOrderStatus: (
+    orderId: string,
+    payload: { status: "sample_collected" | "cancelled"; technician_notes: string },
+  ) =>
+    apiRequest<LabDiagnosticOrder>(`/api/v1/lab/orders/${encodeURIComponent(orderId)}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  initiateReportUpload: (
+    orderId: string,
+    payload: {
+      title: string;
+      filename: string;
+      content_type: AllowedReportMime;
+      size_bytes: number;
+    },
+  ) =>
+    apiRequest<LabOrderReportUploadInit>(
+      `/api/v1/lab/orders/${encodeURIComponent(orderId)}/report/upload-url`,
+      { method: "POST", body: payload },
+    ),
+
+  confirmReportUpload: (orderId: string, reportId: string, technicianNotes: string) =>
+    apiRequest<LabOrderReportConfirmOutcome>(
+      `/api/v1/lab/orders/${encodeURIComponent(orderId)}/report/${encodeURIComponent(reportId)}/confirm`,
+      { method: "POST", body: { technician_notes: technicianNotes } },
     ),
 };

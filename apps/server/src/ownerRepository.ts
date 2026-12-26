@@ -17,7 +17,12 @@ import pg from "pg";
 import { sanitizeAuditMetadata } from "./schemas.js";
 
 export type FacilityType = "clinic" | "hospital" | "dental_clinic" | "diagnostic_center";
-export type OnboardableStaffRole = "nurse" | "pharmacist" | "clinic_admin" | "receptionist";
+export type OnboardableStaffRole =
+  | "nurse"
+  | "pharmacist"
+  | "clinic_admin"
+  | "receptionist"
+  | "lab_technician";
 
 export interface ClinicOwnerProfileDTO {
   readonly user_id: string;

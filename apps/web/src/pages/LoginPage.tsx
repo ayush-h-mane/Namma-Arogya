@@ -74,6 +74,17 @@ function ReceptionIcon() {
   );
 }
 
+function LabIcon() {
+  return (
+    <span className="cs-role-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M9 3h6M10 3v5l-5 9a2 2 0 0 0 1.7 3h10.6A2 2 0 0 0 19 17l-5-9V3" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M8 14h8" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
 function ShieldCheckIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -95,7 +106,8 @@ export function LoginPage() {
     initialPortalParam === "owner" ||
     initialPortalParam === "nurse" ||
     initialPortalParam === "pharmacist" ||
-    initialPortalParam === "receptionist"
+    initialPortalParam === "receptionist" ||
+    initialPortalParam === "lab_technician"
       ? initialPortalParam
       : null;
 
@@ -131,6 +143,7 @@ export function LoginPage() {
     if (portal === "nurse") return t("nurse.badge");
     if (portal === "pharmacist") return t("pharmacy.badge");
     if (portal === "receptionist") return t("reception.badge");
+    if (portal === "lab_technician") return t("lab.badge");
     return t("owner.badge");
   }
 
@@ -186,6 +199,12 @@ export function LoginPage() {
       if (selectedPortal === "receptionist") {
         // Strict Reception-only route — front-desk check-in & queue management only
         navigate("/reception", { replace: true });
+        return;
+      }
+
+      if (selectedPortal === "lab_technician") {
+        // Strict Lab-only route — clinic-ordered tests & S3 magic-byte verified reports
+        navigate("/lab", { replace: true });
         return;
       }
 
@@ -250,7 +269,9 @@ export function LoginPage() {
             ? "cs-pharmacy-theme"
             : selectedPortal === "receptionist"
               ? "cs-reception-theme"
-              : "";
+              : selectedPortal === "lab_technician"
+                ? "cs-lab-theme"
+                : "";
 
   return (
     <main className={`cs-auth-layout ${themeClass}`}>
@@ -387,6 +408,23 @@ export function LoginPage() {
                   </span>
                 </span>
               </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-compact cs-role-card-lab cs-stagger-7"
+                data-testid="choose-lab-portal"
+                onClick={() => choosePortal("lab_technician")}
+              >
+                <LabIcon />
+                <span className="cs-role-title">{t("auth.labOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.labOptionDesc")}</p>
+                <span className="cs-role-cta">
+                  {t("auth.labOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
+              </button>
             </div>
 
             <div className="cs-trust-strip" aria-label="Privacy guarantees">
@@ -436,7 +474,9 @@ export function LoginPage() {
                         ? t("auth.pharmacySignInTitle")
                         : selectedPortal === "receptionist"
                           ? t("auth.receptionSignInTitle")
-                          : t("auth.ownerSignInTitle")}
+                          : selectedPortal === "lab_technician"
+                            ? t("auth.labSignInTitle")
+                            : t("auth.ownerSignInTitle")}
               </h2>
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 {selectedPortal === "patient"
@@ -449,7 +489,9 @@ export function LoginPage() {
                         ? t("auth.pharmacySignInHint")
                         : selectedPortal === "receptionist"
                           ? t("auth.receptionSignInHint")
-                          : t("auth.ownerSignInHint")}
+                          : selectedPortal === "lab_technician"
+                            ? t("auth.labSignInHint")
+                            : t("auth.ownerSignInHint")}
               </p>
             </div>
 
@@ -526,6 +568,10 @@ export function LoginPage() {
             ) : selectedPortal === "receptionist" ? (
               <p className="cs-alert cs-alert-subtle" data-testid="reception-verification-note">
                 {t("auth.receptionVerificationNote")}
+              </p>
+            ) : selectedPortal === "lab_technician" ? (
+              <p className="cs-alert cs-alert-subtle" data-testid="lab-verification-note">
+                {t("auth.labVerificationNote")}
               </p>
             ) : (
               <p className="cs-alert cs-alert-subtle" data-testid="doctor-verification-note">

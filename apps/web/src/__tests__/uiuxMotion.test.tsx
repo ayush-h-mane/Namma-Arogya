@@ -24,7 +24,7 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders all 6 role portal cards with balanced grouping, trust strip, and 1-click Kannada LanguageToggle", async () => {
+  it("renders all 7 role portal cards with balanced grouping, trust strip, and 1-click Kannada LanguageToggle", async () => {
     render(
       <MemoryRouter initialEntries={["/login"]}>
         <Routes>
@@ -39,12 +39,13 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     expect(screen.getByTestId("choose-nurse-portal")).toBeInTheDocument();
     expect(screen.getByTestId("choose-pharmacy-portal")).toBeInTheDocument();
     expect(screen.getByTestId("choose-reception-portal")).toBeInTheDocument();
+    expect(screen.getByTestId("choose-lab-portal")).toBeInTheDocument();
     expect(screen.getByLabelText("Privacy guarantees")).toBeInTheDocument();
 
-    // Select Reception Portal and toggle language via 1-click segmented button
-    fireEvent.click(screen.getByTestId("choose-reception-portal"));
+    // Select Lab Portal and toggle language via 1-click segmented button
+    fireEvent.click(screen.getByTestId("choose-lab-portal"));
     expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent(
-      "Reception / Front Desk Portal",
+      "Lab / Diagnostic Portal",
     );
 
     const toggle = screen.getByTestId("language-toggle");
@@ -53,13 +54,13 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent(
-        "ರಿಸೆಪ್ಷನ್ / ಫ್ರಂಟ್ ಡೆಸ್ಕ್ ಪೋರ್ಟಲ್",
+        "ಲ್ಯಾಬ್ / ರೋಗನಿರ್ಣಯ ಪೋರ್ಟಲ್",
       );
     });
 
     fireEvent.click(screen.getByRole("button", { name: /ಪಾಸ್‌ವರ್ಡ್ ಮರೆತಿರಾ/i }));
     expect(screen.getByTestId("selected-portal-badge")).toHaveTextContent(
-      "ರಿಸೆಪ್ಷನ್ / ಫ್ರಂಟ್ ಡೆಸ್ಕ್ ಪೋರ್ಟಲ್",
+      "ಲ್ಯಾಬ್ / ರೋಗನಿರ್ಣಯ ಪೋರ್ಟಲ್",
     );
   });
 

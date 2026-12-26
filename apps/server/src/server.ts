@@ -10,6 +10,7 @@ import { createApiRequestHandler } from "./app.js";
 import { PostgresBookingRepository } from "./bookingRepository.js";
 import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
+import { PostgresLabRepository } from "./labRepository.js";
 import { PostgresLongitudinalRepository } from "./longitudinalRepository.js";
 import { PostgresMfaRepository } from "./mfaRepository.js";
 import { PostgresNurseRepository } from "./nurseRepository.js";
@@ -39,6 +40,7 @@ const ownerRepo = new PostgresOwnerRepository();
 const nurseRepo = new PostgresNurseRepository();
 const pharmacyRepo = new PostgresPharmacyRepository();
 const receptionRepo = new PostgresReceptionRepository();
+const labRepo = new PostgresLabRepository(reportStorage);
 const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
@@ -65,6 +67,7 @@ const handler = createApiRequestHandler({
   nurseRepo,
   pharmacyRepo,
   receptionRepo,
+  labRepo,
   mfaRepo,
   enforceDoctorMfa,
   rateLimiter,
