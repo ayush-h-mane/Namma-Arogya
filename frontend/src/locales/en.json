@@ -233,5 +233,9 @@
     "switchClinicButton": "Switch active clinic",
     "healthStatus": "API readiness",
     "sessionVersion": "Clinic session version"
+  },
+  "nav": {
+    "back": "Back",
+    "backToPrevious": "Go back to previous window"
   }
 }

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { BackButton } from "../components/BackButton";
 import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
@@ -49,7 +50,7 @@ export function OwnerRegisterPage() {
         facility_phone: facilityPhone.trim(),
       });
       if (res.session_active) {
-        navigate("/owner", { replace: true });
+        navigate("/owner");
       } else {
         setPendingMessage(res.message);
       }
@@ -79,7 +80,10 @@ export function OwnerRegisterPage() {
               </p>
             </div>
           </div>
-          <LanguageToggle />
+          <div className="cs-auth-header-actions">
+            <BackButton fallbackTo="/login?portal=owner" />
+            <LanguageToggle />
+          </div>
         </header>
 
         {pendingMessage ? (

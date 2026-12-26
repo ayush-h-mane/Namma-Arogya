@@ -17,6 +17,7 @@ import {
   type DoctorPatientHeader,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { printHealthSummarySheet, printPrescriptionSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
@@ -35,6 +36,17 @@ type DoctorTab =
   | "insurance"
   | "v3ops";
 
+const DOCTOR_TABS: readonly DoctorTab[] = [
+  "timeline",
+  "encounter",
+  "history",
+  "reports",
+  "appointments",
+  "nursing",
+  "insurance",
+  "v3ops",
+];
+
 export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const { t } = useTranslation();
   const { clinicSlug = "" } = useParams();
@@ -44,7 +56,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const [lookupInput, setLookupInput] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [activePatient, setActivePatient] = useState<DoctorPatientHeader | null>(null);
-  const [activeTab, setActiveTab] = useState<DoctorTab>("timeline");
+  const [activeTab, setActiveTab] = useUrlTabState<DoctorTab>("timeline", DOCTOR_TABS);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -465,7 +477,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
       setActivePatient(null);
       queryClient.removeQueries({ queryKey: queryKeys.doctor.all() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
-      navigate("/doctor/select-clinic", { replace: true });
+      navigate("/doctor/select-clinic");
     },
   });
 

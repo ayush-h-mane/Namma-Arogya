@@ -9,6 +9,7 @@ import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 import {
@@ -24,12 +25,14 @@ interface InsurancePortalPageProps {
 
 type InsuranceTab = "queue" | "plans";
 
+const INSURANCE_TABS: readonly InsuranceTab[] = ["queue", "plans"];
+
 export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<InsuranceTab>("queue");
+  const [activeTab, setActiveTab] = useUrlTabState<InsuranceTab>("queue", INSURANCE_TABS);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 

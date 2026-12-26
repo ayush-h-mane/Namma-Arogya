@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -132,7 +132,7 @@ export function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialPortalParam = searchParams.get("portal");
-  const initialPortal: PortalRole | null =
+  const selectedPortal: PortalRole | null =
     initialPortalParam === "patient" ||
     initialPortalParam === "doctor" ||
     initialPortalParam === "owner" ||
@@ -146,30 +146,26 @@ export function LoginPage() {
       ? initialPortalParam
       : null;
 
-  const [selectedPortal, setSelectedPortal] = useState<PortalRole | null>(initialPortal);
-  const [mode, setMode] = useState<"login" | "forgot">("login");
+  const mode: "login" | "forgot" =
+    searchParams.get("mode") === "forgot" ? "forgot" : "login";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function choosePortal(portal: PortalRole) {
-    setSelectedPortal(portal);
-    setMode("login");
+  useEffect(() => {
     setError(null);
     setInfo(null);
     setPassword("");
-    setSearchParams({ portal }, { replace: true });
+  }, [selectedPortal, mode]);
+
+  function choosePortal(portal: PortalRole) {
+    setSearchParams({ portal });
   }
 
   function clearPortalChoice() {
-    setSelectedPortal(null);
-    setMode("login");
-    setError(null);
-    setInfo(null);
-    setPassword("");
-    setSearchParams({}, { replace: true });
+    setSearchParams({});
   }
 
   function getPortalBadgeLabel(portal: PortalRole): string {
@@ -206,61 +202,61 @@ export function LoginPage() {
       });
 
       if (tokens.mfa_required) {
-        navigate("/auth/mfa", { replace: true });
+        navigate("/auth/mfa");
         return;
       }
 
       if (selectedPortal === "patient") {
         // Strict Patient-only route — never cross-connects to Doctor or Owner workspace
-        navigate("/portal/profile", { replace: true });
+        navigate("/portal/profile");
         return;
       }
 
       if (selectedPortal === "owner") {
         // Strict Facility Owner-only route — zero patient PHI access
-        navigate("/owner", { replace: true });
+        navigate("/owner");
         return;
       }
 
       if (selectedPortal === "nurse") {
         // Strict Nurse-only route — clinic-scoped vitals & care tasks
-        navigate("/nurse", { replace: true });
+        navigate("/nurse");
         return;
       }
 
       if (selectedPortal === "pharmacist") {
         // Strict Pharmacy-only route — finalized Rx verification & dispensing only
-        navigate("/pharmacy", { replace: true });
+        navigate("/pharmacy");
         return;
       }
 
       if (selectedPortal === "receptionist") {
         // Strict Reception-only route — front-desk check-in & queue management only
-        navigate("/reception", { replace: true });
+        navigate("/reception");
         return;
       }
 
       if (selectedPortal === "lab_technician") {
         // Strict Lab-only route — clinic-ordered tests & S3 magic-byte verified reports
-        navigate("/lab", { replace: true });
+        navigate("/lab");
         return;
       }
 
       if (selectedPortal === "manager") {
         // Strict Manager-only route — zero individual patient PHI
-        navigate("/manager", { replace: true });
+        navigate("/manager");
         return;
       }
 
       if (selectedPortal === "platform_admin") {
         // Strict Platform Governance route — zero patient PHI
-        navigate("/platform", { replace: true });
+        navigate("/platform");
         return;
       }
 
       if (selectedPortal === "insurer") {
         // Strict Insurer-only route — patient-consented clearance certificates only
-        navigate("/insurance", { replace: true });
+        navigate("/insurance");
         return;
       }
 
@@ -276,7 +272,7 @@ export function LoginPage() {
       }
 
       if (me.doctor_active_session) {
-        navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`, { replace: true });
+        navigate(`/c/${me.doctor_active_session.clinic_slug}/doctor`);
         return;
       }
 
@@ -287,10 +283,10 @@ export function LoginPage() {
         const started = await doctorApi.startClinicSession({
           clinic_id: activeMemberships[0].clinic_id,
         });
-        navigate(`/c/${started.active_session.clinic_slug}/doctor`, { replace: true });
+        navigate(`/c/${started.active_session.clinic_slug}/doctor`);
         return;
       }
-      navigate("/doctor/select-clinic", { replace: true });
+      navigate("/doctor/select-clinic");
     } catch (err) {
       clearAuthMemory();
       setError(err instanceof ApiProblemError ? err.detail : "Unable to sign in.");
@@ -672,8 +668,9 @@ export function LoginPage() {
               type="button"
               className="cs-btn cs-btn-link"
               onClick={() => {
-                setMode("forgot");
-                setError(null);
+                setSearchParams(
+                  selectedPortal ? { portal: selectedPortal, mode: "forgot" } : { mode: "forgot" },
+                );
               }}
             >
               {t("auth.forgotPassword")}
@@ -777,9 +774,7 @@ export function LoginPage() {
               type="button"
               className="cs-btn cs-btn-link"
               onClick={() => {
-                setMode("login");
-                setError(null);
-                setInfo(null);
+                setSearchParams(selectedPortal ? { portal: selectedPortal } : {});
               }}
             >
               {t("auth.backToSignIn")}

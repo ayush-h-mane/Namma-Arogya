@@ -1808,6 +1808,29 @@ button.cs-kpi-card:hover {
   margin-top: 0.25rem;
 }
 
+/* ---------- Back Navigation & Auth Header Actions ---------- */
+
+.cs-auth-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.cs-back-btn {
+  padding: 0.42rem 0.78rem;
+  font-size: 0.85rem;
+  gap: 0.35rem;
+}
+
+.cs-back-arrow {
+  transition: transform 160ms ease;
+}
+
+.cs-back-btn:hover:not(:disabled) .cs-back-arrow {
+  transform: translateX(-2px);
+}
+
 /* ---------- Responsive Breakpoints ---------- */
 
 @media (max-width: 840px) {
