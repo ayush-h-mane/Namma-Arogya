@@ -1,4 +1,4 @@
-# Namma Arogya — AWS Security Provisioning Script (Project 729077033117 | Selected Region: ap-south-1)
+﻿# Namma Arogya — AWS Security Provisioning Script (Project 729077033117 | Selected Region: ap-south-1)
 # Run ONLY after explicit approval from the project owner.
 # Prerequisites: validated policies in infrastructure/security/*.json and AWS CLI v2.
 
@@ -76,16 +76,55 @@ $topicArn = (& $AwsBin sns create-topic --name namma-arogya-security-alerts --pr
 Write-Host "4. Increasing Amplify Gen 3 production PostgreSQL backup retention to $DbBackupRetentionDays days..."
 & $AwsBin amplifygen3 env edit -e production --backup-retention-days $DbBackupRetentionDays --profile $Profile --region $Region
 
-Write-Host "5. Creating AWS Backup vault & IAM backup role in $Region..."
-& $AwsBin backup create-backup-vault --backup-vault-name namma-arogya-backup-vault --profile $Profile --region $Region 2>$null
-& $AwsBin iam create-role `
-  --role-name NammaArogyaS3BackupRole `
-  --assume-role-policy-document file://infrastructure/security/aws-backup-role-trust.json `
-  --profile $Profile --region $Region 2>$null
+Write-Host "5. Creating AWS Backup vault, IAM backup role & daily S3 backup plan in $Region..."
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$existingVault = & $AwsBin backup describe-backup-vault --backup-vault-name namma-arogya-backup-vault --profile $Profile --region $Region --query BackupVaultName --output text 2>$null
+$vaultExists = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($existingVault))
+$ErrorActionPreference = $prevEap
+if (-not $vaultExists) {
+  & $AwsBin backup create-backup-vault --backup-vault-name namma-arogya-backup-vault --profile $Profile --region $Region
+  if ($LASTEXITCODE -ne 0) { throw "Failed to create AWS Backup vault." }
+}
+
+$ErrorActionPreference = "Continue"
+$existingRole = & $AwsBin iam get-role --role-name NammaArogyaS3BackupRole --profile $Profile --region $Region --query "Role.RoleName" --output text 2>$null
+$roleExists = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($existingRole))
+$ErrorActionPreference = $prevEap
+$roleCreatedNow = $false
+if (-not $roleExists) {
+  & $AwsBin iam create-role `
+    --role-name NammaArogyaS3BackupRole `
+    --assume-role-policy-document file://infrastructure/security/aws-backup-role-trust.json `
+    --profile $Profile --region $Region
+  if ($LASTEXITCODE -ne 0) { throw "Failed to create NammaArogyaS3BackupRole." }
+  $roleCreatedNow = $true
+}
+
 & $AwsBin iam put-role-policy `
   --role-name NammaArogyaS3BackupRole `
   --policy-name NammaArogyaS3BackupScopedPolicy `
   --policy-document file://infrastructure/security/aws-backup-role-policy.json `
   --profile $Profile --region $Region
+if ($LASTEXITCODE -ne 0) { throw "Failed to attach NammaArogyaS3BackupScopedPolicy." }
 
-Write-Host "Done. Next: create daily AWS Backup plan targeting namma-arogya-reports-prod-729077033117-ap-south-1-an in AWS Console / CLI and subscribe your security email to SNS topic $topicArn."
+if ($roleCreatedNow) {
+  Write-Host "   Waiting 10 seconds for IAM role propagation..."
+  Start-Sleep -Seconds 10
+}
+
+$planId = (& $AwsBin backup list-backup-plans --profile $Profile --region $Region --query "BackupPlansList[?BackupPlanName=='namma-arogya-daily-s3-backup-plan'].BackupPlanId | [0]" --output text).Trim()
+if ($LASTEXITCODE -ne 0) { throw "Failed to list AWS Backup plans." }
+if (-not $planId -or $planId -eq "None") {
+  $planId = (& $AwsBin backup create-backup-plan --backup-plan file://infrastructure/security/aws-backup-plan.json --profile $Profile --region $Region --query BackupPlanId --output text).Trim()
+  if ($LASTEXITCODE -ne 0 -or -not $planId) { throw "Failed to create AWS Backup plan." }
+}
+
+$selectionId = (& $AwsBin backup list-backup-selections --backup-plan-id $planId --profile $Profile --region $Region --query "BackupSelectionsList[?SelectionName=='NammaArogyaProdReportsS3'].SelectionId | [0]" --output text).Trim()
+if ($LASTEXITCODE -ne 0) { throw "Failed to list AWS Backup selections." }
+if (-not $selectionId -or $selectionId -eq "None") {
+  & $AwsBin backup create-backup-selection --backup-plan-id $planId --backup-selection file://infrastructure/security/aws-backup-selection.json --profile $Profile --region $Region
+  if ($LASTEXITCODE -ne 0) { throw "Failed to create AWS Backup selection." }
+}
+
+Write-Host "Done. PostgreSQL daily PITR retention is $DbBackupRetentionDays days, AWS Backup plan $planId runs daily at 02:00 AM IST (20:30 UTC), and SNS alerts go to $topicArn."

@@ -112,8 +112,9 @@ export class AmplifyAuthGateway implements AuthGateway {
   private readonly backendUrl: string;
   private readonly publishableKey: string;
   private readonly backendOrigin: string;
+  private readonly region: string | undefined;
 
-  constructor(options?: { backendUrl?: string; publishableKey?: string }) {
+  constructor(options?: { backendUrl?: string; publishableKey?: string; region?: string }) {
     const rawUrl = (options?.backendUrl ?? process.env.AMPLIFY_BACKEND_URL ?? "").replace(/\/+$/, "");
     const key = options?.publishableKey ?? process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
     if (!rawUrl || !key) {
@@ -124,10 +125,19 @@ export class AmplifyAuthGateway implements AuthGateway {
     this.backendUrl = rawUrl;
     this.publishableKey = key;
     this.backendOrigin = new URL(rawUrl).origin;
+    this.region =
+      options?.region ??
+      process.env.AWS_REGION ??
+      process.env.AWS_DEFAULT_REGION ??
+      process.env.BUCKET_REGION ??
+      undefined;
   }
 
   private get admin() {
-    return createServerAdmin({ baseUrl: `${this.backendUrl}/auth` });
+    return createServerAdmin({
+      baseUrl: `${this.backendUrl}/auth`,
+      ...(this.region ? { region: this.region } : {}),
+    });
   }
 
   async signUpWithEmail(input: {
@@ -399,14 +409,82 @@ export class AmplifyAuthGateway implements AuthGateway {
     fullName: string;
   }): Promise<{ user: AuthUserIdentity; created: boolean }> {
     try {
-      const created = (await this.admin.createUser({
+      const { data, error } = await this.admin.createUser({
         email: input.email,
         password: input.password,
         name: input.fullName,
         data: { emailVerified: true },
-      })) as { user?: { id?: string; email?: string; name?: string | null }; id?: string };
-      const u = created.user ?? created;
-      const id = typeof u?.id === "string" ? u.id : "";
+      });
+
+      if (error) {
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            event: "auth_admin_create_user_error",
+            status: error.status ?? null,
+            code: error.code ?? null,
+          }),
+        );
+        const code = String(error.code ?? "").toUpperCase();
+        const msg = String(error.message ?? "").toLowerCase();
+
+        if (
+          error.status === 409 ||
+          code.includes("USER_ALREADY_EXISTS") ||
+          code.includes("EMAIL_ALREADY") ||
+          code === "EMAIL_EXISTS" ||
+          msg.includes("already") ||
+          msg.includes("exists")
+        ) {
+          throw new AuthGatewayError(
+            409,
+            "EMAIL_ALREADY_REGISTERED",
+            "Account already exists",
+            "An account with this email address already exists on Namma Arogya.",
+          );
+        }
+
+        if (
+          (error.status === 400 || error.status === 422) &&
+          (code.includes("PASSWORD") || msg.includes("password"))
+        ) {
+          throw new AuthGatewayError(
+            422,
+            "VALIDATION_ERROR",
+            "Validation failed",
+            "Password does not meet the minimum length policy (12 characters).",
+          );
+        }
+
+        if (
+          code === "SIGNING_FAILED" ||
+          code === "UNSIGNABLE_BASE_URL" ||
+          error.status === 401 ||
+          error.status === 403 ||
+          (typeof error.status === "number" && error.status >= 500)
+        ) {
+          // Do not forward setCookieHeader so the facility owner's active browser session stays unchanged.
+          const signedUp = await this.signUpWithEmail({
+            email: input.email,
+            password: input.password,
+            fullName: input.fullName,
+          });
+          return {
+            user: signedUp.user,
+            created: true,
+          };
+        }
+
+        throw new AuthGatewayError(
+          503,
+          "AUTH_PROVISION_FAILED",
+          "Unable to provision clinician account",
+          "Authentication service could not create the clinician account. Retry shortly.",
+        );
+      }
+
+      const createdUser = data?.user;
+      const id = typeof createdUser?.id === "string" ? createdUser.id : "";
       if (!id) {
         throw new AuthGatewayError(
           503,
@@ -415,12 +493,13 @@ export class AmplifyAuthGateway implements AuthGateway {
           "Authentication provider did not return a user ID.",
         );
       }
+
       return {
         user: {
           id,
-          email: input.email.toLowerCase(),
-          name: input.fullName,
-          emailVerified: true,
+          email: String(createdUser?.email ?? input.email).toLowerCase(),
+          name: typeof createdUser?.name === "string" ? createdUser.name : input.fullName,
+          emailVerified: Boolean(createdUser?.emailVerified ?? true),
         },
         created: true,
       };
