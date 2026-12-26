@@ -1,0 +1,7 @@
+{
+  "SelectionName": "NammaArogyaProdReportsS3",
+  "IamRoleArn": "arn:aws:iam::729077033117:role/NammaArogyaS3BackupRole",
+  "Resources": [
+    "arn:aws:s3:::namma-arogya-reports-prod-729077033117-ap-south-1-an"
+  ]
+}

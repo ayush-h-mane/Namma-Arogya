@@ -802,6 +802,46 @@ export interface DoctorRxTemplateDTO {
   created_at: string;
 }
 
+export interface PlatformSiemSummaryDTO {
+  posture: {
+    waf_managed: boolean;
+    ids_ips_active: boolean;
+    field_encryption_active: boolean;
+    doctor_mfa_enforced: boolean;
+    privileged_mfa_enforced: boolean;
+  };
+  open_security_events: number;
+  emergency_overrides_24h: number;
+  severity_breakdown: {
+    low: number;
+    medium: number;
+    high: number;
+    critical: number;
+  };
+  shield: {
+    total_inspected: number;
+    waf_blocked_count: number;
+    ids_alerts_count: number;
+    ips_quarantined_blocks_count: number;
+    active_quarantined_ips: Array<{
+      ip_address: string;
+      reason: string;
+      blocked_at: string;
+      blocked_until: string;
+      offense_count: number;
+    }>;
+  };
+}
+
+export interface PlatformRbacMatrixDTO {
+  roles: Array<{
+    role: string;
+    permissions: string[];
+    zero_phi_boundary: boolean;
+  }>;
+  total_permissions: number;
+}
+
 export const platformApi = {
   getWorkspace: (signal?: AbortSignal) =>
     apiRequest<PlatformWorkspaceDTO>("/api/v1/platform/workspace", { signal }),
@@ -823,6 +863,24 @@ export const platformApi = {
     apiRequest<{ items: PlatformSecurityEventDTO[] }>("/api/v1/platform/security-events", {
       signal,
     }),
+
+  getSiemSummary: (signal?: AbortSignal) =>
+    apiRequest<PlatformSiemSummaryDTO>("/api/v1/platform/siem/summary", { signal }),
+
+  resolveSecurityEvent: (eventId: string) =>
+    apiRequest<PlatformSecurityEventDTO>(
+      `/api/v1/platform/security-events/${encodeURIComponent(eventId)}/resolve`,
+      { method: "POST" },
+    ),
+
+  unblockIpsIp: (ipAddress: string) =>
+    apiRequest<{ ip_address: string; unblocked: boolean }>("/api/v1/platform/ips/unblock", {
+      method: "POST",
+      body: { ip_address: ipAddress },
+    }),
+
+  getRbacMatrix: (signal?: AbortSignal) =>
+    apiRequest<PlatformRbacMatrixDTO>("/api/v1/platform/rbac-matrix", { signal }),
 };
 
 // =========================================================================

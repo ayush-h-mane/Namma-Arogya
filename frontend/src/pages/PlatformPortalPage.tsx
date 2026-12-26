@@ -17,8 +17,9 @@ interface PlatformPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type PlatformTab = "verifications" | "security";
+type PlatformTab = "verifications" | "security" | "rbac";
 type EntityFilter = "all" | PlatformVerificationEntityType;
+type SeverityFilter = "all" | "critical" | "high" | "medium" | "low";
 
 export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps) {
   const { t } = useTranslation();
@@ -27,6 +28,7 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
 
   const [activeTab, setActiveTab] = useState<PlatformTab>("verifications");
   const [entityFilter, setEntityFilter] = useState<EntityFilter>("all");
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -50,6 +52,20 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
     retry: false,
   });
 
+  const siemQuery = useQuery({
+    queryKey: queryKeys.platform.siemSummary(),
+    queryFn: ({ signal }) => platformApi.getSiemSummary(signal),
+    enabled: Boolean(workspaceQuery.data?.admin && activeTab === "security"),
+    retry: false,
+  });
+
+  const rbacQuery = useQuery({
+    queryKey: queryKeys.platform.rbacMatrix(),
+    queryFn: ({ signal }) => platformApi.getRbacMatrix(signal),
+    enabled: Boolean(workspaceQuery.data?.admin && activeTab === "rbac"),
+    retry: false,
+  });
+
   const reviewMutation = useMutation({
     mutationFn: (payload: {
       entity_type: PlatformVerificationEntityType;
@@ -66,6 +82,32 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
       setActionError(
         err instanceof ApiProblemError ? err.detail : "Unable to update verification status.",
       );
+    },
+  });
+
+  const resolveEventMutation = useMutation({
+    mutationFn: (eventId: string) => platformApi.resolveSecurityEvent(eventId),
+    onSuccess: (ev) => {
+      setActionError(null);
+      setFeedback(`Security event "${ev.event_type}" marked resolved.`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.platform.all() });
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to resolve event.");
+    },
+  });
+
+  const unblockIpMutation = useMutation({
+    mutationFn: (ipAddress: string) => platformApi.unblockIpsIp(ipAddress),
+    onSuccess: (res) => {
+      setActionError(null);
+      setFeedback(`IPS quarantine lifted for ${res.ip_address}.`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.platform.siemSummary() });
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to unblock IP.");
     },
   });
 
@@ -120,12 +162,16 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
   const items = (verificationsQuery.data?.items ?? []).filter(
     (item) => entityFilter === "all" || item.entity_type === entityFilter,
   );
+  const filteredEvents = (securityQuery.data?.items ?? []).filter(
+    (ev) => severityFilter === "all" || ev.severity === severityFilter,
+  );
+  const siem = siemQuery.data;
 
   return (
     <div className="cs-shell cs-platform-theme">
       <PortalHeader
         badgeLabel={t("platform.badge")}
-        subtitle={`${ws.admin.full_name} · Zero-PHI Governance`}
+        subtitle={`${ws.admin.full_name} · Zero-PHI Governance & SIEM`}
         onSignOut={() => void handleLogout(false)}
         onSignOutAll={() => void handleLogout(true)}
       />
@@ -159,7 +205,7 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
           </div>
           <p className="cs-alert cs-alert-subtle" style={{ marginTop: "0.9rem" }}>
             Privacy boundary: Platform administrators verify institutional credentials and monitor
-            zero-PHI security telemetry without access to patient clinical records.
+            zero-PHI SIEM, IDS/IPS, and RBAC posture without access to patient clinical records.
           </p>
         </section>
 
@@ -183,11 +229,18 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
             className={`cs-tab-btn ${activeTab === "security" ? "cs-tab-btn-active" : ""}`}
             onClick={() => setActiveTab("security")}
           >
-            Security Telemetry
+            SIEM &amp; IDS/IPS
+          </button>
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "rbac" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("rbac")}
+          >
+            RBAC Matrix
           </button>
         </nav>
 
-        {activeTab === "verifications" ? (
+        {activeTab === "verifications" && (
           <section className="cs-card" data-testid="platform-verifications-section">
             <div className="cs-record-header">
               <h2>Entity Verification Queue</h2>
@@ -277,34 +330,199 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
               </div>
             )}
           </section>
-        ) : (
-          <section className="cs-card" data-testid="platform-security-section">
-            <h2>Zero-PHI Security Events</h2>
-            {(securityQuery.data?.items ?? []).length === 0 ? (
-              <EmptyState
-                title="No security events logged"
-                description="Platform security events and emergency override telemetry will appear here."
-              />
+        )}
+
+        {activeTab === "security" && (
+          <div style={{ display: "grid", gap: "1.2rem" }} data-testid="platform-security-section">
+            {siem && (
+              <section className="cs-card" data-testid="platform-siem-summary">
+                <h2>Live Security Posture, WAF &amp; IDS/IPS Telemetry</h2>
+                <div className="cs-action-row" style={{ marginBottom: "0.9rem" }}>
+                  <span className="cs-status-pill cs-status-pill-ok">
+                    Edge WAF: {siem.posture.waf_managed ? "Managed Active" : "Off"}
+                  </span>
+                  <span
+                    className={`cs-status-pill ${
+                      siem.posture.ids_ips_active ? "cs-status-pill-ok" : "cs-status-pill-warn"
+                    }`}
+                  >
+                    App IDS/IPS: {siem.posture.ids_ips_active ? "Enforcing" : "Disabled"}
+                  </span>
+                  <span
+                    className={`cs-status-pill ${
+                      siem.posture.field_encryption_active
+                        ? "cs-status-pill-ok"
+                        : "cs-status-pill-warn"
+                    }`}
+                  >
+                    AES-256-GCM Field Crypto:{" "}
+                    {siem.posture.field_encryption_active ? "Active" : "Dev Keyless"}
+                  </span>
+                  <span
+                    className={`cs-status-pill ${
+                      siem.posture.privileged_mfa_enforced
+                        ? "cs-status-pill-ok"
+                        : "cs-status-pill-warn"
+                    }`}
+                  >
+                    Privileged TOTP MFA:{" "}
+                    {siem.posture.privileged_mfa_enforced
+                      ? "All Roles AAL2"
+                      : siem.posture.doctor_mfa_enforced
+                        ? "Doctors AAL2"
+                        : "Opt-In"}
+                  </span>
+                </div>
+
+                <div className="cs-kpi-grid">
+                  <div className="cs-kpi-card">
+                    <span className="cs-kpi-label">Requests Inspected</span>
+                    <span className="cs-kpi-value">{siem.shield.total_inspected}</span>
+                  </div>
+                  <div className="cs-kpi-card">
+                    <span className="cs-kpi-label">WAF Signature Blocks</span>
+                    <span className="cs-kpi-value">{siem.shield.waf_blocked_count}</span>
+                  </div>
+                  <div className="cs-kpi-card">
+                    <span className="cs-kpi-label">IDS Alerts</span>
+                    <span className="cs-kpi-value">{siem.shield.ids_alerts_count}</span>
+                  </div>
+                  <div className="cs-kpi-card">
+                    <span className="cs-kpi-label">IPS Quarantines Enforced</span>
+                    <span className="cs-kpi-value">{siem.shield.ips_quarantined_blocks_count}</span>
+                  </div>
+                </div>
+
+                {siem.shield.active_quarantined_ips.length > 0 && (
+                  <div style={{ marginTop: "1rem" }}>
+                    <h3>Active IPS Quarantined IPs</h3>
+                    <div className="cs-record-list">
+                      {siem.shield.active_quarantined_ips.map((blk) => (
+                        <article key={blk.ip_address} className="cs-record-item">
+                          <div className="cs-record-header">
+                            <div>
+                              <strong className="cs-contour-pill">{blk.ip_address}</strong> ·{" "}
+                              {blk.reason}
+                              <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
+                                Offenses: {blk.offense_count} · Until{" "}
+                                {new Date(blk.blocked_until).toLocaleString()}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="cs-btn cs-btn-secondary"
+                              onClick={() => unblockIpMutation.mutate(blk.ip_address)}
+                            >
+                              Unblock IP
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            <section className="cs-card">
+              <div className="cs-record-header">
+                <h2>Zero-PHI Security Events</h2>
+                <div className="cs-action-row">
+                  {(["all", "critical", "high", "medium", "low"] as const).map((sev) => (
+                    <button
+                      key={sev}
+                      type="button"
+                      className={`cs-chip ${severityFilter === sev ? "cs-chip-active" : ""}`}
+                      onClick={() => setSeverityFilter(sev)}
+                    >
+                      {sev}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {filteredEvents.length === 0 ? (
+                <EmptyState
+                  title="No security events logged"
+                  description="Platform security events, IDS/IPS alerts, and MFA failures appear here."
+                />
+              ) : (
+                <div className="cs-table-wrap">
+                  <table className="cs-rx-table">
+                    <thead>
+                      <tr>
+                        <th>Occurred At</th>
+                        <th>Event Type</th>
+                        <th>Severity</th>
+                        <th>Clinic Scope</th>
+                        <th>Status / Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredEvents.map((ev) => (
+                        <tr key={ev.id}>
+                          <td>{new Date(ev.occurred_at).toLocaleString()}</td>
+                          <td>{ev.event_type}</td>
+                          <td>{ev.severity}</td>
+                          <td className="cs-contour-pill">{ev.clinic_id ?? "global"}</td>
+                          <td>
+                            {ev.resolved_at ? (
+                              <span className="cs-status-pill cs-status-pill-ok">Resolved</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-quiet"
+                                onClick={() => resolveEventMutation.mutate(ev.id)}
+                              >
+                                Mark Resolved
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {activeTab === "rbac" && (
+          <section className="cs-card" data-testid="platform-rbac-section">
+            <h2>10-Role RBAC Isolation &amp; Permission Matrix</h2>
+            <p className="cs-muted">
+              Declarative least-privilege grants across Namma Arogya&apos;s{" "}
+              {rbacQuery.data?.roles.length ?? 10} isolated portals (
+              {rbacQuery.data?.total_permissions ?? 0} enforced capabilities).
+            </p>
+            {!rbacQuery.data ? (
+              <p className="cs-muted">Loading RBAC policy matrix...</p>
             ) : (
               <div className="cs-table-wrap">
                 <table className="cs-rx-table">
                   <thead>
                     <tr>
-                      <th>Occurred At</th>
-                      <th>Event Type</th>
-                      <th>Severity</th>
-                      <th>Clinic Scope</th>
-                      <th>Status</th>
+                      <th>Role</th>
+                      <th>PHI Access Boundary</th>
+                      <th>Enforced Capabilities</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {securityQuery.data!.items.map((ev) => (
-                      <tr key={ev.id}>
-                        <td>{new Date(ev.occurred_at).toLocaleString()}</td>
-                        <td>{ev.event_type}</td>
-                        <td>{ev.severity}</td>
-                        <td className="cs-contour-pill">{ev.clinic_id ?? "global"}</td>
-                        <td>{ev.resolved_at ? "Resolved" : "Open"}</td>
+                    {rbacQuery.data.roles.map((r) => (
+                      <tr key={r.role}>
+                        <td>
+                          <strong>{r.role}</strong>
+                        </td>
+                        <td>
+                          <span
+                            className={`cs-status-pill ${
+                              r.zero_phi_boundary ? "cs-status-pill-ok" : "cs-status-pill-warn"
+                            }`}
+                          >
+                            {r.zero_phi_boundary ? "Zero-PHI Enforced" : "Consent/Role Scoped"}
+                          </span>
+                        </td>
+                        <td className="cs-contour-pill">{r.permissions.join(", ")}</td>
                       </tr>
                     ))}
                   </tbody>

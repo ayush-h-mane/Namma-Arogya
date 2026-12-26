@@ -1,0 +1,15 @@
+{
+  "BackupPlanName": "namma-arogya-daily-s3-backup-plan",
+  "Rules": [
+    {
+      "RuleName": "DailyReportsVaultBackup",
+      "TargetBackupVaultName": "namma-arogya-backup-vault",
+      "ScheduleExpression": "cron(30 20 * * ? *)",
+      "StartWindowMinutes": 60,
+      "CompletionWindowMinutes": 180,
+      "Lifecycle": {
+        "DeleteAfterDays": 30
+      }
+    }
+  ]
+}

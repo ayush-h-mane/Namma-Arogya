@@ -10,8 +10,12 @@
 import { createDatabaseConnector } from "@aws-amplifygen3/db-js";
 import pg from "pg";
 
+import { decryptSensitiveField, encryptSensitiveField } from "./fieldCrypto.js";
 import { generateNammaArogyaPatientId } from "./patientId.js";
 import { sanitizeAuditMetadata } from "./schemas.js";
+
+const EMERGENCY_PHONE_PURPOSE = "patient:emergency_phone";
+const ALLERGIES_SUMMARY_PURPOSE = "patient:allergies_summary";
 
 const MAX_PATIENT_ID_RETRIES = 5;
 
@@ -140,8 +144,14 @@ function mapProfile(
     preferred_locale: row.preferred_locale === "kn" ? "kn" : "en",
     blood_group: row.blood_group ?? null,
     emergency_contact_name: row.emergency_contact_name ?? null,
-    emergency_contact_phone: row.emergency_contact_phone ?? null,
-    known_allergies_summary: row.known_allergies_summary ?? null,
+    emergency_contact_phone: decryptSensitiveField(
+      row.emergency_contact_phone ?? null,
+      EMERGENCY_PHONE_PURPOSE,
+    ),
+    known_allergies_summary: decryptSensitiveField(
+      row.known_allergies_summary ?? null,
+      ALLERGIES_SUMMARY_PURPOSE,
+    ),
     status: row.status,
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
@@ -417,9 +427,13 @@ export class PostgresPatientRepository implements PatientRepository {
           params.emergencyContactName !== undefined,
           params.emergencyContactName ?? null,
           params.emergencyContactPhone !== undefined,
-          params.emergencyContactPhone ?? null,
+          params.emergencyContactPhone !== undefined
+            ? encryptSensitiveField(params.emergencyContactPhone, EMERGENCY_PHONE_PURPOSE)
+            : null,
           params.knownAllergiesSummary !== undefined,
-          params.knownAllergiesSummary ?? null,
+          params.knownAllergiesSummary !== undefined
+            ? encryptSensitiveField(params.knownAllergiesSummary, ALLERGIES_SUMMARY_PURPOSE)
+            : null,
           existing.patient_id,
           params.userId,
         ],
