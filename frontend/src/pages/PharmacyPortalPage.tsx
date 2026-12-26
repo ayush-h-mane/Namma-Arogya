@@ -236,6 +236,19 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
                 {ws.clinics.find((c) => c.clinic_id === activeClinicId)?.clinic_name ??
                   "Facility Pharmacy"}
               </h2>
+              {(() => {
+                const activeStore = ws.clinics.find((c) => c.clinic_id === activeClinicId);
+                if (!activeStore?.gstin_number && !activeStore?.address_line && !activeStore?.license_number) {
+                  return null;
+                }
+                return (
+                  <p className="cs-contour-pill" style={{ margin: "0.15rem 0 0.45rem" }}>
+                    {activeStore.license_number ? `DL: ${activeStore.license_number}` : ""}
+                    {activeStore.gstin_number ? ` · GSTIN: ${activeStore.gstin_number}` : ""}
+                    {activeStore.address_line ? ` · ${activeStore.address_line}` : ""}
+                  </p>
+                );
+              })()}
               <p className="cs-muted" style={{ marginBottom: 0 }}>
                 Privacy scope: Pharmacists can verify doctor-finalized prescriptions and record
                 immutable dispensing logs. Private doctor notes, diagnoses, reports, and full

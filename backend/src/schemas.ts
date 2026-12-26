@@ -631,6 +631,123 @@ export const UpdateOwnerMemberStatusSchema = z
   })
   .strict();
 
+export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+export const ChemistRegisterSchema = z
+  .object({
+    full_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Chemist full name", 2, ctx)),
+    email: z
+      .string()
+      .trim()
+      .email("Provide a valid email address.")
+      .max(254)
+      .transform((v) => v.toLowerCase()),
+    contact_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx)),
+    password: StrongPasswordSchema,
+    store_name: z
+      .string()
+      .min(3)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Pharmacy store name", 3, ctx)),
+    store_address: z
+      .string()
+      .min(5)
+      .max(300)
+      .transform((v, ctx) => normalizeNonBlank(v, "Store address", 5, ctx)),
+    city: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "City", 2, ctx))
+      .default("Bengaluru"),
+    state: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "State", 2, ctx))
+      .default("Karnataka"),
+    license_number: z
+      .string()
+      .min(4)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Drug license number", 4, ctx)),
+    gstin_number: z
+      .string()
+      .trim()
+      .transform((v) => v.toUpperCase().replace(/\s+/g, ""))
+      .refine((v) => GSTIN_RE.test(v), {
+        message: "Provide a valid 15-character Indian GSTIN (e.g. 29ABCDE1234F1Z5).",
+      }),
+  })
+  .strict();
+
+export const LabTechRegisterSchema = z
+  .object({
+    full_name: z
+      .string()
+      .min(2)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Technician full name", 2, ctx)),
+    email: z
+      .string()
+      .trim()
+      .email("Provide a valid email address.")
+      .max(254)
+      .transform((v) => v.toLowerCase()),
+    contact_phone: z
+      .string()
+      .min(10)
+      .max(20)
+      .transform((v, ctx) => normalizeContactNumber(v, ctx)),
+    password: StrongPasswordSchema,
+    lab_name: z
+      .string()
+      .min(3)
+      .max(150)
+      .transform((v, ctx) => normalizeNonBlank(v, "Diagnostic lab name", 3, ctx)),
+    license_number: z
+      .string()
+      .min(4)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "Lab license number", 4, ctx)),
+    is_external_lab: z.boolean().default(true),
+    lab_address: z
+      .string()
+      .max(300)
+      .transform((v) => v.trim().replace(/\s+/g, " "))
+      .default(""),
+    city: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "City", 2, ctx))
+      .default("Bengaluru"),
+    state: z
+      .string()
+      .min(2)
+      .max(80)
+      .transform((v, ctx) => normalizeNonBlank(v, "State", 2, ctx))
+      .default("Karnataka"),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.is_external_lab && data.lab_address.length < 5) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["lab_address"],
+        message: "External lab address is required (at least 5 characters).",
+      });
+    }
+  });
+
 export const AssignNurseTaskSchema = z
   .object({
     title: z

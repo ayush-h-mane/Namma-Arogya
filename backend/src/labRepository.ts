@@ -14,7 +14,7 @@
  *   `report_id` so Doctors & Patients see the verified report on the ordering encounter.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createDatabaseConnector } from "@aws-amplifygen3/db-js";
 import pg from "pg";
 
@@ -39,6 +39,9 @@ export interface LabTechProfileDTO {
   readonly staff_role: "lab_technician";
   readonly license_number: string | null;
   readonly verification_status: string;
+  readonly contact_phone?: string;
+  readonly store_or_lab_address?: string;
+  readonly is_external?: boolean;
 }
 
 export interface LabClinicMembershipDTO {
@@ -47,6 +50,9 @@ export interface LabClinicMembershipDTO {
   readonly clinic_name: string;
   readonly clinic_slug: string;
   readonly city: string;
+  readonly address_line?: string;
+  readonly license_number?: string | null;
+  readonly is_external_facility?: boolean;
 }
 
 export interface LabDiagnosticOrderDTO {
@@ -112,6 +118,23 @@ export interface LabRepository {
     clinics: LabClinicMembershipDTO[];
   }>;
 
+  registerExternalLabTechnician(params: {
+    userId: string;
+    fullName: string;
+    contactPhone: string;
+    labName: string;
+    licenseNumber: string;
+    isExternalLab: boolean;
+    labAddress: string;
+    city: string;
+    state: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{
+    technician: LabTechProfileDTO;
+    lab: LabClinicMembershipDTO;
+  }>;
+
   getLabWorkspace(userId: string, clinicId?: string): Promise<LabWorkspaceDTO>;
 
   createLabOrderFromDoctor(params: {
@@ -164,6 +187,24 @@ export interface LabRepository {
 
 function toIso(val: Date | string): string {
   return val instanceof Date ? val.toISOString() : new Date(val).toISOString();
+}
+
+function slugifyLabFacility(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 56);
+  return `${base || "lab"}-${randomBytes(2).toString("hex")}`;
+}
+
+function generateLabCode(city: string): string {
+  const prefix = city
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "")
+    .slice(0, 3)
+    .padEnd(3, "X");
+  return `NA-${prefix}-${randomBytes(2).toString("hex").toUpperCase()}`;
 }
 
 interface LabOrderDbRow {
@@ -264,7 +305,8 @@ export class PostgresLabRepository implements LabRepository {
   }> {
     const pool = await this.getPool();
     const profRes = await pool.query<LabTechProfileDTO>(
-      `select user_id, full_name, staff_role, license_number, verification_status
+      `select user_id, full_name, staff_role, license_number, verification_status,
+              contact_phone, store_or_lab_address, is_external
        from public.staff_profiles
        where user_id = $1 and staff_role = 'lab_technician'
        limit 1`,
@@ -279,7 +321,10 @@ export class PostgresLabRepository implements LabRepository {
          c.id as clinic_id,
          c.name as clinic_name,
          c.slug as clinic_slug,
-         c.city
+         c.city,
+         c.address_line,
+         c.license_number,
+         c.is_external_facility
        from public.clinic_memberships cm
        join public.clinics c on c.id = cm.clinic_id and c.status = 'active'
        where cm.user_id = $1 and cm.role_code = 'lab_technician' and cm.status = 'active'
@@ -287,6 +332,148 @@ export class PostgresLabRepository implements LabRepository {
       [userId],
     );
     return { profile, clinics: clinRes.rows };
+  }
+
+  async registerExternalLabTechnician(params: {
+    userId: string;
+    fullName: string;
+    contactPhone: string;
+    labName: string;
+    licenseNumber: string;
+    isExternalLab: boolean;
+    labAddress: string;
+    city: string;
+    state: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<{
+    technician: LabTechProfileDTO;
+    lab: LabClinicMembershipDTO;
+  }> {
+    const pool = await this.getPool();
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+
+      const dupLic = await client.query<{ id: string }>(
+        `select id from public.clinics where lower(license_number) = lower($1) limit 1`,
+        [params.licenseNumber],
+      );
+      if (dupLic.rows.length > 0) {
+        throw new LabPortalError(
+          409,
+          "LICENSE_ALREADY_REGISTERED",
+          "Lab license already registered",
+          "A diagnostic lab or healthcare facility with this license number is already registered on Namma Arogya.",
+        );
+      }
+
+      const slug = slugifyLabFacility(params.labName);
+      const clinicCode = generateLabCode(params.city);
+
+      const labRes = await client.query<{
+        id: string;
+        name: string;
+        slug: string;
+        city: string;
+        address_line: string;
+        license_number: string;
+        is_external_facility: boolean;
+      }>(
+        `insert into public.clinics
+           (slug, clinic_code, name, facility_type, license_number,
+            is_external_facility, city, state, address_line, contact_phone, status)
+         values ($1, $2, $3, 'diagnostic_center', $4, $5, $6, $7, $8, $9, 'active')
+         returning id, name, slug, city, address_line, license_number, is_external_facility`,
+        [
+          slug,
+          clinicCode,
+          params.labName,
+          params.licenseNumber,
+          params.isExternalLab,
+          params.city,
+          params.state,
+          params.labAddress,
+          params.contactPhone,
+        ],
+      );
+      const clinic = labRes.rows[0]!;
+
+      const profRes = await client.query<LabTechProfileDTO>(
+        `insert into public.staff_profiles
+           (user_id, full_name, staff_role, license_number, verification_status,
+            contact_phone, store_or_lab_address, is_external)
+         values ($1, $2, 'lab_technician', $3, 'verified', $4, $5, $6)
+         returning user_id, full_name, staff_role, license_number, verification_status,
+                   contact_phone, store_or_lab_address, is_external`,
+        [
+          params.userId,
+          params.fullName,
+          params.licenseNumber,
+          params.contactPhone,
+          params.labAddress,
+          params.isExternalLab,
+        ],
+      );
+      const technician = profRes.rows[0]!;
+
+      const memRes = await client.query<{ id: string }>(
+        `insert into public.clinic_memberships (clinic_id, user_id, role_code, status)
+         values ($1::uuid, $2, 'lab_technician', 'active')
+         returning id`,
+        [clinic.id, params.userId],
+      );
+
+      await client.query(
+        `insert into public.audit_logs
+           (request_contour, actor_user_id, clinic_id, action, resource_type, resource_id, outcome, request_id, client_ip, metadata_json)
+         values ('tenant_staff', $1, $2::uuid, 'lab.technician.register', 'clinic', $2::uuid, 'success', $3, $4, $5::jsonb)`,
+        [
+          params.userId,
+          clinic.id,
+          params.requestId,
+          params.clientIp,
+          JSON.stringify(
+            sanitizeAuditMetadata({
+              facility_type: "diagnostic_center",
+              is_external_lab: params.isExternalLab,
+            }),
+          ),
+        ],
+      );
+
+      await client.query("commit");
+      return {
+        technician,
+        lab: {
+          membership_id: memRes.rows[0]!.id,
+          clinic_id: clinic.id,
+          clinic_name: clinic.name,
+          clinic_slug: clinic.slug,
+          city: clinic.city,
+          address_line: clinic.address_line,
+          license_number: clinic.license_number,
+          is_external_facility: clinic.is_external_facility,
+        },
+      };
+    } catch (err) {
+      await client.query("rollback").catch(() => undefined);
+      const pgCode =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code)
+          : "";
+      if (pgCode === "23505") {
+        throw new LabPortalError(
+          409,
+          "LICENSE_ALREADY_REGISTERED",
+          "Lab license already registered",
+          "A diagnostic lab with this license number is already registered on Namma Arogya.",
+        );
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async getLabWorkspace(userId: string, clinicId?: string): Promise<LabWorkspaceDTO> {

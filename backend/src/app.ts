@@ -102,6 +102,7 @@ import {
   AssignNurseTaskSchema,
   BookPatientAppointmentSchema,
   CancelPatientAppointmentSchema,
+  ChemistRegisterSchema,
   ConfirmLabReportUploadSchema,
   CreateAddendumSchema,
   CreateAppointmentSchema,
@@ -116,6 +117,7 @@ import {
   InitiateLabReportUploadSchema,
   InitiateReportUploadSchema,
   InsurerRegisterSchema,
+  LabTechRegisterSchema,
   LoginSchema,
   MfaChallengeSchema,
   MfaEnrollSchema,
@@ -846,6 +848,186 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             message: signup.sessionActive
               ? "Health insurer account registered successfully."
               : "Registration complete. Confirm your email before signing into the Health Insurance Portal.",
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // POST /api/v1/auth/pharmacy/register (Standalone Chemist / Pharmacy Store Self-Registration)
+      if (method === "POST" && pathname === "/api/v1/auth/pharmacy/register") {
+        const rl = deps.rateLimiter.checkAndIncrement(
+          `ip:${clientIp}:auth_register`,
+          AUTH_REGISTER_RULES,
+        );
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendProblem(res, {
+            status: rl.statusCode,
+            code: rl.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many requests",
+            detail: "Rate limit exceeded. Wait for Retry-After seconds before retrying.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readShieldedJson(req);
+        const parsed = ChemistRegisterSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.pharmacyRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "PHARMACY_PORTAL_UNAVAILABLE",
+            title: "Pharmacy registration unavailable",
+            detail: "Pharmacy service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const input = parsed.data;
+        const signup = await deps.auth.signUpWithEmail({
+          email: input.email,
+          password: input.password,
+          fullName: input.full_name,
+        });
+
+        let registered;
+        try {
+          registered = await deps.pharmacyRepo.registerStandaloneChemist({
+            userId: signup.user.id,
+            fullName: input.full_name,
+            contactPhone: input.contact_phone,
+            storeName: input.store_name,
+            storeAddress: input.store_address,
+            city: input.city,
+            state: input.state,
+            licenseNumber: input.license_number,
+            gstinNumber: input.gstin_number,
+            requestId,
+            clientIp,
+          });
+        } catch (err) {
+          await deps.auth.deleteUserBestEffort(signup.user.id);
+          throw err;
+        }
+
+        if (signup.setCookieHeader) {
+          res.setHeader("Set-Cookie", signup.setCookieHeader);
+        }
+        sendJson(
+          res,
+          201,
+          {
+            session_active: signup.sessionActive,
+            email_verification_required: !signup.sessionActive,
+            portal_role: "pharmacist",
+            pharmacist: registered.pharmacist,
+            store: registered.store,
+            message: signup.sessionActive
+              ? "Pharmacy store registered successfully. Opening your Pharmacy Portal."
+              : "Registration complete. Confirm your email before signing into the Pharmacy Portal.",
+          },
+          requestId,
+        );
+        return;
+      }
+
+      // POST /api/v1/auth/lab/register (Standalone / External Lab Technician Self-Registration)
+      if (method === "POST" && pathname === "/api/v1/auth/lab/register") {
+        const rl = deps.rateLimiter.checkAndIncrement(
+          `ip:${clientIp}:auth_register`,
+          AUTH_REGISTER_RULES,
+        );
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendProblem(res, {
+            status: rl.statusCode,
+            code: rl.statusCode === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+            title: "Too many requests",
+            detail: "Rate limit exceeded. Wait for Retry-After seconds before retrying.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readShieldedJson(req);
+        const parsed = LabTechRegisterSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.labRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "LAB_PORTAL_UNAVAILABLE",
+            title: "Lab registration unavailable",
+            detail: "Lab technician service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const input = parsed.data;
+        const signup = await deps.auth.signUpWithEmail({
+          email: input.email,
+          password: input.password,
+          fullName: input.full_name,
+        });
+
+        let registered;
+        try {
+          registered = await deps.labRepo.registerExternalLabTechnician({
+            userId: signup.user.id,
+            fullName: input.full_name,
+            contactPhone: input.contact_phone,
+            labName: input.lab_name,
+            licenseNumber: input.license_number,
+            isExternalLab: input.is_external_lab,
+            labAddress: input.lab_address,
+            city: input.city,
+            state: input.state,
+            requestId,
+            clientIp,
+          });
+        } catch (err) {
+          await deps.auth.deleteUserBestEffort(signup.user.id);
+          throw err;
+        }
+
+        if (signup.setCookieHeader) {
+          res.setHeader("Set-Cookie", signup.setCookieHeader);
+        }
+        sendJson(
+          res,
+          201,
+          {
+            session_active: signup.sessionActive,
+            email_verification_required: !signup.sessionActive,
+            portal_role: "lab_technician",
+            technician: registered.technician,
+            lab: registered.lab,
+            message: signup.sessionActive
+              ? "Diagnostic lab technician registered successfully. Opening your Lab Portal."
+              : "Registration complete. Confirm your email before signing into the Lab Portal.",
           },
           requestId,
         );

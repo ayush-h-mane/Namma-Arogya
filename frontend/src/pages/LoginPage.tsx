@@ -746,17 +746,27 @@ export function LoginPage() {
                 {t("auth.nurseVerificationNote")}
               </p>
             ) : selectedPortal === "pharmacist" ? (
-              <p className="cs-alert cs-alert-subtle" data-testid="pharmacy-verification-note">
-                {t("auth.pharmacyVerificationNote")}
-              </p>
+              <>
+                <Link to="/pharmacy/register" className="cs-btn cs-btn-secondary cs-link-btn">
+                  {t("auth.createPharmacyAccount")}
+                </Link>
+                <p className="cs-alert cs-alert-subtle" data-testid="pharmacy-verification-note">
+                  {t("auth.pharmacyVerificationNote")}
+                </p>
+              </>
             ) : selectedPortal === "receptionist" ? (
               <p className="cs-alert cs-alert-subtle" data-testid="reception-verification-note">
                 {t("auth.receptionVerificationNote")}
               </p>
             ) : selectedPortal === "lab_technician" ? (
-              <p className="cs-alert cs-alert-subtle" data-testid="lab-verification-note">
-                {t("auth.labVerificationNote")}
-              </p>
+              <>
+                <Link to="/lab/register" className="cs-btn cs-btn-secondary cs-link-btn">
+                  {t("auth.createLabAccount")}
+                </Link>
+                <p className="cs-alert cs-alert-subtle" data-testid="lab-verification-note">
+                  {t("auth.labVerificationNote")}
+                </p>
+              </>
             ) : selectedPortal === "manager" ? (
               <p className="cs-alert cs-alert-subtle" data-testid="manager-verification-note">
                 {t("auth.managerVerificationNote")}
