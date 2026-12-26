@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,8 @@ import { ThemeProvider } from "../lib/theme";
 import { LoginPage } from "../pages/LoginPage";
 
 describe("Green/Orange/White Palette, Night Mode Toggle, Sidebars & Selection Bars", () => {
+  const originalMatchMedia = window.matchMedia;
+
   beforeEach(async () => {
     initI18n();
     await switchAppLocale("en");
@@ -22,11 +24,16 @@ describe("Green/Orange/White Palette, Night Mode Toggle, Sidebars & Selection Ba
 
   afterEach(() => {
     vi.restoreAllMocks();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    });
     document.cookie = "na_theme=; Path=/; Max-Age=0";
     delete document.documentElement.dataset.theme;
   });
 
-  it("toggles Night Mode cleanly via ThemeProvider without touching browser storage", () => {
+  it("defaults to Day mode, supports optional Night and live System mode without touching browser storage", () => {
     const setItemSpy = vi.fn();
     Object.defineProperty(window, "localStorage", {
       configurable: true,
@@ -51,24 +58,75 @@ describe("Green/Orange/White Palette, Night Mode Toggle, Sidebars & Selection Ba
       },
     });
 
+    // Simulate OS dark mode active — Day mode must STILL be default when no cookie is set
+    let osMatchesDark = true;
+    const listeners = new Set<(ev: MediaQueryListEvent) => void>();
+    const mockMatchMedia = vi.fn().mockImplementation((query: string) => ({
+      get matches() {
+        return query === "(prefers-color-scheme: dark)" ? osMatchesDark : false;
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (_event: string, cb: (ev: MediaQueryListEvent) => void) => {
+        listeners.add(cb);
+      },
+      removeEventListener: (_event: string, cb: (ev: MediaQueryListEvent) => void) => {
+        listeners.delete(cb);
+      },
+      addListener: (cb: (ev: MediaQueryListEvent) => void) => listeners.add(cb),
+      removeListener: (cb: (ev: MediaQueryListEvent) => void) => listeners.delete(cb),
+      dispatchEvent: vi.fn(),
+    }));
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: mockMatchMedia,
+    });
+
     render(
       <ThemeProvider>
         <ThemeToggle />
       </ThemeProvider>,
     );
 
-    const toggle = screen.getByTestId("theme-toggle");
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    const dayBtn = screen.getByTestId("theme-mode-light");
+    const systemBtn = screen.getByTestId("theme-mode-system");
+    const nightBtn = screen.getByTestId("theme-mode-dark");
+
+    // 1. Default is Day Mode regardless of OS dark preference
+    expect(dayBtn).toHaveAttribute("aria-pressed", "true");
+    expect(systemBtn).toHaveAttribute("aria-pressed", "false");
+    expect(nightBtn).toHaveAttribute("aria-pressed", "false");
     expect(document.documentElement.dataset.theme).toBe("light");
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    // 2. Explicit Night Mode
+    fireEvent.click(nightBtn);
+    expect(nightBtn).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.cookie).toContain("na_theme=dark");
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    // 3. System Mode reads OS preference (dark) and reacts live to OS changes
+    fireEvent.click(systemBtn);
+    expect(systemBtn).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.cookie).toContain("na_theme=system");
+
+    osMatchesDark = false;
+    act(() => {
+      listeners.forEach((cb) => cb({ matches: false } as MediaQueryListEvent));
+    });
     expect(document.documentElement.dataset.theme).toBe("light");
+
+    osMatchesDark = true;
+    act(() => {
+      listeners.forEach((cb) => cb({ matches: true } as MediaQueryListEvent));
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    // 4. Switch back to Day Mode
+    fireEvent.click(dayBtn);
+    expect(dayBtn).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.cookie).toContain("na_theme=light");
     expect(setItemSpy).not.toHaveBeenCalled();
   });
 

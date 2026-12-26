@@ -5,8 +5,9 @@
     "phaseBadge": "Health Portal",
     "languageLabel": "Language",
     "nightMode": "Night",
-    "dayMode": "Light",
-    "toggleTheme": "Toggle Night Mode",
+    "dayMode": "Day",
+    "systemMode": "System",
+    "toggleTheme": "Theme mode",
     "navigationMenu": "Portal Navigation",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar"
