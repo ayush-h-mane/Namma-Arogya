@@ -6,8 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PatientIdQrCard } from "../components/PatientIdQrCard";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { PatientInsurancePanel } from "../components/v3/PatientInsurancePanel";
 import { PatientV3Panel } from "../components/v3/PatientV3Panel";
 import { ApiProblemError, authApi, portalApi, type BloodGroup } from "../lib/apiClient";
@@ -258,19 +257,61 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const records = recordsQuery.data;
 
   return (
-    <div className="cs-shell">
-      <PortalHeader
-        badgeLabel={t("portal.badge")}
-        subtitle={
-          profileQuery.data
-            ? `${profileQuery.data.full_name} · ${profileQuery.data.namma_arogya_id}`
-            : undefined
-        }
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      badgeLabel={t("portal.badge")}
+      subtitle={
+        profileQuery.data
+          ? `${profileQuery.data.full_name} · ${profileQuery.data.namma_arogya_id}`
+          : undefined
+      }
+      navLabel="Patient Portal Sections"
+      sidebarTitle="Health Record"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        { id: "profile", label: "Profile" },
+        { id: "summary", label: "Summary" },
+        {
+          id: "encounters",
+          label: "Examinations & Visits",
+          badge: records?.encounters.length ?? 0,
+        },
+        {
+          id: "history",
+          label: "Medical, Dental & Surgeries",
+          badge:
+            (records?.history_entries.length ?? 0) +
+            (records?.surgeries.length ?? 0),
+        },
+        {
+          id: "prescriptions",
+          label: "Prescriptions",
+          badge: records?.prescriptions.length ?? 0,
+          accent: "orange",
+        },
+        {
+          id: "reports",
+          label: "Reports",
+          badge: records?.reports?.length ?? 0,
+        },
+        {
+          id: "appointments",
+          label: "Appointments",
+          badge: records?.appointments.length ?? 0,
+          accent: "orange",
+        },
+        {
+          id: "bills",
+          label: "Bills & Receipts",
+          badge: billsQuery.data?.items.length ?? 0,
+        },
+        { id: "insurance", label: "Health Insurance", accent: "orange" },
+        { id: "family", label: "Family & Consent" },
+        { id: "access", label: "Who Viewed My Record" },
+      ]}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         {profileQuery.isLoading ? (
           <section className="cs-skeleton-card" role="status" aria-live="polite">
             <div className="cs-skeleton-block" style={{ width: 160, height: 14 }} />
@@ -419,55 +460,6 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </section>
               </>
             )}
-
-            {/* Patient Portal Collapsible Sidebar Workspace */}
-            <PortalWorkspace
-              navLabel="Patient Portal Sections"
-              sidebarTitle="Health Record"
-              activeId={activeTab}
-              onSelect={setActiveTab}
-              items={[
-                { id: "profile", label: "Profile" },
-                { id: "summary", label: "Summary" },
-                {
-                  id: "encounters",
-                  label: "Examinations & Visits",
-                  badge: records?.encounters.length ?? 0,
-                },
-                {
-                  id: "history",
-                  label: "Medical, Dental & Surgeries",
-                  badge:
-                    (records?.history_entries.length ?? 0) +
-                    (records?.surgeries.length ?? 0),
-                },
-                {
-                  id: "prescriptions",
-                  label: "Prescriptions",
-                  badge: records?.prescriptions.length ?? 0,
-                  accent: "orange",
-                },
-                {
-                  id: "reports",
-                  label: "Reports",
-                  badge: records?.reports?.length ?? 0,
-                },
-                {
-                  id: "appointments",
-                  label: "Appointments",
-                  badge: records?.appointments.length ?? 0,
-                  accent: "orange",
-                },
-                {
-                  id: "bills",
-                  label: "Bills & Receipts",
-                  badge: billsQuery.data?.items.length ?? 0,
-                },
-                { id: "insurance", label: "Health Insurance", accent: "orange" },
-                { id: "family", label: "Family & Consent" },
-                { id: "access", label: "Who Viewed My Record" },
-              ]}
-            >
 
             <div key={activeTab} className="cs-tab-panel">
             {activeTab === "profile" && (
@@ -1151,7 +1143,6 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </section>
             )}
             </div>
-            </PortalWorkspace>
 
             <section className="cs-card" data-testid="clinical-readonly-notice">
               <span className="cs-badge cs-badge-warn">Read-Only Policy</span>
@@ -1162,7 +1153,6 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
         ) : null}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

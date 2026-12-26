@@ -4,8 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
@@ -184,19 +183,35 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
   });
 
   return (
-    <div className="cs-shell cs-nurse-theme">
-      <PortalHeader
-        badgeLabel={t("nurse.badge")}
-        subtitle={
-          workspaceQuery.data
-            ? `${workspaceQuery.data.nurse.full_name}${workspaceQuery.data.nurse.license_number ? ` · ${workspaceQuery.data.nurse.license_number}` : ""}`
-            : undefined
-        }
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-nurse-theme"
+      badgeLabel={t("nurse.badge")}
+      subtitle={
+        workspaceQuery.data
+          ? `${workspaceQuery.data.nurse.full_name}${workspaceQuery.data.nurse.license_number ? ` · ${workspaceQuery.data.nurse.license_number}` : ""}`
+          : undefined
+      }
+      navLabel="Nurse Portal Sections"
+      sidebarTitle="Nursing Desk"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        {
+          id: "tasks",
+          label: "Assigned Care Tasks",
+          badge: allTasks.length,
+        },
+        {
+          id: "vitals",
+          label: "Record Vitals & Observations",
+          badge: workspaceQuery.data?.recent_vitals.length ?? 0,
+          accent: "orange",
+        },
+        { id: "handovers", label: "Handovers & Escalations" },
+      ]}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         {workspaceQuery.isLoading ? (
           <section className="cs-skeleton-card" role="status" aria-live="polite">
             <div className="cs-skeleton-block" style={{ width: 180, height: 16 }} />
@@ -283,27 +298,6 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
             {actionError && (
               <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
             )}
-
-            <PortalWorkspace
-              navLabel="Nurse Portal Sections"
-              sidebarTitle="Nursing Desk"
-              activeId={activeTab}
-              onSelect={setActiveTab}
-              items={[
-                {
-                  id: "tasks",
-                  label: "Assigned Care Tasks",
-                  badge: workspaceQuery.data.tasks.length,
-                },
-                {
-                  id: "vitals",
-                  label: "Record Vitals & Observations",
-                  badge: workspaceQuery.data.recent_vitals.length,
-                  accent: "orange",
-                },
-                { id: "handovers", label: "Handovers & Escalations" },
-              ]}
-            >
 
             {activeTab === "tasks" && (
               <section key="nurse-tasks" className="cs-card cs-tab-panel" data-testid="nurse-task-queue">
@@ -592,12 +586,10 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                 }))}
               />
             )}
-            </PortalWorkspace>
           </>
         ) : null}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

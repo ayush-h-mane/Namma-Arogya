@@ -4,8 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
@@ -351,15 +350,24 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
   const staffList = staffQuery.data?.items ?? [];
 
   return (
-    <div className="cs-shell cs-manager-theme">
-      <PortalHeader
-        badgeLabel={t("manager.badge")}
-        subtitle={`${ws.manager.full_name} · Zero-PHI Operations`}
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-manager-theme"
+      badgeLabel={t("manager.badge")}
+      subtitle={`${ws.manager.full_name} · Zero-PHI Operations`}
+      navLabel="Manager Portal Tabs"
+      sidebarTitle="Hospital Ops"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        { id: "overview", label: "Live Operations" },
+        { id: "shifts", label: "Staff & Shifts", accent: "orange" },
+        { id: "beds", label: "Wards & Beds" },
+        { id: "payroll", label: "Payroll", accent: "orange" },
+        { id: "expenses", label: "Expenses", accent: "orange" },
+      ]}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         <section className="cs-card" data-testid="manager-overview-card">
           <div className="cs-record-header">
             <div>
@@ -394,20 +402,6 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
         {actionError && (
           <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
         )}
-
-        <PortalWorkspace
-          navLabel="Manager Portal Tabs"
-          sidebarTitle="Hospital Ops"
-          activeId={activeTab}
-          onSelect={setActiveTab}
-          items={[
-            { id: "overview", label: "Live Operations" },
-            { id: "shifts", label: "Staff & Shifts", accent: "orange" },
-            { id: "beds", label: "Wards & Beds" },
-            { id: "payroll", label: "Payroll", accent: "orange" },
-            { id: "expenses", label: "Expenses", accent: "orange" },
-          ]}
-        >
 
         {activeTab === "overview" && (
           <div style={{ display: "grid", gap: "1.2rem" }}>
@@ -1064,8 +1058,6 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
             </section>
           </div>
         )}
-        </PortalWorkspace>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

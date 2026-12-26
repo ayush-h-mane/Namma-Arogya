@@ -4,8 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
@@ -219,32 +218,41 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
     ws.clinics.find((c) => c.clinic_id === activeClinicId)?.clinic_name ?? "Facility Diagnostics Lab";
 
   return (
-    <div className="cs-shell cs-lab-theme">
-      <PortalHeader
-        badgeLabel={t("lab.badge")}
-        subtitle={`${ws.technician.full_name}${ws.technician.license_number ? ` · Lic: ${ws.technician.license_number}` : ""}`}
-        extraActions={
-          ws.clinics.length > 1 ? (
-            <select
-              aria-label="Select facility"
-              value={activeClinicId}
-              onChange={(e) => {
-                setSelectedClinicId(e.target.value);
-                setUploadingOrderId(null);
-              }}
-            >
-              {ws.clinics.map((c) => (
-                <option key={c.clinic_id} value={c.clinic_id}>
-                  {c.clinic_name} ({c.city})
-                </option>
-              ))}
-            </select>
-          ) : undefined
-        }
-        onSignOut={() => void handleSignOut()}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-lab-theme"
+      badgeLabel={t("lab.badge")}
+      subtitle={`${ws.technician.full_name}${ws.technician.license_number ? ` · Lic: ${ws.technician.license_number}` : ""}`}
+      navLabel="Lab Portal Sections"
+      sidebarTitle="Diagnostics Lab"
+      activeId={statusFilter}
+      onSelect={setStatusFilter}
+      items={[
+        { id: "all", label: "All Lab Orders", badge: orders.length },
+        { id: "ordered", label: "New Orders", badge: orderedCount, accent: "orange" },
+        { id: "sample_collected", label: "Sample Collected", badge: collectedCount },
+        { id: "completed", label: "Completed & Verified", badge: completedCount },
+        { id: "cancelled", label: "Cancelled", badge: cancelledCount },
+      ]}
+      extraActions={
+        ws.clinics.length > 1 ? (
+          <select
+            aria-label="Select facility"
+            value={activeClinicId}
+            onChange={(e) => {
+              setSelectedClinicId(e.target.value);
+              setUploadingOrderId(null);
+            }}
+          >
+            {ws.clinics.map((c) => (
+              <option key={c.clinic_id} value={c.clinic_id}>
+                {c.clinic_name} ({c.city})
+              </option>
+            ))}
+          </select>
+        ) : undefined
+      }
+      onSignOut={() => void handleSignOut()}
+    >
         <section className="cs-card" style={{ marginBottom: "1rem" }}>
           <div className="cs-record-header" style={{ marginBottom: "0.75rem" }}>
             <div>
@@ -294,20 +302,6 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
             </button>
           </div>
         </section>
-
-        <PortalWorkspace
-          navLabel="Lab Portal Sections"
-          sidebarTitle="Diagnostics Lab"
-          activeId={statusFilter}
-          onSelect={setStatusFilter}
-          items={[
-            { id: "all", label: "All Lab Orders", badge: orders.length },
-            { id: "ordered", label: "New Orders", badge: orderedCount, accent: "orange" },
-            { id: "sample_collected", label: "Sample Collected", badge: collectedCount },
-            { id: "completed", label: "Completed & Verified", badge: completedCount },
-            { id: "cancelled", label: "Cancelled", badge: cancelledCount },
-          ]}
-        >
 
         {actionMsg && (
           <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
@@ -505,8 +499,6 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
             </div>
           )}
         </section>
-        </PortalWorkspace>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

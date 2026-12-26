@@ -6,8 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PaginationControls } from "../components/PaginationControls";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import { OwnerFinancialsPanel } from "../components/v3/OwnerFinancialsPanel";
@@ -301,20 +300,43 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
     }
   }
 
-  return (
-    <div className="cs-shell cs-owner-theme">
-      <PortalHeader
-        badgeLabel={t("owner.badge")}
-        subtitle={
-          facilitiesQuery.data
-            ? `${facilitiesQuery.data.owner.full_name} · Zero Patient PHI Access`
-            : undefined
-        }
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
+  const ownerTabItems = [
+    {
+      id: "roster" as const,
+      label: "Doctors & Staff Roster",
+      badge: rosterQuery.data?.items.length ?? 0,
+    },
+    {
+      id: "onboard_doctor" as const,
+      label: "+ Onboard Verified Doctor",
+      accent: "orange" as const,
+    },
+    {
+      id: "onboard_staff" as const,
+      label: "+ Onboard Nurse / Pharmacist / Staff",
+    },
+    { id: "add_facility" as const, label: "+ Register Another Branch" },
+    { id: "billing" as const, label: "Billing & Revenue", accent: "orange" as const },
+    { id: "financials" as const, label: "P&L & Payroll", accent: "orange" as const },
+  ];
 
-      <main className="cs-main">
+  return (
+    <PortalShell
+      themeClass="cs-owner-theme"
+      badgeLabel={t("owner.badge")}
+      subtitle={
+        facilitiesQuery.data
+          ? `${facilitiesQuery.data.owner.full_name} · Zero Patient PHI Access`
+          : undefined
+      }
+      navLabel="Facility Administration Sections"
+      sidebarTitle="Facility Admin"
+      items={ownerTabItems}
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         {facilitiesQuery.isLoading ? (
           <section className="cs-skeleton-card" role="status" aria-live="polite">
             <div className="cs-skeleton-block" style={{ width: 170, height: 14 }} />
@@ -413,32 +435,6 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
             {actionError && (
               <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
             )}
-
-            <PortalWorkspace
-              navLabel="Facility Administration Sections"
-              sidebarTitle="Facility Admin"
-              activeId={activeTab}
-              onSelect={setActiveTab}
-              items={[
-                {
-                  id: "roster",
-                  label: "Doctors & Staff Roster",
-                  badge: rosterQuery.data?.items.length ?? 0,
-                },
-                {
-                  id: "onboard_doctor",
-                  label: "+ Onboard Verified Doctor",
-                  accent: "orange",
-                },
-                {
-                  id: "onboard_staff",
-                  label: "+ Onboard Nurse / Pharmacist / Staff",
-                },
-                { id: "add_facility", label: "+ Register Another Branch" },
-                { id: "billing", label: "Billing & Revenue", accent: "orange" },
-                { id: "financials", label: "P&L & Payroll", accent: "orange" },
-              ]}
-            >
 
             <div key={activeTab} className="cs-tab-panel">
             {activeTab === "roster" && activeFacility && (
@@ -932,12 +928,10 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
               />
             )}
             </div>
-            </PortalWorkspace>
           </>
         ) : null}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

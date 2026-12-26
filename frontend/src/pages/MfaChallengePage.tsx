@@ -152,19 +152,24 @@ export function MfaChallengePage() {
   }
 
   return (
-    <main className="cs-auth-layout cs-doctor-theme">
-      <section className="cs-card cs-auth-card" data-testid="doctor-mfa-card">
-        <header className="cs-auth-header">
-          <div className="cs-brand-lockup">
-            <BrandMark />
-            <span className="cs-badge">{t("doctor.badge")} · AAL2</span>
+    <div className="cs-entry-shell cs-doctor-theme">
+      <header className="cs-entry-topbar">
+        <div className="cs-brand-lockup">
+          <BrandMark />
+          <div>
+            <strong>{t("app.name")}</strong>
+            <span className="cs-badge" style={{ marginLeft: "0.5rem" }}>{t("doctor.badge")} · AAL2</span>
           </div>
-          <div className="cs-auth-header-actions">
-            <BackButton fallbackTo="/login?portal=doctor" />
-            <ThemeToggle />
-          </div>
-        </header>
-        <h1>{hasVerifiedFactor ? t("auth.mfaTitle") : "Set up Authenticator App (2FA)"}</h1>
+        </div>
+        <div className="cs-auth-header-actions">
+          <BackButton fallbackTo="/login?portal=doctor" />
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <main className="cs-entry-form-wrap cs-entry-form-narrow">
+        <section className="cs-card cs-auth-card" data-testid="doctor-mfa-card">
+          <h1>{hasVerifiedFactor ? t("auth.mfaTitle") : "Set up Authenticator App (2FA)"}</h1>
 
         {recoveryCodes ? (
           <div className="cs-form cs-form-animate" data-testid="mfa-recovery-codes">
@@ -280,7 +285,8 @@ export function MfaChallengePage() {
         )}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }

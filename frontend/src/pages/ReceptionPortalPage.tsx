@@ -5,8 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PaginationControls } from "../components/PaginationControls";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
@@ -403,33 +402,48 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
     ws.clinics.find((c) => c.clinic_id === activeClinicId)?.clinic_name ?? "Clinic Front Desk";
 
   return (
-    <div className="cs-shell cs-reception-theme">
-      <PortalHeader
-        badgeLabel={t("reception.badge")}
-        subtitle={`${ws.receptionist.full_name}${ws.receptionist.license_number ? ` · ID: ${ws.receptionist.license_number}` : ""}`}
-        extraActions={
-          ws.clinics.length > 1 ? (
-            <select
-              aria-label="Select facility"
-              value={activeClinicId}
-              onChange={(e) => {
-                setSelectedClinicId(e.target.value);
-                setSelectedDoctorId("");
-                setLookupResult(null);
-              }}
-            >
-              {ws.clinics.map((c) => (
-                <option key={c.clinic_id} value={c.clinic_id}>
-                  {c.clinic_name} ({c.city})
-                </option>
-              ))}
-            </select>
-          ) : undefined
-        }
-        onSignOut={() => void handleSignOut()}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-reception-theme"
+      badgeLabel={t("reception.badge")}
+      subtitle={`${ws.receptionist.full_name}${ws.receptionist.license_number ? ` · ID: ${ws.receptionist.license_number}` : ""}`}
+      navLabel="Reception Portal sections"
+      sidebarTitle="Front Desk"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        {
+          id: "queue",
+          label: "Live Clinic Queue & Check-In",
+          badge: queue.length,
+        },
+        {
+          id: "desk",
+          label: "+ Walk-In & Front-Desk Booking",
+          accent: "orange",
+        },
+        { id: "billing", label: "Billing & Receipts", accent: "orange" },
+      ]}
+      extraActions={
+        ws.clinics.length > 1 ? (
+          <select
+            aria-label="Select facility"
+            value={activeClinicId}
+            onChange={(e) => {
+              setSelectedClinicId(e.target.value);
+              setSelectedDoctorId("");
+              setLookupResult(null);
+            }}
+          >
+            {ws.clinics.map((c) => (
+              <option key={c.clinic_id} value={c.clinic_id}>
+                {c.clinic_name} ({c.city})
+              </option>
+            ))}
+          </select>
+        ) : undefined
+      }
+      onSignOut={() => void handleSignOut()}
+    >
         <section className="cs-card" style={{ marginBottom: "1rem" }}>
           <div className="cs-record-header" style={{ marginBottom: "0.75rem" }}>
             <div>
@@ -489,26 +503,6 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
             </button>
           </div>
         </section>
-
-        <PortalWorkspace
-          navLabel="Reception Portal sections"
-          sidebarTitle="Front Desk"
-          activeId={activeTab}
-          onSelect={setActiveTab}
-          items={[
-            {
-              id: "queue",
-              label: "Live Clinic Queue & Check-In",
-              badge: queue.length,
-            },
-            {
-              id: "desk",
-              label: "+ Walk-In & Front-Desk Booking",
-              accent: "orange",
-            },
-            { id: "billing", label: "Billing & Receipts", accent: "orange" },
-          ]}
-        >
 
         {actionMsg && (
           <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
@@ -1236,8 +1230,6 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
             )}
           </section>
         )}
-        </PortalWorkspace>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

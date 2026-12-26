@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PortalShell } from "../components/PortalShell";
 import { PortalWorkspace } from "../components/PortalSidebar";
 import { SelectionBar } from "../components/SelectionBar";
 import { ThemeToggle } from "../components/ThemeToggle";
@@ -158,6 +159,45 @@ describe("Green/Orange/White Palette, Night Mode Toggle, Sidebars & Selection Ba
 
     fireEvent.click(screen.getByRole("button", { name: /billing/i }));
     expect(onSelect).toHaveBeenCalledWith("billing");
+  });
+
+  it("renders full-height PortalShell with collapsible sidebar, topbar title, and Day/System/Night switcher", () => {
+    const onSelect = vi.fn();
+    const onSignOut = vi.fn();
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/portal/profile"]}>
+          <PortalShell
+            badgeLabel="Patient Portal"
+            subtitle="Ananya Synthetic · NA-1001"
+            navLabel="Patient Portal Sections"
+            sidebarTitle="Health Record"
+            activeId="profile"
+            onSelect={onSelect}
+            items={[
+              { id: "profile", label: "Profile" },
+              { id: "prescriptions", label: "Prescriptions", badge: 2, accent: "orange" },
+            ]}
+            onSignOut={onSignOut}
+          >
+            <div>Shell Content Area</div>
+          </PortalShell>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("portal-sidebar")).toBeInTheDocument();
+    expect(screen.getByTestId("theme-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-mobile-toggle")).toBeInTheDocument();
+    expect(screen.getByText("Shell Content Area")).toBeInTheDocument();
+
+    const shellCollapse = screen.getByTestId("sidebar-collapse-toggle");
+    expect(shellCollapse).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(shellCollapse);
+    expect(shellCollapse).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: /prescriptions/i }));
+    expect(onSelect).toHaveBeenCalledWith("prescriptions");
   });
 
   it("filters role chooser groups via SelectionBar and renders ThemeToggle on LoginPage", () => {

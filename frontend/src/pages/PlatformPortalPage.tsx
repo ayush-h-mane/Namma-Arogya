@@ -5,8 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PaginationControls } from "../components/PaginationControls";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
@@ -197,15 +196,30 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
   const siem = siemQuery.data;
 
   return (
-    <div className="cs-shell cs-platform-theme">
-      <PortalHeader
-        badgeLabel={t("platform.badge")}
-        subtitle={`${ws.admin.full_name} · Zero-PHI Governance & SIEM`}
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-platform-theme"
+      badgeLabel={t("platform.badge")}
+      subtitle={`${ws.admin.full_name} · Zero-PHI Governance & SIEM`}
+      navLabel="Platform Governance Tabs"
+      sidebarTitle="Governance"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        {
+          id: "verifications",
+          label: "Verification Queue",
+          badge: verificationsQuery.data?.items.length ?? 0,
+        },
+        {
+          id: "security",
+          label: "SIEM & IDS/IPS",
+          accent: "orange",
+        },
+        { id: "rbac", label: "RBAC Matrix" },
+      ]}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         <section className="cs-card" data-testid="platform-overview-card">
           <h1 style={{ margin: "0 0 0.75rem" }}>Namma Arogya Platform Governance</h1>
           <div className="cs-kpi-grid">
@@ -244,26 +258,6 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
         {actionError && (
           <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
         )}
-
-        <PortalWorkspace
-          navLabel="Platform Governance Tabs"
-          sidebarTitle="Governance"
-          activeId={activeTab}
-          onSelect={setActiveTab}
-          items={[
-            {
-              id: "verifications",
-              label: "Verification Queue",
-              badge: verificationsQuery.data?.items.length ?? 0,
-            },
-            {
-              id: "security",
-              label: "SIEM & IDS/IPS",
-              accent: "orange",
-            },
-            { id: "rbac", label: "RBAC Matrix" },
-          ]}
-        >
 
         {activeTab === "verifications" && (
           <section className="cs-card" data-testid="platform-verifications-section">
@@ -567,8 +561,6 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
             )}
           </section>
         )}
-        </PortalWorkspace>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

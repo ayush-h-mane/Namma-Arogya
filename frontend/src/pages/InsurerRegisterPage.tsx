@@ -56,26 +56,31 @@ export function InsurerRegisterPage() {
   }
 
   return (
-    <main className="cs-auth-layout cs-insurance-theme">
-      <section className="cs-card cs-register-card">
-        <header className="cs-auth-header">
-          <div className="cs-brand-lockup">
-            <BrandMark />
-            <div>
-              <span className="cs-badge">{t("insurance.badge")}</span>
-              <h1>{t("app.name")}</h1>
-              <p className="cs-muted" style={{ marginBottom: 0 }}>
-                Register an IRDAI-licensed health insurer underwriter portal to verify
-                patient-consented doctor clearance certificates.
-              </p>
-            </div>
+    <div className="cs-entry-shell cs-insurance-theme">
+      <header className="cs-entry-topbar">
+        <div className="cs-brand-lockup">
+          <BrandMark />
+          <div>
+            <strong>{t("app.name")}</strong>
+            <span className="cs-badge" style={{ marginLeft: "0.5rem" }}>{t("insurance.badge")}</span>
           </div>
-          <div className="cs-auth-header-actions">
-            <BackButton fallbackTo="/login?portal=insurer" />
-            <ThemeToggle />
-            <LanguageToggle />
+        </div>
+        <div className="cs-auth-header-actions">
+          <BackButton fallbackTo="/login?portal=insurer" />
+          <ThemeToggle />
+          <LanguageToggle />
+        </div>
+      </header>
+
+      <main className="cs-entry-form-wrap">
+        <section className="cs-card cs-register-card">
+          <div style={{ marginBottom: "1rem" }}>
+            <h1 style={{ marginTop: 0 }}>{t("insurance.badge")}</h1>
+            <p className="cs-muted" style={{ marginBottom: 0 }}>
+              Register an IRDAI-licensed health insurer underwriter portal to verify
+              patient-consented doctor clearance certificates.
+            </p>
           </div>
-        </header>
 
         {pendingMessage ? (
           <div className="cs-form cs-form-animate">
@@ -204,7 +209,8 @@ export function InsurerRegisterPage() {
         )}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }

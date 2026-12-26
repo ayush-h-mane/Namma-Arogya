@@ -4,8 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
-import { PortalHeader } from "../components/PortalHeader";
-import { PortalWorkspace } from "../components/PortalSidebar";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
@@ -179,15 +178,30 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
   ).length;
 
   return (
-    <div className="cs-shell cs-insurance-theme">
-      <PortalHeader
-        badgeLabel={t("insurance.badge")}
-        subtitle={`${ws.insurer.company_name} · IRDAI ${ws.insurer.irdai_registration_number}`}
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-insurance-theme"
+      badgeLabel={t("insurance.badge")}
+      subtitle={`${ws.insurer.company_name} · IRDAI ${ws.insurer.irdai_registration_number}`}
+      navLabel="Insurance Portal Sections"
+      sidebarTitle="Underwriting"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        {
+          id: "queue",
+          label: "Underwriting Queue",
+          badge: ws.underwriting_requests.length,
+          accent: "orange",
+        },
+        {
+          id: "plans",
+          label: "Policy Catalog",
+          badge: ws.plans.length,
+        },
+      ]}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         <section className="cs-card" data-testid="insurance-overview-card">
           <div className="cs-record-header">
             <div>
@@ -240,26 +254,6 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
         {actionError && (
           <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
         )}
-
-        <PortalWorkspace
-          navLabel="Insurance Portal Sections"
-          sidebarTitle="Underwriting"
-          activeId={activeTab}
-          onSelect={setActiveTab}
-          items={[
-            {
-              id: "queue",
-              label: "Underwriting Queue",
-              badge: ws.underwriting_requests.length,
-              accent: "orange",
-            },
-            {
-              id: "plans",
-              label: "Policy Catalog",
-              badge: ws.plans.length,
-            },
-          ]}
-        >
 
         {activeTab === "queue" ? (
           <section className="cs-card" data-testid="insurance-queue-section">
@@ -553,8 +547,6 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
             </section>
           </div>
         )}
-        </PortalWorkspace>
-      </main>
-    </div>
+    </PortalShell>
   );
 }
