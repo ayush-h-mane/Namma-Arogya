@@ -829,6 +829,11 @@ export const portalApi = {
       `/api/v1/portal/appointments/${encodeURIComponent(appointmentId)}/cancel`,
       { method: "POST", body: reason ? { reason } : {} },
     ),
+
+  listBills: (signal?: AbortSignal) =>
+    apiRequest<{ items: ClinicBill[]; billing_read_only: true }>("/api/v1/portal/bills", {
+      signal,
+    }),
 };
 
 export interface ClinicOwnerProfile {
@@ -958,6 +963,12 @@ export const ownerApi = {
     apiRequest<FacilityRosterMember>(
       `/api/v1/owner/facilities/${encodeURIComponent(clinicId)}/members/${encodeURIComponent(membershipId)}`,
       { method: "PATCH", body: { status } },
+    ),
+
+  listFacilityBills: (clinicId: string, signal?: AbortSignal) =>
+    apiRequest<{ bills: ClinicBill[]; summary: ClinicRevenueSummary }>(
+      `/api/v1/owner/facilities/${encodeURIComponent(clinicId)}/bills`,
+      { signal },
     ),
 };
 
@@ -1479,7 +1490,112 @@ export const receptionApi = {
       `/api/v1/reception/appointments/${encodeURIComponent(appointmentId)}`,
       { method: "PATCH", body: payload },
     ),
+
+  listBills: (clinicId?: string, signal?: AbortSignal) =>
+    apiRequest<{ bills: ClinicBill[]; summary: ClinicRevenueSummary }>(
+      clinicId
+        ? `/api/v1/reception/bills?clinic_id=${encodeURIComponent(clinicId)}`
+        : "/api/v1/reception/bills",
+      { signal },
+    ),
+
+  createBill: (payload: {
+    clinic_id: string;
+    namma_arogya_id: string;
+    appointment_id?: string | null;
+    items: Array<{
+      description: string;
+      category: BillItemCategory;
+      quantity: number;
+      unit_price_paise: number;
+      gst_rate_bps: number;
+    }>;
+    discount_paise: number;
+    mark_paid_immediately: boolean;
+    payment_method?: BillPaymentMethod | null;
+    payment_reference: string;
+    notes: string;
+  }) =>
+    apiRequest<ClinicBill>("/api/v1/reception/bills", {
+      method: "POST",
+      body: payload,
+    }),
+
+  recordBillPayment: (
+    billId: string,
+    payload: { payment_method: BillPaymentMethod; payment_reference: string },
+  ) =>
+    apiRequest<ClinicBill>(`/api/v1/reception/bills/${encodeURIComponent(billId)}/pay`, {
+      method: "POST",
+      body: payload,
+    }),
+
+  voidBill: (billId: string, reason: string) =>
+    apiRequest<ClinicBill>(`/api/v1/reception/bills/${encodeURIComponent(billId)}/void`, {
+      method: "POST",
+      body: { reason },
+    }),
 };
+
+export type BillItemCategory = "consultation" | "procedure" | "lab" | "pharmacy" | "other";
+export type BillPaymentStatus = "unpaid" | "paid" | "void";
+export type BillPaymentMethod = "cash" | "upi" | "card" | "bank_transfer" | "insurance";
+
+export interface ClinicBillItem {
+  id: string;
+  bill_id: string;
+  description: string;
+  category: BillItemCategory;
+  quantity: number;
+  unit_price_paise: number;
+  gst_rate_bps: number;
+  line_subtotal_paise: number;
+  line_tax_paise: number;
+  line_total_paise: number;
+  sort_order: number;
+}
+
+export interface ClinicBill {
+  id: string;
+  bill_number: string;
+  clinic_id: string;
+  clinic_name: string;
+  clinic_city: string;
+  clinic_address_line: string;
+  clinic_license_number: string | null;
+  clinic_contact_phone: string;
+  patient_id: string;
+  patient_name: string;
+  patient_namma_arogya_id: string;
+  appointment_id: string | null;
+  created_by_user_id: string;
+  created_by_role: "receptionist" | "clinic_owner";
+  currency_code: string;
+  subtotal_paise: number;
+  tax_paise: number;
+  discount_paise: number;
+  total_paise: number;
+  payment_status: BillPaymentStatus;
+  payment_method: BillPaymentMethod | null;
+  payment_reference: string;
+  paid_at: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+  items: ClinicBillItem[];
+}
+
+export interface ClinicRevenueSummary {
+  total_bills: number;
+  paid_count: number;
+  unpaid_count: number;
+  void_count: number;
+  collected_paise: number;
+  unpaid_paise: number;
+  tax_collected_paise: number;
+}
 
 export type LabOrderCategory = "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other";
 export type LabOrderStatus = "ordered" | "sample_collected" | "completed" | "cancelled";

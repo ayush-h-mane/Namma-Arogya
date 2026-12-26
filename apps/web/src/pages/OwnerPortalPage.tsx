@@ -8,6 +8,7 @@ import { PortalHeader } from "../components/PortalHeader";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, ownerApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { printBillingReceiptSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -15,7 +16,7 @@ interface OwnerPortalPageProps {
   securityChannel: SecurityChannelController;
 }
 
-type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility";
+type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility" | "billing";
 type OwnerRoleFilter =
   | "all"
   | "doctor"
@@ -88,6 +89,13 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
     queryKey: queryKeys.owner.staff(activeFacility?.clinic_id ?? ""),
     queryFn: ({ signal }) => ownerApi.listStaff(activeFacility!.clinic_id, signal),
     enabled: Boolean(activeFacility?.clinic_id),
+    retry: false,
+  });
+
+  const ownerBillsQuery = useQuery({
+    queryKey: queryKeys.owner.bills(activeFacility?.clinic_id ?? ""),
+    queryFn: ({ signal }) => ownerApi.listFacilityBills(activeFacility!.clinic_id, signal),
+    enabled: Boolean(activeFacility?.clinic_id && activeTab === "billing"),
     retry: false,
   });
 
@@ -378,6 +386,13 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 onClick={() => setActiveTab("add_facility")}
               >
                 + Register Another Branch
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "billing" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("billing")}
+              >
+                Billing &amp; Revenue
               </button>
             </nav>
 
@@ -762,6 +777,89 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                     </button>
                   </div>
                 </form>
+              </section>
+            )}
+
+            {activeTab === "billing" && activeFacility && (
+              <section className="cs-card" data-testid="owner-billing-section">
+                <h2>Billing &amp; Revenue Summary — {activeFacility.name}</h2>
+                <p className="cs-muted">
+                  Non-PHI itemized invoices and GST totals issued for this facility.
+                </p>
+                {ownerBillsQuery.isLoading ? (
+                  <p className="cs-muted">Loading facility billing ledger...</p>
+                ) : ownerBillsQuery.data ? (
+                  <>
+                    <div className="cs-kpi-grid" style={{ marginBottom: "1rem" }}>
+                      <div className="cs-kpi-card">
+                        <span className="cs-kpi-value">
+                          ₹{(ownerBillsQuery.data.summary.collected_paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </span>
+                        <span className="cs-kpi-label">
+                          Collected Revenue ({ownerBillsQuery.data.summary.paid_count} paid)
+                        </span>
+                      </div>
+                      <div className="cs-kpi-card">
+                        <span className="cs-kpi-value">
+                          ₹{(ownerBillsQuery.data.summary.unpaid_paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </span>
+                        <span className="cs-kpi-label">
+                          Unpaid Dues ({ownerBillsQuery.data.summary.unpaid_count})
+                        </span>
+                      </div>
+                      <div className="cs-kpi-card">
+                        <span className="cs-kpi-value">
+                          ₹{(ownerBillsQuery.data.summary.tax_collected_paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </span>
+                        <span className="cs-kpi-label">GST Collected</span>
+                      </div>
+                    </div>
+
+                    {ownerBillsQuery.data.bills.length === 0 ? (
+                      <EmptyState
+                        title="No invoices recorded yet"
+                        description="Bills issued by your clinic reception desk will appear here."
+                      />
+                    ) : (
+                      <div className="cs-record-list">
+                        {ownerBillsQuery.data.bills.map((bill) => (
+                          <article key={bill.id} className="cs-record-item">
+                            <div className="cs-record-header">
+                              <div>
+                                <span
+                                  className={`cs-badge ${
+                                    bill.payment_status === "paid"
+                                      ? "cs-badge-success"
+                                      : bill.payment_status === "void"
+                                        ? "cs-badge-warn"
+                                        : ""
+                                  }`}
+                                >
+                                  {bill.payment_status.toUpperCase()}
+                                </span>{" "}
+                                <span className="cs-contour-pill">{bill.bill_number}</span>
+                                <h4 style={{ margin: "0.35rem 0 0.1rem" }}>
+                                  {bill.patient_name} · ₹{(bill.total_paise / 100).toFixed(2)}
+                                </h4>
+                                <div className="cs-muted" style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                                  {bill.patient_namma_arogya_id} · {bill.items.length} item(s) ·{" "}
+                                  {new Date(bill.created_at).toLocaleString()}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="cs-btn cs-btn-secondary"
+                                onClick={() => printBillingReceiptSheet(bill)}
+                              >
+                                Print Receipt
+                              </button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : null}
               </section>
             )}
             </div>

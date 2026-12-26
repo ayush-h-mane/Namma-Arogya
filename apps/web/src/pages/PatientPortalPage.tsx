@@ -9,7 +9,11 @@ import { PortalHeader } from "../components/PortalHeader";
 import { ApiProblemError, authApi, portalApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
-import { printHealthSummarySheet, printPrescriptionSheet } from "../lib/printDocuments";
+import {
+  printBillingReceiptSheet,
+  printHealthSummarySheet,
+  printPrescriptionSheet,
+} from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -24,6 +28,7 @@ type PatientTab =
   | "prescriptions"
   | "reports"
   | "appointments"
+  | "bills"
   | "profile"
   | "access";
 
@@ -78,6 +83,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     queryKey: queryKeys.portal.clinics(),
     queryFn: ({ signal }) => portalApi.listClinics(signal),
     enabled: Boolean(profileQuery.data?.patient_id && activeTab === "appointments"),
+    retry: false,
+  });
+
+  const billsQuery = useQuery({
+    queryKey: queryKeys.portal.bills(),
+    queryFn: ({ signal }) => portalApi.listBills(signal),
+    enabled: Boolean(profileQuery.data?.patient_id),
     retry: false,
   });
 
@@ -424,6 +436,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 onClick={() => setActiveTab("appointments")}
               >
                 Appointments ({records?.appointments.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`cs-tab-btn ${activeTab === "bills" ? "cs-tab-btn-active" : ""}`}
+                onClick={() => setActiveTab("bills")}
+              >
+                Bills &amp; Receipts ({billsQuery.data?.items.length ?? 0})
               </button>
               <button
                 type="button"
@@ -998,6 +1017,63 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   </ul>
                 ) : (
                   <p className="cs-muted">{t("portal.noAccessLogs")}</p>
+                )}
+              </section>
+            )}
+
+            {activeTab === "bills" && (
+              <section className="cs-card" data-testid="patient-bills-section">
+                <h2>Clinic Bills &amp; Printable Receipts (Read-Only)</h2>
+                <p className="cs-muted">
+                  Itemized GST-ready clinic invoices and payment receipts across your participating
+                  clinics.
+                </p>
+                {billsQuery.isLoading ? (
+                  <p className="cs-muted">Loading your clinic bills...</p>
+                ) : !billsQuery.data || billsQuery.data.items.length === 0 ? (
+                  <EmptyState
+                    title="No clinic bills recorded yet"
+                    description="Receipts issued at clinic reception desks will appear here for download or printing."
+                  />
+                ) : (
+                  <div className="cs-record-list">
+                    {billsQuery.data.items.map((bill) => (
+                      <article key={bill.id} className="cs-record-item">
+                        <div className="cs-record-header">
+                          <div>
+                            <span
+                              className={`cs-badge ${
+                                bill.payment_status === "paid"
+                                  ? "cs-badge-success"
+                                  : bill.payment_status === "void"
+                                    ? "cs-badge-warn"
+                                    : ""
+                              }`}
+                            >
+                              {bill.payment_status.toUpperCase()}
+                            </span>{" "}
+                            <span className="cs-contour-pill">{bill.bill_number}</span>
+                            <h3 style={{ margin: "0.35rem 0 0.1rem" }}>
+                              {bill.clinic_name} · ₹{(bill.total_paise / 100).toFixed(2)}
+                            </h3>
+                            <div className="cs-muted" style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                              {bill.clinic_city} · Subtotal ₹{(bill.subtotal_paise / 100).toFixed(2)} ·
+                              GST ₹{(bill.tax_paise / 100).toFixed(2)} ·{" "}
+                              {new Date(bill.created_at).toLocaleDateString()}
+                              {bill.void_reason ? ` · Voided: ${bill.void_reason}` : ""}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-secondary"
+                            onClick={() => printBillingReceiptSheet(bill)}
+                          >
+                            Print Receipt
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
                 )}
               </section>
             )}

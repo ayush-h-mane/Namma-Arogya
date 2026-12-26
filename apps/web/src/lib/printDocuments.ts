@@ -9,6 +9,7 @@
 
 import type {
   ClinicalPrescription,
+  ClinicBill,
   LongitudinalSummary,
   PatientProfileResponse,
 } from "./apiClient";
@@ -396,6 +397,107 @@ export function printPatientIdCard(params: { fullName: string; patientId: string
           <path d="${pathData}" fill="#1f2925" />
         </svg>
       </div>
+    </div>
+    `,
+  );
+}
+
+function formatInrPaise(paise: number): string {
+  const rupees = paise / 100;
+  return `₹${rupees.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function printBillingReceiptSheet(bill: ClinicBill): void {
+  const rowsHtml = bill.items
+    .map(
+      (item, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${escapeHtml(item.description)}</strong><div class="sub">${escapeHtml(item.category.replace("_", " "))}</div></td>
+        <td>${item.quantity}</td>
+        <td>${escapeHtml(formatInrPaise(item.unit_price_paise))}</td>
+        <td>${(item.gst_rate_bps / 100).toFixed(item.gst_rate_bps % 100 === 0 ? 0 : 2)}% (${escapeHtml(formatInrPaise(item.line_tax_paise))})</td>
+        <td><strong>${escapeHtml(formatInrPaise(item.line_total_paise))}</strong></td>
+      </tr>`,
+    )
+    .join("");
+
+  const statusLabel =
+    bill.payment_status === "paid"
+      ? `PAID (${(bill.payment_method ?? "recorded").toUpperCase()})`
+      : bill.payment_status === "void"
+        ? "VOID / CANCELLED"
+        : "UNPAID / DUE";
+
+  openPrintDocument(
+    `Receipt — ${bill.bill_number}`,
+    `
+    <div class="header">
+      <div>
+        <p class="brand">Namma Arogya · ನಮ್ಮ ಆರೋಗ್ಯ</p>
+        <p class="sub">${escapeHtml(bill.clinic_name)} · ${escapeHtml(bill.clinic_city)}</p>
+        ${bill.clinic_address_line ? `<p class="sub">${escapeHtml(bill.clinic_address_line)}</p>` : ""}
+        ${bill.clinic_license_number ? `<p class="sub">Facility Lic: ${escapeHtml(bill.clinic_license_number)}</p>` : ""}
+      </div>
+      <div style="text-align:right">
+        <div class="meta-label">Tax Invoice / Receipt</div>
+        <div class="meta-value mono">${escapeHtml(bill.bill_number)}</div>
+        <div class="sub">${escapeHtml(statusLabel)}</div>
+      </div>
+    </div>
+
+    ${
+      bill.payment_status === "void"
+        ? `<div class="allergy-box"><strong>VOID RECEIPT:</strong> ${escapeHtml(bill.void_reason ?? "Voided at clinic desk")}</div>`
+        : ""
+    }
+
+    <div class="meta-box">
+      <div>
+        <div class="meta-label">Patient</div>
+        <div class="meta-value">${escapeHtml(bill.patient_name)}</div>
+        <div class="sub mono">${escapeHtml(bill.patient_namma_arogya_id)}</div>
+      </div>
+      <div>
+        <div class="meta-label">Issued &amp; Payment Info</div>
+        <div class="meta-value">${escapeHtml(new Date(bill.created_at).toLocaleString())}</div>
+        <div class="sub">${
+          bill.paid_at
+            ? `Paid ${escapeHtml(new Date(bill.paid_at).toLocaleString())}${bill.payment_reference ? ` · Ref: ${escapeHtml(bill.payment_reference)}` : ""}`
+            : `Status: ${escapeHtml(bill.payment_status.toUpperCase())}`
+        }</div>
+      </div>
+    </div>
+
+    <h2>Itemized Services &amp; Charges</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Service Description</th>
+          <th>Qty</th>
+          <th>Unit Rate</th>
+          <th>GST</th>
+          <th>Amount</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+
+    <table style="margin-top:14px">
+      <tbody>
+        <tr><td>Subtotal</td><td style="text-align:right">${escapeHtml(formatInrPaise(bill.subtotal_paise))}</td></tr>
+        <tr><td>GST Total</td><td style="text-align:right">${escapeHtml(formatInrPaise(bill.tax_paise))}</td></tr>
+        <tr><td>Discount</td><td style="text-align:right">-${escapeHtml(formatInrPaise(bill.discount_paise))}</td></tr>
+        <tr><td><strong>Grand Total (INR)</strong></td><td style="text-align:right"><strong>${escapeHtml(formatInrPaise(bill.total_paise))}</strong></td></tr>
+      </tbody>
+    </table>
+
+    ${bill.notes ? `<div class="note-box"><strong>Desk Note:</strong> ${escapeHtml(bill.notes)}</div>` : ""}
+
+    <div class="footer">
+      <span>Non-PHI itemized receipt issued via Namma Arogya (${escapeHtml(bill.created_by_role.replace("_", " "))}).</span>
+      <span>Printed ${escapeHtml(new Date().toLocaleDateString())}</span>
     </div>
     `,
   );

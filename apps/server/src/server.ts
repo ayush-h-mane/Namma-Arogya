@@ -7,6 +7,7 @@ import http from "node:http";
 
 import { AmplifyAuthGateway } from "./amplifyAuth.js";
 import { createApiRequestHandler } from "./app.js";
+import { PostgresBillingRepository } from "./billingRepository.js";
 import { PostgresBookingRepository } from "./bookingRepository.js";
 import { PostgresClinicalRepository } from "./clinicalRepository.js";
 import { PostgresDoctorRepository } from "./doctorRepository.js";
@@ -41,6 +42,7 @@ const nurseRepo = new PostgresNurseRepository();
 const pharmacyRepo = new PostgresPharmacyRepository();
 const receptionRepo = new PostgresReceptionRepository();
 const labRepo = new PostgresLabRepository(reportStorage);
+const billingRepo = new PostgresBillingRepository();
 const mfaRepo = new PostgresMfaRepository();
 const rateLimiter = new FixedWindowRateLimiter();
 const enforceDoctorMfa = process.env.ENFORCE_DOCTOR_MFA === "true";
@@ -68,6 +70,7 @@ const handler = createApiRequestHandler({
   pharmacyRepo,
   receptionRepo,
   labRepo,
+  billingRepo,
   mfaRepo,
   enforceDoctorMfa,
   rateLimiter,

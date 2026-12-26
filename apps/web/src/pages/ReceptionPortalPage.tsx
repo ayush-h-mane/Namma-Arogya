@@ -11,11 +11,14 @@ import {
   ApiProblemError,
   authApi,
   receptionApi,
+  type BillItemCategory,
+  type BillPaymentMethod,
   type ReceptionAppointmentStatus,
   type ReceptionPatientLookupResult,
   type ReceptionQueueAppointment,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { printBillingReceiptSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 
@@ -48,7 +51,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"queue" | "desk">("queue");
+  const [activeTab, setActiveTab] = useState<"queue" | "desk" | "billing">("queue");
   const [statusFilter, setStatusFilter] = useState<QueueStatusFilter>("all");
   const [doctorFilter, setDoctorFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -69,6 +72,36 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
+  // Module 6: Clinic billing form & payment/void state
+  const [billPatientId, setBillPatientId] = useState("");
+  const [billItems, setBillItems] = useState<
+    Array<{
+      description: string;
+      category: BillItemCategory;
+      quantity: number;
+      unitPriceRupees: string;
+      gstRateBps: number;
+    }>
+  >([
+    {
+      description: "Outpatient Consultation",
+      category: "consultation",
+      quantity: 1,
+      unitPriceRupees: "500",
+      gstRateBps: 0,
+    },
+  ]);
+  const [billDiscountRupees, setBillDiscountRupees] = useState("0");
+  const [billNotes, setBillNotes] = useState("");
+  const [billMarkPaid, setBillMarkPaid] = useState(true);
+  const [billPayMethod, setBillPayMethod] = useState<BillPaymentMethod>("upi");
+  const [billPayRef, setBillPayRef] = useState("");
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [settleMethod, setSettleMethod] = useState<BillPaymentMethod>("upi");
+  const [settleRef, setSettleRef] = useState("");
+  const [voidingBillId, setVoidingBillId] = useState<string | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+
   const wsQuery = useQuery({
     queryKey: queryKeys.reception.workspace(selectedClinicId || undefined),
     queryFn: ({ signal }) => receptionApi.getWorkspace(selectedClinicId || undefined, signal),
@@ -77,6 +110,14 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
   });
 
   const activeClinicId = selectedClinicId || wsQuery.data?.clinics[0]?.clinic_id || "";
+
+  const billsQuery = useQuery({
+    queryKey: queryKeys.reception.bills(activeClinicId || undefined),
+    queryFn: ({ signal }) => receptionApi.listBills(activeClinicId || undefined, signal),
+    enabled: Boolean(wsQuery.data && activeTab === "billing"),
+    staleTime: 15_000,
+    retry: false,
+  });
   const clinicDoctors = (wsQuery.data?.doctors ?? []).filter(
     (d) => !activeClinicId || d.clinic_id === activeClinicId,
   );
@@ -162,6 +203,73 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
       setActionErr(
         err instanceof ApiProblemError ? err.detail : "Unable to update appointment status.",
       );
+    },
+  });
+
+  const createBillMutation = useMutation({
+    mutationFn: () =>
+      receptionApi.createBill({
+        clinic_id: activeClinicId,
+        namma_arogya_id: billPatientId.trim(),
+        items: billItems.map((it) => ({
+          description: it.description.trim(),
+          category: it.category,
+          quantity: Math.max(1, Math.round(it.quantity)),
+          unit_price_paise: Math.max(0, Math.round(Number(it.unitPriceRupees || "0") * 100)),
+          gst_rate_bps: it.gstRateBps,
+        })),
+        discount_paise: Math.max(0, Math.round(Number(billDiscountRupees || "0") * 100)),
+        mark_paid_immediately: billMarkPaid,
+        payment_method: billMarkPaid ? billPayMethod : null,
+        payment_reference: billPayRef.trim(),
+        notes: billNotes.trim(),
+      }),
+    onSuccess: (created) => {
+      setActionErr(null);
+      setActionMsg(
+        `Issued receipt ${created.bill_number} for ₹${(created.total_paise / 100).toFixed(2)} (${created.payment_status.toUpperCase()}).`,
+      );
+      setBillPayRef("");
+      setBillNotes("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reception.bills() });
+    },
+    onError: (err) => {
+      setActionMsg(null);
+      setActionErr(err instanceof ApiProblemError ? err.detail : "Unable to issue clinic bill.");
+    },
+  });
+
+  const payBillMutation = useMutation({
+    mutationFn: (billId: string) =>
+      receptionApi.recordBillPayment(billId, {
+        payment_method: settleMethod,
+        payment_reference: settleRef.trim(),
+      }),
+    onSuccess: (paid) => {
+      setActionErr(null);
+      setActionMsg(`Payment recorded for ${paid.bill_number} via ${paid.payment_method?.toUpperCase()}.`);
+      setPayingBillId(null);
+      setSettleRef("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reception.bills() });
+    },
+    onError: (err) => {
+      setActionMsg(null);
+      setActionErr(err instanceof ApiProblemError ? err.detail : "Unable to record payment.");
+    },
+  });
+
+  const voidBillMutation = useMutation({
+    mutationFn: (billId: string) => receptionApi.voidBill(billId, voidReason.trim()),
+    onSuccess: (voided) => {
+      setActionErr(null);
+      setActionMsg(`Bill ${voided.bill_number} voided and locked immutably.`);
+      setVoidingBillId(null);
+      setVoidReason("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reception.bills() });
+    },
+    onError: (err) => {
+      setActionMsg(null);
+      setActionErr(err instanceof ApiProblemError ? err.detail : "Unable to void bill.");
     },
   });
 
@@ -352,6 +460,13 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
             onClick={() => setActiveTab("desk")}
           >
             + Walk-In &amp; Front-Desk Booking
+          </button>
+          <button
+            type="button"
+            className={`cs-tab-btn ${activeTab === "billing" ? "cs-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("billing")}
+          >
+            Billing &amp; Receipts
           </button>
         </nav>
 
@@ -686,6 +801,394 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                       : "Schedule Appointment"}
                 </button>
               </form>
+            )}
+          </section>
+        )}
+
+        {activeTab === "billing" && (
+          <section key="reception-billing" className="cs-card cs-tab-panel" data-testid="reception-billing-section">
+            <h2>Itemized Clinic Billing &amp; GST-Ready Receipts</h2>
+            <p className="cs-muted">
+              Issue itemized non-PHI invoices in INR, record cash/UPI/card settlements, and print
+              receipts. Patients also receive read-only receipt copies in their Patient Portal.
+            </p>
+
+            {billsQuery.data && (
+              <div className="cs-kpi-grid" style={{ marginBottom: "1.15rem" }}>
+                <div className="cs-kpi-card">
+                  <span className="cs-kpi-value">
+                    ₹{(billsQuery.data.summary.collected_paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </span>
+                  <span className="cs-kpi-label">Collected ({billsQuery.data.summary.paid_count} paid)</span>
+                </div>
+                <div className="cs-kpi-card">
+                  <span className="cs-kpi-value">
+                    ₹{(billsQuery.data.summary.unpaid_paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </span>
+                  <span className="cs-kpi-label">Pending Dues ({billsQuery.data.summary.unpaid_count} unpaid)</span>
+                </div>
+                <div className="cs-kpi-card">
+                  <span className="cs-kpi-value">{billsQuery.data.summary.total_bills}</span>
+                  <span className="cs-kpi-label">Total Bills Issued</span>
+                </div>
+              </div>
+            )}
+
+            <form
+              className="cs-form"
+              style={{ marginBottom: "1.35rem", paddingBottom: "1rem", borderBottom: "1px solid var(--na-border)" }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                createBillMutation.mutate();
+              }}
+            >
+              <h3>Create New Invoice / Receipt</h3>
+              <div className="cs-grid-2">
+                <label className="cs-field">
+                  <span>Patient ID (NA-XXXX-XXXX-C)</span>
+                  <input
+                    required
+                    placeholder="NA-XXXX-XXXX-C"
+                    value={billPatientId}
+                    onChange={(e) => setBillPatientId(e.target.value)}
+                  />
+                </label>
+                <label className="cs-field">
+                  <span>Discount (₹)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={billDiscountRupees}
+                    onChange={(e) => setBillDiscountRupees(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {billItems.map((item, idx) => (
+                <div key={idx} className="cs-record-item" style={{ padding: "0.75rem" }}>
+                  <div className="cs-grid-2">
+                    <label className="cs-field">
+                      <span>Service Description</span>
+                      <input
+                        required
+                        minLength={2}
+                        maxLength={160}
+                        value={item.description}
+                        onChange={(e) =>
+                          setBillItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, description: e.target.value } : row)),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="cs-field">
+                      <span>Category</span>
+                      <select
+                        value={item.category}
+                        onChange={(e) =>
+                          setBillItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, category: e.target.value as BillItemCategory } : row,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="consultation">Consultation</option>
+                        <option value="procedure">Procedure</option>
+                        <option value="lab">Lab / Diagnostics</option>
+                        <option value="pharmacy">Pharmacy</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </label>
+                    <label className="cs-field">
+                      <span>Qty &times; Unit Price (₹)</span>
+                      <div className="cs-inline-form">
+                        <input
+                          type="number"
+                          min={1}
+                          max={1000}
+                          required
+                          style={{ width: 80 }}
+                          value={item.quantity}
+                          onChange={(e) =>
+                            setBillItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, quantity: Number(e.target.value) || 1 } : row,
+                              ),
+                            )
+                          }
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          required
+                          value={item.unitPriceRupees}
+                          onChange={(e) =>
+                            setBillItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, unitPriceRupees: e.target.value } : row,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                    </label>
+                    <label className="cs-field">
+                      <span>GST Rate</span>
+                      <div className="cs-inline-form">
+                        <select
+                          value={item.gstRateBps}
+                          onChange={(e) =>
+                            setBillItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, gstRateBps: Number(e.target.value) } : row,
+                              ),
+                            )
+                          }
+                        >
+                          <option value={0}>0% (Exempt healthcare)</option>
+                          <option value={500}>5% GST</option>
+                          <option value={1200}>12% GST</option>
+                          <option value={1800}>18% GST</option>
+                        </select>
+                        {billItems.length > 1 && (
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-quiet"
+                            onClick={() =>
+                              setBillItems((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              ))}
+
+              <div className="cs-inline-form">
+                <button
+                  type="button"
+                  className="cs-btn cs-btn-secondary"
+                  onClick={() =>
+                    setBillItems((prev) => [
+                      ...prev,
+                      {
+                        description: "Diagnostic Panel",
+                        category: "lab",
+                        quantity: 1,
+                        unitPriceRupees: "350",
+                        gstRateBps: 1800,
+                      },
+                    ])
+                  }
+                >
+                  + Add Line Item
+                </button>
+              </div>
+
+              <label className="cs-checkbox">
+                <input
+                  type="checkbox"
+                  checked={billMarkPaid}
+                  onChange={(e) => setBillMarkPaid(e.target.checked)}
+                />
+                <span>Record payment immediately upon issuing receipt</span>
+              </label>
+
+              {billMarkPaid && (
+                <div className="cs-grid-2">
+                  <label className="cs-field">
+                    <span>Payment Method</span>
+                    <select
+                      value={billPayMethod}
+                      onChange={(e) => setBillPayMethod(e.target.value as BillPaymentMethod)}
+                    >
+                      <option value="upi">UPI</option>
+                      <option value="cash">Cash</option>
+                      <option value="card">Card</option>
+                      <option value="bank_transfer">Bank Transfer</option>
+                      <option value="insurance">Insurance</option>
+                    </select>
+                  </label>
+                  <label className="cs-field">
+                    <span>Transaction / Receipt Ref (optional)</span>
+                    <input
+                      maxLength={80}
+                      placeholder="e.g., UPI-20261226-4412"
+                      value={billPayRef}
+                      onChange={(e) => setBillPayRef(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <label className="cs-field">
+                <span>Desk Note (optional)</span>
+                <input
+                  maxLength={300}
+                  value={billNotes}
+                  onChange={(e) => setBillNotes(e.target.value)}
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="cs-btn cs-btn-primary"
+                disabled={createBillMutation.isPending}
+              >
+                {createBillMutation.isPending ? "Issuing Bill..." : "Issue Clinic Invoice / Receipt"}
+              </button>
+            </form>
+
+            <h3>Facility Bills ({billsQuery.data?.bills.length ?? 0})</h3>
+            {!billsQuery.data || billsQuery.data.bills.length === 0 ? (
+              <EmptyState
+                title="No bills issued yet"
+                description="Itemized invoices and GST-ready receipts created at the desk will appear here."
+              />
+            ) : (
+              <div className="cs-record-list">
+                {billsQuery.data.bills.map((bill) => (
+                  <article key={bill.id} className="cs-record-item">
+                    <div className="cs-record-header">
+                      <div>
+                        <span
+                          className={`cs-badge ${
+                            bill.payment_status === "paid"
+                              ? "cs-badge-success"
+                              : bill.payment_status === "void"
+                                ? "cs-badge-warn"
+                                : ""
+                          }`}
+                        >
+                          {bill.payment_status.toUpperCase()}
+                        </span>{" "}
+                        <span className="cs-contour-pill">{bill.bill_number}</span>
+                        <h4 style={{ margin: "0.35rem 0 0.1rem" }}>
+                          {bill.patient_name} · ₹{(bill.total_paise / 100).toFixed(2)}
+                        </h4>
+                        <div className="cs-muted" style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                          {bill.patient_namma_arogya_id} · {bill.items.length} item(s) · GST ₹
+                          {(bill.tax_paise / 100).toFixed(2)} ·{" "}
+                          {new Date(bill.created_at).toLocaleString()}
+                          {bill.void_reason ? ` · Voided: ${bill.void_reason}` : ""}
+                        </div>
+                      </div>
+                      <div className="cs-action-row">
+                        <button
+                          type="button"
+                          className="cs-btn cs-btn-secondary"
+                          onClick={() => printBillingReceiptSheet(bill)}
+                        >
+                          Print Receipt
+                        </button>
+                        {bill.payment_status === "unpaid" && (
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-primary"
+                            onClick={() => {
+                              setPayingBillId(bill.id);
+                              setVoidingBillId(null);
+                            }}
+                          >
+                            Mark Paid
+                          </button>
+                        )}
+                        {bill.payment_status !== "void" && (
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-quiet"
+                            onClick={() => {
+                              setVoidingBillId(bill.id);
+                              setPayingBillId(null);
+                            }}
+                          >
+                            Void
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {payingBillId === bill.id && (
+                      <form
+                        className="cs-form"
+                        style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px solid var(--na-border)" }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          payBillMutation.mutate(bill.id);
+                        }}
+                      >
+                        <div className="cs-grid-2">
+                          <label className="cs-field">
+                            <span>Payment Method</span>
+                            <select
+                              value={settleMethod}
+                              onChange={(e) => setSettleMethod(e.target.value as BillPaymentMethod)}
+                            >
+                              <option value="upi">UPI</option>
+                              <option value="cash">Cash</option>
+                              <option value="card">Card</option>
+                              <option value="bank_transfer">Bank Transfer</option>
+                              <option value="insurance">Insurance</option>
+                            </select>
+                          </label>
+                          <label className="cs-field">
+                            <span>Reference (optional)</span>
+                            <input
+                              maxLength={80}
+                              value={settleRef}
+                              onChange={(e) => setSettleRef(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                        <div className="cs-inline-form">
+                          <button type="submit" className="cs-btn cs-btn-primary" disabled={payBillMutation.isPending}>
+                            Confirm Settlement
+                          </button>
+                          <button type="button" className="cs-btn cs-btn-secondary" onClick={() => setPayingBillId(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {voidingBillId === bill.id && (
+                      <form
+                        className="cs-form"
+                        style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px solid var(--na-border)" }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          voidBillMutation.mutate(bill.id);
+                        }}
+                      >
+                        <label className="cs-field">
+                          <span>Mandatory Void Reason (min 5 chars)</span>
+                          <input
+                            required
+                            minLength={5}
+                            maxLength={240}
+                            value={voidReason}
+                            onChange={(e) => setVoidReason(e.target.value)}
+                          />
+                        </label>
+                        <div className="cs-inline-form">
+                          <button type="submit" className="cs-btn cs-btn-danger" disabled={voidBillMutation.isPending}>
+                            Confirm Void
+                          </button>
+                          <button type="button" className="cs-btn cs-btn-secondary" onClick={() => setVoidingBillId(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </article>
+                ))}
+              </div>
             )}
           </section>
         )}

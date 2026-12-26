@@ -1,6 +1,6 @@
 # Namma Arogya — Unified Bilingual Healthcare Platform
 
-> **Status:** V1 Slices 1–6, Track B (UI/UX & Motion), and Track C (Clinic Booking + Modules 1–5) Live on AWS Amplify Gen 3 (`ap-south-1`) with **Synthetic Data Only**.  
+> **Status:** V1 Slices 1–6, Track B (UI/UX & Motion), and Track C (Clinic Booking + Modules 1–6) Live on AWS Amplify Gen 3 (`ap-south-1`) with **Synthetic Data Only**.  
 > **Pre-PHI Gate Notice:** Do **not** enter real patient health data (PHI) until the remaining pre-PHI operational gates are completed: enabling `ENFORCE_DOCTOR_MFA=true` on `production`, running an `aws amplifygen3 backend restore-window` database backup/restore drill, and completing DPDP Act 2023 legal review.
 
 Namma Arogya is a bilingual (**English / ಕನ್ನಡ**) multi-portal healthcare platform built on **AWS Amplify Gen 3** (Node.js 24 full-stack compute via `@aws-amplifygen3/adapter-nodejs`, managed PostgreSQL 17 with Row Level Security and immutability triggers, managed Amplify Auth, AWS WAF + CloudWatch logs, and a hardened private Amazon S3 reports vault).
@@ -37,14 +37,14 @@ Every portal enforces strict role isolation on sign-in (`403 PORTAL_ROLE_MISMATC
 | **Slice 5 — Private S3 Diagnostic Reports Vault (`DOC-05`)** | 2-phase presigned S3 upload (120 s TTL, max 10 MB, PDF/JPEG/PNG/WebP), server-side magic-byte + SHA-256 verification, 60 s audited signed downloads, and mandatory-reason soft-retraction. |
 | **Slice 6 — Pre-PHI Security Gates & Doctor MFA (`AAL2`)** | RFC 6238 TOTP authenticator enrollment/verification + scrypt recovery codes, strict HTTP security headers + SPA CSP, and automated live verification via `apps/server/scripts/verify-pre-phi-gates.mjs` (18/18 gates). |
 | **Track B — Calm Clinical UI/UX & Motion** | Warm linen (`#f6f4ee`) theme, role-distinct muted accents, GPU-composited motion honoring `prefers-reduced-motion`, route-based lazy code-splitting, 1-click EN/ಕನ್ನಡ toggle, local QR Patient ID modal, clickable KPI strips, and printable summary/Rx views. |
-| **Track C — Booking & Hospital/Clinic Modules 1–5** | Participating clinic directory & patient self-service booking/cancellation + Module 1 (Facility Owner), Module 2 (Nurse), Module 3 (Pharmacy), Module 4 (Reception / Front Desk), Module 5 (Lab / Diagnostic Technician + S3 report upload), and PostgreSQL 17 `audit_logs` / `42P08` schema guardrails (`auditSqlSchema.test.ts`). |
+| **Track C — Booking & Hospital/Clinic Modules 1–6** | Participating clinic directory & patient self-service booking/cancellation + Module 1 (Facility Owner), Module 2 (Nurse), Module 3 (Pharmacy), Module 4 (Reception / Front Desk), Module 5 (Lab / Diagnostic Technician + S3 report upload), Module 6 (Clinic Billing & Printable GST-Ready Receipts), and PostgreSQL 17 `audit_logs` / `42P08` schema guardrails (`auditSqlSchema.test.ts`). |
 
 ---
 
 ## Repository Structure
 
 ```text
-migrations/                  # 12 additive PostgreSQL 17 SQL migrations (Amplify Gen 3 managed DB, pure LF enforced)
+migrations/                  # 13 additive PostgreSQL 17 SQL migrations (Amplify Gen 3 managed DB, pure LF enforced)
 apps/
   server/                    # Node.js 24 TypeScript API (@aws-amplifygen3/adapter-nodejs, pg, Zod, S3 SDK)
     scripts/                 # Pre-PHI gate verifier (verify-pre-phi-gates.mjs) & operator scripts
