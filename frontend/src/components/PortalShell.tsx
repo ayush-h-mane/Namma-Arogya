@@ -123,6 +123,17 @@ export function PortalShell<T extends string = string>({
               )}
             </svg>
           </button>
+          <button
+            type="button"
+            className="cs-sidebar-toggle cs-sidebar-drawer-close"
+            data-testid="sidebar-mobile-close"
+            aria-label={t("app.close", "Close menu")}
+            onClick={() => setMobileOpen(false)}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
         </div>
 
         {!collapsed && subtitle && (
