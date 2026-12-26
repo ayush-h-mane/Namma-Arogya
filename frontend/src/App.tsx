@@ -8,6 +8,7 @@ import { registerApiSecurityHook } from "./lib/apiClient";
 import { createNammaArogyaQueryClient } from "./lib/queryClient";
 import { queryKeys } from "./lib/queryKeys";
 import { createReconnectManager } from "./lib/reconnectManager";
+import { NavigationHistoryProvider } from "./lib/navigationHistory";
 import { createSecurityChannelController } from "./lib/securityChannel";
 import { LoginPage } from "./pages/LoginPage";
 
@@ -102,9 +103,10 @@ function AppRoutes() {
         controller={securityChannel}
         onReturnToSignIn={() => navigate("/login", { replace: true })}
       >
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <div key={location.pathname} className="cs-page-transition">
-          <Routes>
+        <NavigationHistoryProvider>
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <div key={location.pathname} className="cs-page-transition">
+              <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<PatientRegisterPage />} />
             <Route path="/auth/mfa" element={<MfaChallengePage />} />
@@ -157,9 +159,10 @@ function AppRoutes() {
               element={<InsurancePortalPage securityChannel={securityChannel} />}
             />
             <Route path="*" element={<Navigate to="/login" replace />} />
-          </Routes>
-          </div>
-        </Suspense>
+              </Routes>
+            </div>
+          </Suspense>
+        </NavigationHistoryProvider>
       </SecurityGate>
     </QueryClientProvider>
   );

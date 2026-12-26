@@ -9,6 +9,7 @@ import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 import {
@@ -30,13 +31,21 @@ interface ManagerPortalPageProps {
 
 type ManagerTab = "overview" | "shifts" | "beds" | "payroll" | "expenses";
 
+const MANAGER_TABS: readonly ManagerTab[] = [
+  "overview",
+  "shifts",
+  "beds",
+  "payroll",
+  "expenses",
+];
+
 export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState("");
-  const [activeTab, setActiveTab] = useState<ManagerTab>("overview");
+  const [activeTab, setActiveTab] = useUrlTabState<ManagerTab>("overview", MANAGER_TABS);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 

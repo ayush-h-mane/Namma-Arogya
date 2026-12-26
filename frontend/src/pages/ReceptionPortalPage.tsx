@@ -19,6 +19,7 @@ import {
   type ReceptionQueueAppointment,
 } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { printBillingReceiptSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
@@ -47,13 +48,16 @@ function formatStatusLabel(status: ReceptionAppointmentStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+type ReceptionTab = "queue" | "desk" | "billing";
+const RECEPTION_TABS: readonly ReceptionTab[] = ["queue", "desk", "billing"];
+
 export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"queue" | "desk" | "billing">("queue");
+  const [activeTab, setActiveTab] = useUrlTabState<ReceptionTab>("queue", RECEPTION_TABS);
   const [statusFilter, setStatusFilter] = useState<QueueStatusFilter>("all");
   const [doctorFilter, setDoctorFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");

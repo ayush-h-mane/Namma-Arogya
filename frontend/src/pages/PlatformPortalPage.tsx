@@ -10,6 +10,7 @@ import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
+import { useUrlTabState } from "../lib/navigationHistory";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
 import { platformApi, type PlatformVerificationEntityType } from "../lib/v3ApiClient";
@@ -22,12 +23,14 @@ type PlatformTab = "verifications" | "security" | "rbac";
 type EntityFilter = "all" | PlatformVerificationEntityType;
 type SeverityFilter = "all" | "critical" | "high" | "medium" | "low";
 
+const PLATFORM_TABS: readonly PlatformTab[] = ["verifications", "security", "rbac"];
+
 export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<PlatformTab>("verifications");
+  const [activeTab, setActiveTab] = useUrlTabState<PlatformTab>("verifications", PLATFORM_TABS);
   const [entityFilter, setEntityFilter] = useState<EntityFilter>("all");
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
   const [eventsPage, setEventsPage] = useState(1);

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { BackButton } from "../components/BackButton";
 import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
@@ -60,7 +61,7 @@ export function PatientRegisterPage() {
           activeClinicId: null,
           activeClinicSessionVersion: result.active_clinic_session_version,
         });
-        navigate("/portal/profile", { replace: true });
+        navigate("/portal/profile");
       } else {
         setPendingConfirmation(result);
       }
@@ -87,7 +88,10 @@ export function PatientRegisterPage() {
               </p>
             </div>
           </div>
-          <LanguageToggle />
+          <div className="cs-auth-header-actions">
+            <BackButton fallbackTo="/login?portal=patient" />
+            <LanguageToggle />
+          </div>
         </header>
 
         {pendingConfirmation ? (
