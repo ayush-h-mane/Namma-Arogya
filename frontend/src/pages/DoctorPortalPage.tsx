@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
-import { PortalHeader } from "../components/PortalHeader";
+import { PortalShell } from "../components/PortalShell";
 import { ToastBanner } from "../components/ToastBanner";
 import { VitalsCards } from "../components/VitalsCards";
 import { DoctorInsurancePanel } from "../components/v3/DoctorInsurancePanel";
@@ -514,30 +514,77 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
     longitudinalQuery.error instanceof ApiProblemError ? longitudinalQuery.error : null;
   const record = longitudinalQuery.data;
 
-  return (
-    <div className="cs-shell cs-doctor-theme">
-      <PortalHeader
-        badgeLabel={t("doctor.badge")}
-        subtitle={
-          workspaceQuery.data
-            ? `${workspaceQuery.data.doctor.full_name} · ${workspaceQuery.data.active_session.clinic_name}`
-            : `Clinic: ${clinicSlug}`
-        }
-        extraActions={
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary"
-            disabled={endSessionMutation.isPending}
-            onClick={() => endSessionMutation.mutate()}
-          >
-            {endSessionMutation.isPending ? t("doctor.endingShift") : t("doctor.endActiveShift")}
-          </button>
-        }
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
+  const doctorChartItems = activePatient
+    ? [
+        {
+          id: "timeline" as const,
+          label: "Longitudinal Timeline",
+          badge: record?.encounters.length ?? 0,
+        },
+        {
+          id: "encounter" as const,
+          label: "+ New Encounter & Analysis",
+          accent: "orange" as const,
+        },
+        {
+          id: "history" as const,
+          label: "History & Surgeries",
+          badge:
+            (record?.history_entries.length ?? 0) + (record?.surgeries.length ?? 0),
+        },
+        {
+          id: "reports" as const,
+          label: "Reports",
+          badge: record?.reports.length ?? 0,
+        },
+        {
+          id: "appointments" as const,
+          label: "Appointments",
+          badge: record?.appointments.length ?? 0,
+          accent: "orange" as const,
+        },
+        { id: "nursing" as const, label: "Vitals & Nurse Tasks" },
+        {
+          id: "insurance" as const,
+          label: "Insurance Clearance",
+          accent: "orange" as const,
+        },
+        { id: "v3ops" as const, label: "Clinical Ops & Templates" },
+      ]
+    : [
+        {
+          id: "timeline" as const,
+          label: "Clinic Shift & Lookup",
+        },
+      ];
 
-      <main className="cs-main">
+  return (
+    <PortalShell
+      themeClass="cs-doctor-theme"
+      badgeLabel={t("doctor.badge")}
+      subtitle={
+        workspaceQuery.data
+          ? `${workspaceQuery.data.doctor.full_name} · ${workspaceQuery.data.active_session.clinic_name}`
+          : `Clinic: ${clinicSlug}`
+      }
+      navLabel="Doctor Chart Sections"
+      sidebarTitle={activePatient ? "Clinical Chart" : "Doctor Shift"}
+      items={doctorChartItems}
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      extraActions={
+        <button
+          type="button"
+          className="cs-btn cs-btn-secondary cs-btn-compact"
+          disabled={endSessionMutation.isPending}
+          onClick={() => endSessionMutation.mutate()}
+        >
+          {endSessionMutation.isPending ? t("doctor.endingShift") : t("doctor.endActiveShift")}
+        </button>
+      }
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         {workspaceQuery.isLoading ? (
           <section className="cs-skeleton-card" role="status" aria-live="polite">
             <div className="cs-skeleton-block" style={{ width: 170, height: 14 }} />
@@ -785,65 +832,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   </div>
                 )}
 
-                <div className="cs-tabs" style={{ marginTop: "1rem" }}>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "timeline" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("timeline")}
-                  >
-                    Longitudinal Timeline ({record?.encounters.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "encounter" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("encounter")}
-                  >
-                    + New Encounter &amp; Analysis
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("history")}
-                  >
-                    History &amp; Surgeries (
-                    {(record?.history_entries.length ?? 0) + (record?.surgeries.length ?? 0)})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "reports" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("reports")}
-                  >
-                    Reports ({record?.reports.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "appointments" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("appointments")}
-                  >
-                    Appointments ({record?.appointments.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "nursing" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("nursing")}
-                  >
-                    Vitals &amp; Nurse Tasks
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "insurance" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("insurance")}
-                  >
-                    Insurance Clearance
-                  </button>
-                  <button
-                    type="button"
-                    className={`cs-tab-btn ${activeTab === "v3ops" ? "cs-tab-btn-active" : ""}`}
-                    onClick={() => setActiveTab("v3ops")}
-                  >
-                    Clinical Ops &amp; Templates
-                  </button>
-                </div>
+                <div style={{ marginTop: "1rem" }}>
 
                 {longitudinalQuery.isLoading ? (
                   <InlineSkeleton rows={4} label="Loading audited longitudinal record..." />
@@ -1862,13 +1851,13 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     </div>
                   </>
                 ) : null}
+                </div>
               </section>
             )}
           </>
         ) : null}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </main>
-    </div>
+    </PortalShell>
   );
 }

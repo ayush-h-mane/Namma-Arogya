@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
-import { PortalHeader } from "../components/PortalHeader";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
 import { PharmacyV3Panel } from "../components/v3/PharmacyV3Panel";
@@ -189,32 +189,46 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
   const ws = wsQuery.data!;
 
   return (
-    <div className="cs-shell cs-pharmacy-theme">
-      <PortalHeader
-        badgeLabel={t("pharmacy.badge")}
-        subtitle={`${ws.pharmacist.full_name}${ws.pharmacist.license_number ? ` · Lic: ${ws.pharmacist.license_number}` : ""}`}
-        extraActions={
-          ws.clinics.length > 1 ? (
-            <select
-              aria-label="Select facility"
-              value={activeClinicId}
-              onChange={(e) => {
-                setSelectedClinicId(e.target.value);
-                setLookupResult(null);
-              }}
-            >
-              {ws.clinics.map((c) => (
-                <option key={c.clinic_id} value={c.clinic_id}>
-                  {c.clinic_name} ({c.city})
-                </option>
-              ))}
-            </select>
-          ) : undefined
-        }
-        onSignOut={() => void handleSignOut()}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-pharmacy-theme"
+      badgeLabel={t("pharmacy.badge")}
+      subtitle={`${ws.pharmacist.full_name}${ws.pharmacist.license_number ? ` · Lic: ${ws.pharmacist.license_number}` : ""}`}
+      navLabel="Pharmacy Portal sections"
+      sidebarTitle="Dispensary"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        { id: "lookup", label: "Verify & Dispense Prescriptions" },
+        {
+          id: "history",
+          label: "Recent Dispense Log",
+          badge: ws.recent_dispenses.length,
+          accent: "orange",
+        },
+        { id: "inventory", label: "Inventory & Expiry" },
+        { id: "substitutions", label: "Substitutions" },
+        { id: "bills", label: "GST Pharmacy Bills", accent: "orange" },
+      ]}
+      extraActions={
+        ws.clinics.length > 1 ? (
+          <select
+            aria-label="Select facility"
+            value={activeClinicId}
+            onChange={(e) => {
+              setSelectedClinicId(e.target.value);
+              setLookupResult(null);
+            }}
+          >
+            {ws.clinics.map((c) => (
+              <option key={c.clinic_id} value={c.clinic_id}>
+                {c.clinic_name} ({c.city})
+              </option>
+            ))}
+          </select>
+        ) : undefined
+      }
+      onSignOut={() => void handleSignOut()}
+    >
         <section className="cs-card" style={{ marginBottom: "1rem" }}>
           <div className="cs-record-header" style={{ marginBottom: 0 }}>
             <div>
@@ -230,44 +244,6 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
             </div>
           </div>
         </section>
-
-        <nav className="cs-tabs" aria-label="Pharmacy Portal sections">
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "lookup" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("lookup")}
-          >
-            Verify &amp; Dispense Prescriptions
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "history" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("history")}
-          >
-            Recent Dispense Log ({ws.recent_dispenses.length})
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "inventory" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("inventory")}
-          >
-            Inventory &amp; Expiry
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "substitutions" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("substitutions")}
-          >
-            Substitutions
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "bills" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("bills")}
-          >
-            GST Pharmacy Bills
-          </button>
-        </nav>
 
         {actionMsg && (
           <ToastBanner tone="info" message={actionMsg} onDismiss={() => setActionMsg(null)} />
@@ -558,7 +534,6 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
             defaultPatientId={lookupResult?.patient.namma_arogya_id ?? ""}
           />
         )}
-      </main>
-    </div>
+    </PortalShell>
   );
 }

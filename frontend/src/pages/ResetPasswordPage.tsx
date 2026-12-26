@@ -7,6 +7,7 @@ import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
 import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { ApiProblemError, authApi } from "../lib/apiClient";
 
 export function ResetPasswordPage() {
@@ -35,23 +36,22 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <main className="cs-auth-layout">
-      <section className="cs-card cs-auth-card">
-        <header className="cs-auth-header">
-          <div className="cs-brand-lockup">
-            <BrandMark />
-            <div>
-              <h1>{t("app.name")}</h1>
-              <p className="cs-muted" style={{ margin: 0, fontSize: "0.86rem" }}>
-                {t("auth.resetTitle")}
-              </p>
-            </div>
-          </div>
-          <div className="cs-auth-header-actions">
-            <BackButton fallbackTo="/login" />
-            <LanguageToggle />
-          </div>
-        </header>
+    <div className="cs-entry-shell">
+      <header className="cs-entry-topbar">
+        <div className="cs-brand-lockup">
+          <BrandMark />
+          <strong>{t("app.name")}</strong>
+        </div>
+        <div className="cs-auth-header-actions">
+          <BackButton fallbackTo="/login" />
+          <ThemeToggle />
+          <LanguageToggle />
+        </div>
+      </header>
+
+      <main className="cs-entry-form-wrap cs-entry-form-narrow">
+        <section className="cs-card cs-auth-card">
+          <h1 style={{ marginTop: 0 }}>{t("auth.resetTitle")}</h1>
 
         {done ? (
           <div className="cs-form cs-form-animate">
@@ -106,7 +106,8 @@ export function ResetPasswordPage() {
         )}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }

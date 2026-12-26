@@ -5,8 +5,9 @@ import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
 import { PaginationControls } from "../components/PaginationControls";
-import { PortalHeader } from "../components/PortalHeader";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
+import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
@@ -195,15 +196,30 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
   const siem = siemQuery.data;
 
   return (
-    <div className="cs-shell cs-platform-theme">
-      <PortalHeader
-        badgeLabel={t("platform.badge")}
-        subtitle={`${ws.admin.full_name} · Zero-PHI Governance & SIEM`}
-        onSignOut={() => void handleLogout(false)}
-        onSignOutAll={() => void handleLogout(true)}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-platform-theme"
+      badgeLabel={t("platform.badge")}
+      subtitle={`${ws.admin.full_name} · Zero-PHI Governance & SIEM`}
+      navLabel="Platform Governance Tabs"
+      sidebarTitle="Governance"
+      activeId={activeTab}
+      onSelect={setActiveTab}
+      items={[
+        {
+          id: "verifications",
+          label: "Verification Queue",
+          badge: verificationsQuery.data?.items.length ?? 0,
+        },
+        {
+          id: "security",
+          label: "SIEM & IDS/IPS",
+          accent: "orange",
+        },
+        { id: "rbac", label: "RBAC Matrix" },
+      ]}
+      onSignOut={() => void handleLogout(false)}
+      onSignOutAll={() => void handleLogout(true)}
+    >
         <section className="cs-card" data-testid="platform-overview-card">
           <h1 style={{ margin: "0 0 0.75rem" }}>Namma Arogya Platform Governance</h1>
           <div className="cs-kpi-grid">
@@ -243,46 +259,23 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
           <ToastBanner tone="error" message={actionError} onDismiss={() => setActionError(null)} />
         )}
 
-        <nav className="cs-tabs" aria-label="Platform Governance Tabs">
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "verifications" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("verifications")}
-          >
-            Verification Queue ({verificationsQuery.data?.items.length ?? 0})
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "security" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("security")}
-          >
-            SIEM &amp; IDS/IPS
-          </button>
-          <button
-            type="button"
-            className={`cs-tab-btn ${activeTab === "rbac" ? "cs-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab("rbac")}
-          >
-            RBAC Matrix
-          </button>
-        </nav>
-
         {activeTab === "verifications" && (
           <section className="cs-card" data-testid="platform-verifications-section">
             <div className="cs-record-header">
               <h2>Entity Verification Queue</h2>
-              <div className="cs-action-row">
-                {(["all", "clinic", "doctor", "staff", "insurer"] as const).map((filterVal) => (
-                  <button
-                    key={filterVal}
-                    type="button"
-                    className={`cs-chip ${entityFilter === filterVal ? "cs-chip-active" : ""}`}
-                    onClick={() => setEntityFilter(filterVal)}
-                  >
-                    {filterVal}
-                  </button>
-                ))}
-              </div>
+              <SelectionBar
+                variant="green"
+                ariaLabel="Filter verification queue by entity"
+                value={entityFilter}
+                onChange={setEntityFilter}
+                options={[
+                  { id: "all", label: "all" },
+                  { id: "clinic", label: "clinic" },
+                  { id: "doctor", label: "doctor" },
+                  { id: "staff", label: "staff" },
+                  { id: "insurer", label: "insurer" },
+                ]}
+              />
             </div>
 
             {items.length === 0 ? (
@@ -568,7 +561,6 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
             )}
           </section>
         )}
-      </main>
-    </div>
+    </PortalShell>
   );
 }

@@ -3,7 +3,14 @@
     "name": "ನಮ್ಮ ಆರೋಗ್ಯ (Namma Arogya)",
     "subtitle": "ಏಕೀಕೃತ ಡಿಜಿಟಲ್ ಆರೋಗ್ಯ ದಾಖಲೆ ವೇದಿಕೆ",
     "phaseBadge": "ಆರೋಗ್ಯ ಪೋರ್ಟಲ್",
-    "languageLabel": "ಭಾಷೆ"
+    "languageLabel": "ಭಾಷೆ",
+    "nightMode": "ರಾತ್ರಿ",
+    "dayMode": "ಹಗಲು",
+    "systemMode": "ಸಿಸ್ಟಮ್",
+    "toggleTheme": "ಥೀಮ್ ಮೋಡ್",
+    "navigationMenu": "ಪೋರ್ಟಲ್ ನ್ಯಾವಿಗೇಷನ್",
+    "collapseSidebar": "ಸೈಡ್‌ಬಾರ್ ಕುಗ್ಗಿಸಿ",
+    "expandSidebar": "ಸೈಡ್‌ಬಾರ್ ವಿಸ್ತರಿಸಿ"
   },
   "auth": {
     "choosePortalTitle": "ಮುಂದುವರಿಯಲು ನಿಮ್ಮ ಪಾತ್ರವನ್ನು ಆಯ್ಕೆಮಾಡಿ",
@@ -11,6 +18,10 @@
     "sectionPrimaryPortals": "ರೋಗಿಗಳು ಮತ್ತು ಚಿಕಿತ್ಸಾ ವೈದ್ಯರು",
     "sectionCareTeamPortals": "ಕ್ಲಿನಿಕ್ ಮತ್ತು ಆರೈಕೆ ತಂಡದ ಪೋರ್ಟಲ್‌ಗಳು",
     "sectionGovernancePortals": "ವಿಮೆ ಮತ್ತು ಆಡಳಿತ ಪೋರ್ಟಲ್‌ಗಳು",
+    "filterAllPortals": "ಎಲ್ಲಾ ಪೋರ್ಟಲ್‌ಗಳು",
+    "filterPrimary": "ರೋಗಿಗಳು ಮತ್ತು ವೈದ್ಯರು",
+    "filterCareTeam": "ಆಸ್ಪತ್ರೆ ಮತ್ತು ಆರೈಕೆ ತಂಡ",
+    "filterGovernance": "ವಿಮೆ ಮತ್ತು ಆಡಳಿತ",
     "trustZeroAadhaar": "ಆಧಾರ್ ಅಗತ್ಯವಿಲ್ಲ",
     "trustAuditedAccess": "ಪ್ರತಿ ದಾಖಲೆ ವೀಕ್ಷಣೆ ಲೆಕ್ಕಪರಿಶೋಧಿತ",
     "trustZeroPhi": "ಶೂನ್ಯ-PHI ಬ್ರೌಸರ್ ಸಂಗ್ರಹಣೆ",

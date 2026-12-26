@@ -3,7 +3,14 @@
     "name": "Namma Arogya",
     "subtitle": "Unified Digital Health Records",
     "phaseBadge": "Health Portal",
-    "languageLabel": "Language"
+    "languageLabel": "Language",
+    "nightMode": "Night",
+    "dayMode": "Day",
+    "systemMode": "System",
+    "toggleTheme": "Theme mode",
+    "navigationMenu": "Portal Navigation",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar"
   },
   "auth": {
     "choosePortalTitle": "Select how you want to continue",
@@ -11,6 +18,10 @@
     "sectionPrimaryPortals": "Patients & Treating Doctors",
     "sectionCareTeamPortals": "Facility & Care Team Portals",
     "sectionGovernancePortals": "Insurance & Governance Portals",
+    "filterAllPortals": "All Portals",
+    "filterPrimary": "Patients & Doctors",
+    "filterCareTeam": "Hospital & Care Team",
+    "filterGovernance": "Insurance & Admin",
     "trustZeroAadhaar": "Zero Aadhaar required",
     "trustAuditedAccess": "Every record lookup audited",
     "trustZeroPhi": "Zero-PHI browser storage",

@@ -5,6 +5,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
+import { SelectionBar } from "../components/SelectionBar";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 
@@ -153,6 +155,9 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [portalGroupFilter, setPortalGroupFilter] = useState<
+    "all" | "primary" | "care_team" | "governance"
+  >("all");
 
   useEffect(() => {
     setError(null);
@@ -332,34 +337,53 @@ export function LoginPage() {
                       : "";
 
   return (
-    <main className={`cs-auth-layout ${themeClass}`}>
-      <section
-        className={`cs-card ${selectedPortal ? "cs-auth-card" : "cs-role-chooser-card"}`}
-      >
-        <header className="cs-auth-header">
-          <div className="cs-brand-lockup">
-            <BrandMark />
-            <div>
-              <h1>{t("app.name")}</h1>
-              <p className="cs-muted" style={{ margin: 0, fontSize: "0.86rem" }}>
-                {t("app.subtitle")}
-              </p>
-            </div>
+    <div className={`cs-entry-shell ${themeClass}`}>
+      <header className="cs-entry-topbar">
+        <div className="cs-brand-lockup">
+          <BrandMark />
+          <div>
+            <strong>{t("app.name")}</strong>
+            <p className="cs-topbar-subtitle" style={{ margin: 0 }}>
+              {t("app.subtitle")}
+            </p>
           </div>
+        </div>
+        <div className="cs-auth-header-actions">
+          <ThemeToggle />
           <LanguageToggle />
-        </header>
+        </div>
+      </header>
 
+      <main className="cs-entry-container">
         {selectedPortal === null ? (
-          <div data-testid="portal-role-chooser">
-            <div className="cs-role-intro">
-              <h2>{t("auth.choosePortalTitle")}</h2>
-              <p className="cs-muted" style={{ marginBottom: 0 }}>
-                {t("auth.choosePortalSubtitle")}
-              </p>
+          <div className="cs-entry-chooser" data-testid="portal-role-chooser">
+            <div className="cs-entry-hero">
+              <div className="cs-entry-hero-copy">
+                <span className="cs-eyebrow">{t("app.phaseBadge")}</span>
+                <h1>{t("auth.choosePortalTitle")}</h1>
+                <p className="cs-muted" style={{ marginBottom: 0 }}>
+                  {t("auth.choosePortalSubtitle")}
+                </p>
+              </div>
+              <SelectionBar
+                testId="login-portal-filter"
+                variant="orange"
+                ariaLabel={t("auth.choosePortalTitle")}
+                value={portalGroupFilter}
+                onChange={setPortalGroupFilter}
+                options={[
+                  { id: "all", label: t("auth.filterAllPortals"), badge: 10 },
+                  { id: "primary", label: t("auth.filterPrimary"), badge: 2 },
+                  { id: "care_team", label: t("auth.filterCareTeam"), badge: 6 },
+                  { id: "governance", label: t("auth.filterGovernance"), badge: 2 },
+                ]}
+              />
             </div>
 
-            <p className="cs-role-section-label">{t("auth.sectionPrimaryPortals")}</p>
-            <div className="cs-role-grid-primary">
+            {(portalGroupFilter === "all" || portalGroupFilter === "primary") && (
+              <>
+                <p className="cs-role-section-label">{t("auth.sectionPrimaryPortals")}</p>
+                <div className="cs-role-grid-primary">
               <button
                 type="button"
                 className="cs-role-card cs-stagger-1"
@@ -394,11 +418,15 @@ export function LoginPage() {
                 </span>
               </button>
             </div>
+              </>
+            )}
 
+            {(portalGroupFilter === "all" || portalGroupFilter === "care_team") && (
+              <>
             <p className="cs-role-section-label cs-role-section-label-spaced">
               {t("auth.sectionCareTeamPortals")}
             </p>
-            <div className="cs-role-grid-secondary">
+            <div className="cs-role-grid-bento">
               <button
                 type="button"
                 className="cs-role-card cs-role-card-compact cs-role-card-owner cs-stagger-3"
@@ -501,7 +529,11 @@ export function LoginPage() {
                 </span>
               </button>
             </div>
+              </>
+            )}
 
+            {(portalGroupFilter === "all" || portalGroupFilter === "governance") && (
+              <>
             <p className="cs-role-section-label cs-role-section-label-spaced">
               {t("auth.sectionGovernancePortals")}
             </p>
@@ -540,6 +572,8 @@ export function LoginPage() {
                 </span>
               </button>
             </div>
+              </>
+            )}
 
             <div className="cs-trust-strip" aria-label="Privacy guarantees">
               <span className="cs-trust-item">
@@ -555,29 +589,15 @@ export function LoginPage() {
                 {t("auth.trustZeroPhi")}
               </span>
             </div>
+            <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
           </div>
-        ) : mode === "login" ? (
-          <form
-            key={`login-${selectedPortal}`}
-            onSubmit={handleLogin}
-            className="cs-form cs-form-animate"
-            data-testid={`${selectedPortal}-login-form`}
-          >
-            <div className="cs-back-row">
+        ) : (
+          <div className="cs-auth-split">
+            <aside className="cs-card cs-auth-aside">
               <span className="cs-badge" data-testid="selected-portal-badge">
                 {getPortalBadgeLabel(selectedPortal)}
               </span>
-              <button
-                type="button"
-                className="cs-btn cs-btn-link"
-                onClick={clearPortalChoice}
-              >
-                &larr; {t("auth.changePortal")}
-              </button>
-            </div>
-
-            <div>
-              <h2>
+              <h2 className="cs-auth-aside-title">
                 {selectedPortal === "patient"
                   ? t("auth.patientSignInTitle")
                   : selectedPortal === "doctor"
@@ -598,7 +618,7 @@ export function LoginPage() {
                                   ? t("auth.insuranceSignInTitle")
                                   : t("auth.ownerSignInTitle")}
               </h2>
-              <p className="cs-muted" style={{ marginBottom: 0 }}>
+              <p className="cs-muted">
                 {selectedPortal === "patient"
                   ? t("auth.patientSignInHint")
                   : selectedPortal === "doctor"
@@ -619,7 +639,44 @@ export function LoginPage() {
                                   ? t("auth.insuranceSignInHint")
                                   : t("auth.ownerSignInHint")}
               </p>
-            </div>
+              <div className="cs-trust-strip" aria-label="Privacy guarantees" style={{ marginTop: "auto" }}>
+                <span className="cs-trust-item">
+                  <ShieldCheckIcon />
+                  {t("auth.trustZeroAadhaar")}
+                </span>
+                <span className="cs-trust-item">
+                  <ShieldCheckIcon />
+                  {t("auth.trustAuditedAccess")}
+                </span>
+                <span className="cs-trust-item">
+                  <ShieldCheckIcon />
+                  {t("auth.trustZeroPhi")}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="cs-btn cs-btn-secondary"
+                onClick={clearPortalChoice}
+                style={{ alignSelf: "flex-start" }}
+              >
+                &larr; {t("auth.changePortal")}
+              </button>
+            </aside>
+
+            <section className="cs-card cs-auth-form-card">
+              {mode === "login" ? (
+                <form
+                  key={`login-${selectedPortal}`}
+                  onSubmit={handleLogin}
+                  className="cs-form cs-form-animate"
+                  data-testid={`${selectedPortal}-login-form`}
+                >
+                  <div>
+                    <h2 style={{ marginBottom: "0.2rem" }}>{t("auth.signInTitle")}</h2>
+                    <p className="cs-muted" style={{ marginBottom: 0 }}>
+                      {getPortalBadgeLabel(selectedPortal)}
+                    </p>
+                  </div>
 
             <label className="cs-field" htmlFor="login-email">
               <span>{t("auth.email")}</span>
@@ -722,26 +779,14 @@ export function LoginPage() {
                 {t("auth.doctorVerificationNote")}
               </p>
             )}
-          </form>
-        ) : (
-          <form
-            key={`forgot-${selectedPortal}`}
-            onSubmit={handleForgot}
-            className="cs-form cs-form-animate"
-          >
-            <div className="cs-back-row">
-              <span className="cs-badge" data-testid="selected-portal-badge">
-                {getPortalBadgeLabel(selectedPortal)}
-              </span>
-              <button
-                type="button"
-                className="cs-btn cs-btn-link"
-                onClick={clearPortalChoice}
-              >
-                &larr; {t("auth.changePortal")}
-              </button>
-            </div>
-            <h2>{t("auth.forgotPassword")}</h2>
+                </form>
+              ) : (
+                <form
+                  key={`forgot-${selectedPortal}`}
+                  onSubmit={handleForgot}
+                  className="cs-form cs-form-animate"
+                >
+                  <h2>{t("auth.forgotPassword")}</h2>
             <label className="cs-field" htmlFor="forgot-email">
               <span>{t("auth.email")}</span>
               <input
@@ -770,20 +815,22 @@ export function LoginPage() {
                 t("auth.sendResetLink")
               )}
             </button>
-            <button
-              type="button"
-              className="cs-btn cs-btn-link"
-              onClick={() => {
-                setSearchParams(selectedPortal ? { portal: selectedPortal } : {});
-              }}
-            >
-              {t("auth.backToSignIn")}
-            </button>
-          </form>
+                  <button
+                    type="button"
+                    className="cs-btn cs-btn-link"
+                    onClick={() => {
+                      setSearchParams(selectedPortal ? { portal: selectedPortal } : {});
+                    }}
+                  >
+                    {t("auth.backToSignIn")}
+                  </button>
+                </form>
+              )}
+              <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
+            </section>
+          </div>
         )}
-
-        <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }

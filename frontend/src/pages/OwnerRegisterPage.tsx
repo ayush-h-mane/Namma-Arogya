@@ -7,6 +7,7 @@ import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
 import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { ApiProblemError, ownerApi } from "../lib/apiClient";
 
 export function OwnerRegisterPage() {
@@ -66,25 +67,31 @@ export function OwnerRegisterPage() {
   }
 
   return (
-    <main className="cs-auth-layout cs-owner-theme">
-      <section className="cs-card cs-register-card">
-        <header className="cs-auth-header">
-          <div className="cs-brand-lockup">
-            <BrandMark />
-            <div>
-              <span className="cs-badge">{t("owner.badge")}</span>
-              <h1>{t("app.name")}</h1>
-              <p className="cs-muted" style={{ marginBottom: 0 }}>
-                Register your clinic or hospital with its Clinical Establishment / KPME license
-                number.
-              </p>
-            </div>
+    <div className="cs-entry-shell cs-owner-theme">
+      <header className="cs-entry-topbar">
+        <div className="cs-brand-lockup">
+          <BrandMark />
+          <div>
+            <strong>{t("app.name")}</strong>
+            <span className="cs-badge" style={{ marginLeft: "0.5rem" }}>{t("owner.badge")}</span>
           </div>
-          <div className="cs-auth-header-actions">
-            <BackButton fallbackTo="/login?portal=owner" />
-            <LanguageToggle />
+        </div>
+        <div className="cs-auth-header-actions">
+          <BackButton fallbackTo="/login?portal=owner" />
+          <ThemeToggle />
+          <LanguageToggle />
+        </div>
+      </header>
+
+      <main className="cs-entry-form-wrap">
+        <section className="cs-card cs-register-card">
+          <div style={{ marginBottom: "1rem" }}>
+            <h1 style={{ marginTop: 0 }}>{t("owner.badge")}</h1>
+            <p className="cs-muted" style={{ marginBottom: 0 }}>
+              Register your clinic or hospital with its Clinical Establishment / KPME license
+              number.
+            </p>
           </div>
-        </header>
 
         {pendingMessage ? (
           <div className="cs-form cs-form-animate">
@@ -281,7 +288,8 @@ export function OwnerRegisterPage() {
         )}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }

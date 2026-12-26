@@ -7,6 +7,7 @@ import { BrandMark } from "../components/BrandMark";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
 import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
+import { ThemeToggle } from "../components/ThemeToggle";
 import {
   ApiProblemError,
   patientApi,
@@ -75,24 +76,30 @@ export function PatientRegisterPage() {
   }
 
   return (
-    <main className="cs-auth-layout">
-      <section className="cs-card cs-register-card">
-        <header className="cs-auth-header">
-          <div className="cs-brand-lockup">
-            <BrandMark />
-            <div>
-              <span className="cs-badge">{t("register.badge")}</span>
-              <h1>{t("app.name")}</h1>
-              <p className="cs-muted" style={{ marginBottom: 0 }}>
-                {t("register.subtitle")}
-              </p>
-            </div>
+    <div className="cs-entry-shell">
+      <header className="cs-entry-topbar">
+        <div className="cs-brand-lockup">
+          <BrandMark />
+          <div className="cs-topbar-title-row">
+            <h1 className="cs-entry-brand-title">{t("app.name")}</h1>
+            <span className="cs-badge">{t("register.badge")}</span>
           </div>
-          <div className="cs-auth-header-actions">
-            <BackButton fallbackTo="/login?portal=patient" />
-            <LanguageToggle />
+        </div>
+        <div className="cs-auth-header-actions">
+          <BackButton fallbackTo="/login?portal=patient" />
+          <ThemeToggle />
+          <LanguageToggle />
+        </div>
+      </header>
+
+      <main className="cs-entry-form-wrap">
+        <section className="cs-card cs-register-card">
+          <div style={{ marginBottom: "1rem" }}>
+            <h2 style={{ marginTop: 0 }}>{t("register.title")}</h2>
+            <p className="cs-muted" style={{ marginBottom: 0 }}>
+              {t("register.subtitle")}
+            </p>
           </div>
-        </header>
 
         {pendingConfirmation ? (
           <div className="cs-form cs-form-animate">
@@ -229,7 +236,8 @@ export function PatientRegisterPage() {
         )}
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }

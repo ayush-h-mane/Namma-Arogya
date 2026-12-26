@@ -4,8 +4,9 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
-import { PortalHeader } from "../components/PortalHeader";
+import { PortalShell } from "../components/PortalShell";
 import { PortalSkeleton } from "../components/PortalSkeleton";
+import { SelectionBar } from "../components/SelectionBar";
 import { ToastBanner } from "../components/ToastBanner";
 import {
   ApiProblemError,
@@ -217,32 +218,41 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
     ws.clinics.find((c) => c.clinic_id === activeClinicId)?.clinic_name ?? "Facility Diagnostics Lab";
 
   return (
-    <div className="cs-shell cs-lab-theme">
-      <PortalHeader
-        badgeLabel={t("lab.badge")}
-        subtitle={`${ws.technician.full_name}${ws.technician.license_number ? ` · Lic: ${ws.technician.license_number}` : ""}`}
-        extraActions={
-          ws.clinics.length > 1 ? (
-            <select
-              aria-label="Select facility"
-              value={activeClinicId}
-              onChange={(e) => {
-                setSelectedClinicId(e.target.value);
-                setUploadingOrderId(null);
-              }}
-            >
-              {ws.clinics.map((c) => (
-                <option key={c.clinic_id} value={c.clinic_id}>
-                  {c.clinic_name} ({c.city})
-                </option>
-              ))}
-            </select>
-          ) : undefined
-        }
-        onSignOut={() => void handleSignOut()}
-      />
-
-      <main className="cs-main">
+    <PortalShell
+      themeClass="cs-lab-theme"
+      badgeLabel={t("lab.badge")}
+      subtitle={`${ws.technician.full_name}${ws.technician.license_number ? ` · Lic: ${ws.technician.license_number}` : ""}`}
+      navLabel="Lab Portal Sections"
+      sidebarTitle="Diagnostics Lab"
+      activeId={statusFilter}
+      onSelect={setStatusFilter}
+      items={[
+        { id: "all", label: "All Lab Orders", badge: orders.length },
+        { id: "ordered", label: "New Orders", badge: orderedCount, accent: "orange" },
+        { id: "sample_collected", label: "Sample Collected", badge: collectedCount },
+        { id: "completed", label: "Completed & Verified", badge: completedCount },
+        { id: "cancelled", label: "Cancelled", badge: cancelledCount },
+      ]}
+      extraActions={
+        ws.clinics.length > 1 ? (
+          <select
+            aria-label="Select facility"
+            value={activeClinicId}
+            onChange={(e) => {
+              setSelectedClinicId(e.target.value);
+              setUploadingOrderId(null);
+            }}
+          >
+            {ws.clinics.map((c) => (
+              <option key={c.clinic_id} value={c.clinic_id}>
+                {c.clinic_name} ({c.city})
+              </option>
+            ))}
+          </select>
+        ) : undefined
+      }
+      onSignOut={() => void handleSignOut()}
+    >
         <section className="cs-card" style={{ marginBottom: "1rem" }}>
           <div className="cs-record-header" style={{ marginBottom: "0.75rem" }}>
             <div>
@@ -308,26 +318,19 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
           </p>
 
           <div className="cs-filter-bar">
-            <div className="cs-filter-chips" role="group" aria-label="Filter lab orders by status">
-              {(
-                [
-                  ["all", `All (${orders.length})`],
-                  ["ordered", `Ordered (${orderedCount})`],
-                  ["sample_collected", `Sample Collected (${collectedCount})`],
-                  ["completed", `Completed (${completedCount})`],
-                  ["cancelled", `Cancelled (${cancelledCount})`],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`cs-chip ${statusFilter === key ? "cs-chip-active" : ""}`}
-                  onClick={() => setStatusFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SelectionBar
+              variant="green"
+              ariaLabel="Filter lab orders by status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { id: "all", label: "All", badge: orders.length },
+                { id: "ordered", label: "Ordered", badge: orderedCount },
+                { id: "sample_collected", label: "Sample Collected", badge: collectedCount },
+                { id: "completed", label: "Completed", badge: completedCount },
+                { id: "cancelled", label: "Cancelled", badge: cancelledCount },
+              ]}
+            />
             <input
               type="search"
               className="cs-search-input"
@@ -496,7 +499,6 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
             </div>
           )}
         </section>
-      </main>
-    </div>
+    </PortalShell>
   );
 }
