@@ -488,43 +488,65 @@ export class PostgresFinancialsRepository implements FinancialsRepository {
       );
       const billRow = billIns.rows[0]!;
       const createdItems: PharmacyBillItemDTO[] = [];
-      for (const item of totals.computedItems) {
-        const ir = await client.query(
+      if (totals.computedItems.length > 0) {
+        const ir = await client.query<{
+          id: string;
+          bill_id: string;
+          medicine_name: string;
+          batch_number: string | null;
+          quantity: number;
+          unit_price_paise: number;
+          gst_rate_bps: number;
+          line_subtotal_paise: number;
+          line_gst_paise: number;
+          line_total_paise: number;
+          sort_order: number;
+        }>(
           `
           INSERT INTO public.pharmacy_bill_items (
             bill_id, medicine_name, batch_number, quantity, unit_price_paise,
             gst_rate_bps, line_subtotal_paise, line_gst_paise, line_total_paise, sort_order
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          )
+          SELECT $1::uuid, t.medicine_name, t.batch_number, t.quantity, t.unit_price_paise,
+                 t.gst_rate_bps, t.line_subtotal_paise, t.line_gst_paise, t.line_total_paise, t.sort_order
+          FROM unnest(
+            $2::text[], $3::text[], $4::integer[], $5::integer[],
+            $6::integer[], $7::integer[], $8::integer[], $9::integer[], $10::integer[]
+          ) AS t(
+            medicine_name, batch_number, quantity, unit_price_paise,
+            gst_rate_bps, line_subtotal_paise, line_gst_paise, line_total_paise, sort_order
+          )
           RETURNING id, bill_id, medicine_name, batch_number, quantity, unit_price_paise,
                     gst_rate_bps, line_subtotal_paise, line_gst_paise, line_total_paise, sort_order
           `,
           [
             billRow.id,
-            item.medicine_name,
-            item.batch_number,
-            item.quantity,
-            item.unit_price_paise,
-            item.gst_rate_bps,
-            item.line_subtotal_paise,
-            item.line_gst_paise,
-            item.line_total_paise,
-            item.sort_order,
+            totals.computedItems.map((it) => it.medicine_name),
+            totals.computedItems.map((it) => it.batch_number),
+            totals.computedItems.map((it) => it.quantity),
+            totals.computedItems.map((it) => it.unit_price_paise),
+            totals.computedItems.map((it) => it.gst_rate_bps),
+            totals.computedItems.map((it) => it.line_subtotal_paise),
+            totals.computedItems.map((it) => it.line_gst_paise),
+            totals.computedItems.map((it) => it.line_total_paise),
+            totals.computedItems.map((it) => it.sort_order),
           ],
         );
-        const r = ir.rows[0]!;
-        createdItems.push({
-          id: r.id,
-          bill_id: r.bill_id,
-          medicine_name: r.medicine_name,
-          batch_number: r.batch_number,
-          quantity: Number(r.quantity),
-          unit_price_paise: Number(r.unit_price_paise),
-          gst_rate_bps: Number(r.gst_rate_bps),
-          line_subtotal_paise: Number(r.line_subtotal_paise),
-          line_gst_paise: Number(r.line_gst_paise),
-          line_total_paise: Number(r.line_total_paise),
-          sort_order: Number(r.sort_order),
-        });
+        for (const r of ir.rows) {
+          createdItems.push({
+            id: r.id,
+            bill_id: r.bill_id,
+            medicine_name: r.medicine_name,
+            batch_number: r.batch_number ?? "",
+            quantity: Number(r.quantity),
+            unit_price_paise: Number(r.unit_price_paise),
+            gst_rate_bps: Number(r.gst_rate_bps),
+            line_subtotal_paise: Number(r.line_subtotal_paise),
+            line_gst_paise: Number(r.line_gst_paise),
+            line_total_paise: Number(r.line_total_paise),
+            sort_order: Number(r.sort_order),
+          });
+        }
       }
 
       await this.insertAudit(client, {

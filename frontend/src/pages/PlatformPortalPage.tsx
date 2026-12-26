@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
+import { PaginationControls } from "../components/PaginationControls";
 import { PortalHeader } from "../components/PortalHeader";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
@@ -32,6 +33,7 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
   const [activeTab, setActiveTab] = useUrlTabState<PlatformTab>("verifications", PLATFORM_TABS);
   const [entityFilter, setEntityFilter] = useState<EntityFilter>("all");
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
+  const [eventsPage, setEventsPage] = useState(1);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -90,12 +92,29 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
 
   const resolveEventMutation = useMutation({
     mutationFn: (eventId: string) => platformApi.resolveSecurityEvent(eventId),
+    onMutate: async (eventId) => {
+      const eventsKey = queryKeys.platform.securityEvents();
+      await queryClient.cancelQueries({ queryKey: eventsKey });
+      const previous = queryClient.getQueryData<{ items: Array<{ id: string; resolved_at: string | null }> }>(eventsKey);
+      if (previous) {
+        queryClient.setQueryData(eventsKey, {
+          ...previous,
+          items: previous.items.map((ev) =>
+            ev.id === eventId ? { ...ev, resolved_at: new Date().toISOString() } : ev,
+          ),
+        });
+      }
+      return { previous, eventsKey };
+    },
     onSuccess: (ev) => {
       setActionError(null);
       setFeedback(`Security event "${ev.event_type}" marked resolved.`);
       void queryClient.invalidateQueries({ queryKey: queryKeys.platform.all() });
     },
-    onError: (err) => {
+    onError: (err, _eventId, context) => {
+      if (context?.previous && context.eventsKey) {
+        queryClient.setQueryData(context.eventsKey, context.previous);
+      }
       setFeedback(null);
       setActionError(err instanceof ApiProblemError ? err.detail : "Unable to resolve event.");
     },
@@ -167,6 +186,11 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
   );
   const filteredEvents = (securityQuery.data?.items ?? []).filter(
     (ev) => severityFilter === "all" || ev.severity === severityFilter,
+  );
+  const EVENTS_PAGE_SIZE = 10;
+  const pagedEvents = filteredEvents.slice(
+    (eventsPage - 1) * EVENTS_PAGE_SIZE,
+    eventsPage * EVENTS_PAGE_SIZE,
   );
   const siem = siemQuery.data;
 
@@ -436,7 +460,10 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
                       key={sev}
                       type="button"
                       className={`cs-chip ${severityFilter === sev ? "cs-chip-active" : ""}`}
-                      onClick={() => setSeverityFilter(sev)}
+                      onClick={() => {
+                        setSeverityFilter(sev);
+                        setEventsPage(1);
+                      }}
                     >
                       {sev}
                     </button>
@@ -461,7 +488,7 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredEvents.map((ev) => (
+                      {pagedEvents.map((ev) => (
                         <tr key={ev.id}>
                           <td>{new Date(ev.occurred_at).toLocaleString()}</td>
                           <td>{ev.event_type}</td>
@@ -484,6 +511,13 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
                       ))}
                     </tbody>
                   </table>
+                  <PaginationControls
+                    page={eventsPage}
+                    pageSize={EVENTS_PAGE_SIZE}
+                    total={filteredEvents.length}
+                    onPageChange={setEventsPage}
+                    label="security events"
+                  />
                 </div>
               )}
             </section>

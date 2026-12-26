@@ -1058,17 +1058,19 @@ export class PostgresInsuranceRepository implements InsuranceRepository {
         [certId, params.patientId],
       );
 
-      for (const reqRow of attached.rows) {
+      if (attached.rows.length > 0) {
         await client.query(
           `
           INSERT INTO public.user_notifications (
             recipient_user_id, category, title, message, reference_type, reference_id
-          ) VALUES ($1, 'insurance', 'Doctor Clearance Certificate Ready', $2, 'insurance_underwriting_request', $3)
+          )
+          SELECT t.recipient_user_id, 'insurance', 'Doctor Clearance Certificate Ready', $2, 'insurance_underwriting_request', t.reference_id
+          FROM unnest($1::text[], $3::uuid[]) AS t(recipient_user_id, reference_id)
           `,
           [
-            reqRow.insurer_user_id,
+            attached.rows.map((row) => row.insurer_user_id),
             `Doctor issued clearance certificate ${certNum} (${params.clearanceStatus}) for an open underwriting request.`,
-            reqRow.id,
+            attached.rows.map((row) => row.id),
           ],
         );
       }

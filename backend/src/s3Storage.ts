@@ -20,6 +20,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
+import { CircuitBreaker, type CircuitBreakerRegistry } from "./circuitBreaker.js";
 import {
   MAX_REPORT_SIZE_BYTES,
   sanitizeReportFilename,
@@ -59,9 +60,14 @@ export interface ReportStorageGateway {
 export class AwsS3ReportStorageGateway implements ReportStorageGateway {
   private readonly bucket: string;
   private readonly region: string;
+  private readonly s3Breaker: CircuitBreaker;
   private client: S3Client | null = null;
 
-  constructor(options?: { bucket?: string; region?: string }) {
+  constructor(options?: {
+    bucket?: string;
+    region?: string;
+    breakerRegistry?: CircuitBreakerRegistry;
+  }) {
     this.bucket = (options?.bucket ?? process.env.BUCKET_NAME ?? "").trim();
     this.region = (
       options?.region ??
@@ -69,6 +75,15 @@ export class AwsS3ReportStorageGateway implements ReportStorageGateway {
       process.env.AWS_REGION ??
       "ap-south-1"
     ).trim();
+    const breakerOpts = {
+      name: "s3_storage",
+      failureThreshold: 5,
+      cooldownMs: 30_000,
+      timeoutMs: 10_000,
+    };
+    this.s3Breaker = options?.breakerRegistry
+      ? options.breakerRegistry.getOrCreate(breakerOpts)
+      : new CircuitBreaker(breakerOpts);
   }
 
   isConfigured(): boolean {
@@ -96,7 +111,9 @@ export class AwsS3ReportStorageGateway implements ReportStorageGateway {
       Key: params.key,
       ContentType: params.contentType,
     });
-    const url = await getSignedUrl(this.getClient(), cmd, { expiresIn: expiresInSeconds });
+    const url = await this.s3Breaker.execute(() =>
+      getSignedUrl(this.getClient(), cmd, { expiresIn: expiresInSeconds }),
+    );
     return { url, expiresInSeconds };
   }
 
@@ -106,11 +123,13 @@ export class AwsS3ReportStorageGateway implements ReportStorageGateway {
   }): Promise<S3ObjectInspection> {
     const maxBytes = params.maxBytes ?? MAX_REPORT_SIZE_BYTES;
     try {
-      const resp = await this.getClient().send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: params.key,
-        }),
+      const resp = await this.s3Breaker.execute(() =>
+        this.getClient().send(
+          new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: params.key,
+          }),
+        ),
       );
       if (!resp.Body) {
         return { exists: false, sizeBytes: 0, headerBytes: new Uint8Array(), sha256Hex: "" };
@@ -171,17 +190,21 @@ export class AwsS3ReportStorageGateway implements ReportStorageGateway {
       ResponseContentDisposition: `attachment; filename="${safeName}"`,
       ResponseContentType: params.contentType,
     });
-    const url = await getSignedUrl(this.getClient(), cmd, { expiresIn: expiresInSeconds });
+    const url = await this.s3Breaker.execute(() =>
+      getSignedUrl(this.getClient(), cmd, { expiresIn: expiresInSeconds }),
+    );
     return { url, expiresInSeconds };
   }
 
   async deleteObjectBestEffort(key: string): Promise<void> {
     try {
-      await this.getClient().send(
-        new DeleteObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-        }),
+      await this.s3Breaker.execute(() =>
+        this.getClient().send(
+          new DeleteObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+          }),
+        ),
       );
     } catch {
       // Best-effort cleanup of untrusted rejected uploads

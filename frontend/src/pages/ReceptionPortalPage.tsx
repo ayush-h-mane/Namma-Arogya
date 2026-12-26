@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
+import { PaginationControls } from "../components/PaginationControls";
 import { PortalHeader } from "../components/PortalHeader";
 import { PortalSkeleton } from "../components/PortalSkeleton";
 import { ToastBanner } from "../components/ToastBanner";
@@ -22,6 +23,7 @@ import { useUrlTabState } from "../lib/navigationHistory";
 import { printBillingReceiptSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
+import { useDebounce } from "../lib/useDebounce";
 
 interface ReceptionPortalPageProps {
   securityChannel: SecurityChannelController;
@@ -59,6 +61,8 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
   const [statusFilter, setStatusFilter] = useState<QueueStatusFilter>("all");
   const [doctorFilter, setDoctorFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearchQuery = useDebounce(searchQuery, 250);
+  const [billsPage, setBillsPage] = useState(1);
 
   // Front-desk Patient ID lookup & walk-in booking form state
   const [patientIdInput, setPatientIdInput] = useState("");
@@ -179,6 +183,20 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
 
   const checkInMutation = useMutation({
     mutationFn: (appointmentId: string) => receptionApi.checkInAppointment(appointmentId),
+    onMutate: async (appointmentId) => {
+      const wsKey = queryKeys.reception.workspace(selectedClinicId || undefined);
+      await queryClient.cancelQueries({ queryKey: wsKey });
+      const previous = queryClient.getQueryData<{ queue?: Array<{ id: string; status: string }> }>(wsKey);
+      if (previous?.queue) {
+        queryClient.setQueryData(wsKey, {
+          ...previous,
+          queue: previous.queue.map((appt) =>
+            appt.id === appointmentId ? { ...appt, status: "checked_in" } : appt,
+          ),
+        });
+      }
+      return { previous, wsKey };
+    },
     onSuccess: (updated) => {
       setActionErr(null);
       setActionMsg(
@@ -186,7 +204,10 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.reception.all() });
     },
-    onError: (err) => {
+    onError: (err, _appointmentId, context) => {
+      if (context?.previous && context.wsKey) {
+        queryClient.setQueryData(context.wsKey, context.previous);
+      }
       setActionMsg(null);
       setActionErr(err instanceof ApiProblemError ? err.detail : "Unable to check in patient.");
     },
@@ -195,6 +216,20 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
   const statusMutation = useMutation({
     mutationFn: (params: { appointmentId: string; status: "cancelled" | "no_show" }) =>
       receptionApi.updateAppointmentStatus(params.appointmentId, { status: params.status }),
+    onMutate: async (params) => {
+      const wsKey = queryKeys.reception.workspace(selectedClinicId || undefined);
+      await queryClient.cancelQueries({ queryKey: wsKey });
+      const previous = queryClient.getQueryData<{ queue?: Array<{ id: string; status: string }> }>(wsKey);
+      if (previous?.queue) {
+        queryClient.setQueryData(wsKey, {
+          ...previous,
+          queue: previous.queue.map((appt) =>
+            appt.id === params.appointmentId ? { ...appt, status: params.status } : appt,
+          ),
+        });
+      }
+      return { previous, wsKey };
+    },
     onSuccess: (updated) => {
       setActionErr(null);
       setActionMsg(
@@ -202,7 +237,10 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.reception.all() });
     },
-    onError: (err) => {
+    onError: (err, _params, context) => {
+      if (context?.previous && context.wsKey) {
+        queryClient.setQueryData(context.wsKey, context.previous);
+      }
       setActionMsg(null);
       setActionErr(
         err instanceof ApiProblemError ? err.detail : "Unable to update appointment status.",
@@ -349,7 +387,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
       return false;
     }
     if (doctorFilter !== "all" && appt.doctor_user_id !== doctorFilter) return false;
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
       appt.patient_name.toLowerCase().includes(q) ||
@@ -1056,8 +1094,11 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                 description="Itemized invoices and GST-ready receipts created at the desk will appear here."
               />
             ) : (
-              <div className="cs-record-list">
-                {billsQuery.data.bills.map((bill) => (
+              <>
+                <div className="cs-record-list">
+                  {billsQuery.data.bills
+                    .slice((billsPage - 1) * 10, billsPage * 10)
+                    .map((bill) => (
                   <article key={bill.id} className="cs-record-item">
                     <div className="cs-record-header">
                       <div>
@@ -1191,8 +1232,16 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                       </form>
                     )}
                   </article>
-                ))}
-              </div>
+                  ))}
+                </div>
+                <PaginationControls
+                  page={billsPage}
+                  pageSize={10}
+                  total={billsQuery.data.bills.length}
+                  onPageChange={setBillsPage}
+                  label="bills"
+                />
+              </>
             )}
           </section>
         )}

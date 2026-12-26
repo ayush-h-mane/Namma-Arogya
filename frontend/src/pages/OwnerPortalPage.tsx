@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
+import { InlineSkeleton } from "../components/InlineSkeleton";
+import { PaginationControls } from "../components/PaginationControls";
 import { PortalHeader } from "../components/PortalHeader";
 import { ToastBanner } from "../components/ToastBanner";
 import { OwnerFinancialsPanel } from "../components/v3/OwnerFinancialsPanel";
@@ -13,6 +15,7 @@ import { useUrlTabState } from "../lib/navigationHistory";
 import { printBillingReceiptSheet } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
+import { useDebounce } from "../lib/useDebounce";
 
 interface OwnerPortalPageProps {
   securityChannel: SecurityChannelController;
@@ -52,6 +55,9 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const [activeTab, setActiveTab] = useUrlTabState<OwnerTab>("roster", OWNER_TABS);
   const [roleFilter, setRoleFilter] = useState<OwnerRoleFilter>("all");
   const [rosterSearch, setRosterSearch] = useState("");
+  const debouncedRosterSearch = useDebounce(rosterSearch, 250);
+  const [rosterPage, setRosterPage] = useState(1);
+  const [billsPage, setBillsPage] = useState(1);
   const [copiedLicense, setCopiedLicense] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -209,12 +215,32 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const updateMemberMutation = useMutation({
     mutationFn: (payload: { membershipId: string; status: "active" | "suspended" | "revoked" }) =>
       ownerApi.updateMemberStatus(activeFacility!.clinic_id, payload.membershipId, payload.status),
+    onMutate: async (payload) => {
+      if (!activeFacility?.clinic_id) return undefined;
+      const staffKey = queryKeys.owner.staff(activeFacility.clinic_id);
+      await queryClient.cancelQueries({ queryKey: staffKey });
+      const previous = queryClient.getQueryData<{ clinic_id: string; items: Array<{ membership_id: string; status: string }> }>(staffKey);
+      if (previous) {
+        queryClient.setQueryData(staffKey, {
+          ...previous,
+          items: previous.items.map((item) =>
+            item.membership_id === payload.membershipId
+              ? { ...item, status: payload.status }
+              : item,
+          ),
+        });
+      }
+      return { previous, staffKey };
+    },
     onSuccess: (updated) => {
       setActionError(null);
       setFeedback(`Updated ${updated.full_name} status to ${updated.status}.`);
       refreshFacilityData();
     },
-    onError: (err) => {
+    onError: (err, _payload, context) => {
+      if (context?.previous && context.staffKey) {
+        queryClient.setQueryData(context.staffKey, context.previous);
+      }
       setFeedback(null);
       setActionError(err instanceof ApiProblemError ? err.detail : "Unable to update member status.");
     },
@@ -242,7 +268,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const rosterItems = rosterQuery.data?.items ?? [];
   const filteredRoster = rosterItems.filter((m) => {
     if (roleFilter !== "all" && m.role_code !== roleFilter) return false;
-    const q = rosterSearch.trim().toLowerCase();
+    const q = debouncedRosterSearch.trim().toLowerCase();
     if (!q) return true;
     return (
       m.full_name.toLowerCase().includes(q) ||
@@ -250,6 +276,17 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
       (m.specialty ?? "").toLowerCase().includes(q)
     );
   });
+  const ROSTER_PAGE_SIZE = 10;
+  const pagedRoster = filteredRoster.slice(
+    (rosterPage - 1) * ROSTER_PAGE_SIZE,
+    rosterPage * ROSTER_PAGE_SIZE,
+  );
+  const BILLS_PAGE_SIZE = 10;
+  const allOwnerBills = ownerBillsQuery.data?.bills ?? [];
+  const pagedOwnerBills = allOwnerBills.slice(
+    (billsPage - 1) * BILLS_PAGE_SIZE,
+    billsPage * BILLS_PAGE_SIZE,
+  );
 
   async function handleCopyLicense(license: string) {
     if (!navigator.clipboard) return;
@@ -429,7 +466,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                   facility. Every facility must keep at least one active clinic owner.
                 </p>
                 {rosterQuery.isLoading ? (
-                  <p className="cs-muted">Loading staff roster...</p>
+                  <InlineSkeleton rows={3} label="Loading staff roster..." />
                 ) : (
                   <>
                     <div className="cs-filter-bar">
@@ -449,7 +486,10 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                             key={roleKey}
                             type="button"
                             className={`cs-chip ${roleFilter === roleKey ? "cs-chip-active" : ""}`}
-                            onClick={() => setRoleFilter(roleKey)}
+                            onClick={() => {
+                              setRoleFilter(roleKey);
+                              setRosterPage(1);
+                            }}
                           >
                             {label}
                           </button>
@@ -461,7 +501,10 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                         aria-label="Search roster by name or license"
                         placeholder="Filter by name, license, or specialty..."
                         value={rosterSearch}
-                        onChange={(e) => setRosterSearch(e.target.value)}
+                        onChange={(e) => {
+                          setRosterSearch(e.target.value);
+                          setRosterPage(1);
+                        }}
                       />
                     </div>
 
@@ -472,7 +515,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       />
                     ) : (
                       <ul className="cs-member-list">
-                        {filteredRoster.map((m) => (
+                        {pagedRoster.map((m) => (
                       <li key={m.membership_id} className="cs-member-row">
                         <div>
                           <strong>{m.full_name}</strong>{" "}
@@ -524,6 +567,13 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                     ))}
                       </ul>
                     )}
+                    <PaginationControls
+                      page={rosterPage}
+                      pageSize={ROSTER_PAGE_SIZE}
+                      total={filteredRoster.length}
+                      onPageChange={setRosterPage}
+                      label="team members"
+                    />
                   </>
                 )}
               </section>
@@ -811,7 +861,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                   Non-PHI itemized invoices and GST totals issued for this facility.
                 </p>
                 {ownerBillsQuery.isLoading ? (
-                  <p className="cs-muted">Loading facility billing ledger...</p>
+                  <InlineSkeleton rows={3} label="Loading facility billing ledger..." />
                 ) : ownerBillsQuery.data ? (
                   <>
                     <div className="cs-kpi-grid" style={{ marginBottom: "1rem" }}>
@@ -846,7 +896,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       />
                     ) : (
                       <div className="cs-record-list">
-                        {ownerBillsQuery.data.bills.map((bill) => (
+                        {pagedOwnerBills.map((bill) => (
                           <article key={bill.id} className="cs-record-item">
                             <div className="cs-record-header">
                               <div>
@@ -882,6 +932,13 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                         ))}
                       </div>
                     )}
+                    <PaginationControls
+                      page={billsPage}
+                      pageSize={BILLS_PAGE_SIZE}
+                      total={allOwnerBills.length}
+                      onPageChange={setBillsPage}
+                      label="invoices"
+                    />
                   </>
                 ) : null}
               </section>

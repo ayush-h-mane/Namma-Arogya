@@ -561,24 +561,32 @@ export class PostgresBillingRepository implements BillingRepository {
       );
       const billId = insBill.rows[0]!.id;
 
-      for (const item of totals.computedItems) {
+      if (totals.computedItems.length > 0) {
         await client.query(
           `insert into public.clinic_bill_items
              (bill_id, description, category, quantity, unit_price_paise, gst_rate_bps,
               line_subtotal_paise, line_tax_paise, line_total_paise, sort_order)
-           values ($1::uuid, $2, $3, $4::integer, $5::integer, $6::integer,
-                   $7::integer, $8::integer, $9::integer, $10::integer)`,
+           select $1::uuid, t.description, t.category, t.quantity, t.unit_price_paise,
+                  t.gst_rate_bps, t.line_subtotal_paise, t.line_tax_paise,
+                  t.line_total_paise, t.sort_order
+           from unnest(
+             $2::text[], $3::text[], $4::integer[], $5::integer[], $6::integer[],
+             $7::integer[], $8::integer[], $9::integer[], $10::integer[]
+           ) as t(
+             description, category, quantity, unit_price_paise, gst_rate_bps,
+             line_subtotal_paise, line_tax_paise, line_total_paise, sort_order
+           )`,
           [
             billId,
-            item.description,
-            item.category,
-            item.quantity,
-            item.unit_price_paise,
-            item.gst_rate_bps,
-            item.line_subtotal_paise,
-            item.line_tax_paise,
-            item.line_total_paise,
-            item.sort_order,
+            totals.computedItems.map((it) => it.description),
+            totals.computedItems.map((it) => it.category),
+            totals.computedItems.map((it) => it.quantity),
+            totals.computedItems.map((it) => it.unit_price_paise),
+            totals.computedItems.map((it) => it.gst_rate_bps),
+            totals.computedItems.map((it) => it.line_subtotal_paise),
+            totals.computedItems.map((it) => it.line_tax_paise),
+            totals.computedItems.map((it) => it.line_total_paise),
+            totals.computedItems.map((it) => it.sort_order),
           ],
         );
       }

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
+import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PatientIdQrCard } from "../components/PatientIdQrCard";
 import { PortalHeader } from "../components/PortalHeader";
 import { PatientInsurancePanel } from "../components/v3/PatientInsurancePanel";
@@ -19,6 +20,7 @@ import {
 } from "../lib/printDocuments";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
+import { useDebounce } from "../lib/useDebounce";
 
 interface PatientPortalPageProps {
   securityChannel: SecurityChannelController;
@@ -58,6 +60,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
 
   const [activeTab, setActiveTab] = useUrlTabState<PatientTab>("profile", PATIENT_TABS);
   const [rxSearch, setRxSearch] = useState("");
+  const debouncedRxSearch = useDebounce(rxSearch, 250);
   const [fullName, setFullName] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
@@ -757,7 +760,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <div className="cs-record-list">
                       {records.prescriptions
                         .filter((rx) => {
-                          const q = rxSearch.trim().toLowerCase();
+                          const q = debouncedRxSearch.trim().toLowerCase();
                           if (!q) return true;
                           return (
                             rx.authoring_doctor_name.toLowerCase().includes(q) ||
@@ -1131,7 +1134,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   clinics.
                 </p>
                 {billsQuery.isLoading ? (
-                  <p className="cs-muted">Loading your clinic bills...</p>
+                  <InlineSkeleton rows={2} label="Loading your clinic bills..." />
                 ) : !billsQuery.data || billsQuery.data.items.length === 0 ? (
                   <EmptyState
                     title="No clinic bills recorded yet"

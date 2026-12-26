@@ -18,6 +18,7 @@ import {
 import { clearAuthMemory } from "../lib/authMemory";
 import { queryKeys } from "../lib/queryKeys";
 import type { SecurityChannelController } from "../lib/securityChannel";
+import { useDebounce } from "../lib/useDebounce";
 
 interface LabPortalPageProps {
   securityChannel: SecurityChannelController;
@@ -44,6 +45,7 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearchQuery = useDebounce(searchQuery, 250);
 
   // Inline 2-phase S3 upload & confirm form state
   const [uploadingOrderId, setUploadingOrderId] = useState<string | null>(null);
@@ -201,7 +203,7 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
 
   const filteredOrders = orders.filter((order) => {
     if (statusFilter !== "all" && order.status !== statusFilter) return false;
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
       order.test_name.toLowerCase().includes(q) ||

@@ -15,9 +15,21 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ZodError } from "zod";
 
 import { AuthGatewayError, type AuthGateway } from "./amplifyAuth.js";
-import { BillingPortalError, type BillingRepository } from "./billingRepository.js";
+import {
+  BillingPortalError,
+  type BillingRepository,
+} from "./billingRepository.js";
 import { BookingError, type BookingRepository } from "./bookingRepository.js";
-import { ClinicalDomainError, type ClinicalRepository } from "./clinicalRepository.js";
+import { CircuitBreakerOpenError, CircuitBreakerRegistry } from "./circuitBreaker.js";
+import {
+  ClinicalDomainError,
+  type ClinicalRepository,
+} from "./clinicalRepository.js";
+import {
+  chooseEncoding,
+  compressBufferSync,
+  MIN_COMPRESS_BYTES,
+} from "./compression.js";
 import {
   ConsentFamilyPortalError,
   type ConsentFamilyRepository,
@@ -29,8 +41,16 @@ import {
 } from "./doctorRepository.js";
 import { FieldEncryptionError } from "./fieldCrypto.js";
 import { FinancialsPortalError, type FinancialsRepository } from "./financialsRepository.js";
+import {
+  executeIdempotent,
+  IdempotencyConflictError,
+  InMemoryIdempotencyStore,
+  type IdempotencyStore,
+} from "./idempotency.js";
 import { InsurancePortalError, type InsuranceRepository } from "./insuranceRepository.js";
+import { BackgroundJobQueue } from "./jobQueue.js";
 import { LabPortalError, type LabRepository } from "./labRepository.js";
+import { logError, logInfo, logWarn } from "./logger.js";
 import {
   PatientAccessGrantRequiredError,
   PatientLookupNotFoundError,
@@ -55,10 +75,23 @@ import {
 } from "./pharmacyInventoryRepository.js";
 import { PharmacyPortalError, type PharmacyRepository } from "./pharmacyRepository.js";
 import { PlatformPortalError, type PlatformRepository } from "./platformRepository.js";
+import { paginateArray, parsePaginationParams } from "./pagination.js";
 import { ReceptionPortalError, type ReceptionRepository } from "./receptionRepository.js";
+import { StatelessCache } from "./redisCache.js";
 import type { ReportRepository } from "./reportRepository.js";
 import { RbacAuthorizationError } from "./rbac.js";
 import { SecurityShield } from "./securityShield.js";
+import {
+  exportSpanToOtlp,
+  formatTraceparent,
+  generateSpanId,
+  generateTraceId,
+  getTraceContext,
+  LatencyHistogram,
+  normalizeRoutePattern,
+  parseTraceparent,
+  runWithTraceContext,
+} from "./telemetry.js";
 import { handleV3Routes } from "./v3Routes.js";
 import {
   DuplicatePatientError,
@@ -192,6 +225,12 @@ export interface ApiAppDependencies {
   readonly enforcePrivilegedMfa?: boolean;
   readonly requireWriteConsentOtp?: boolean;
   readonly securityShield?: SecurityShield;
+  readonly cache?: StatelessCache;
+  readonly idempotencyStore?: IdempotencyStore;
+  readonly jobQueue?: BackgroundJobQueue;
+  readonly latencyHistogram?: LatencyHistogram;
+  readonly circuitBreakers?: CircuitBreakerRegistry;
+  readonly requestTimeoutMs?: number;
   readonly rateLimiter: FixedWindowRateLimiter;
   readonly backendHealthCheck: () => Promise<boolean>;
   readonly appUrl: string;
@@ -222,6 +261,11 @@ function hashSessionCookieToken(cookieHeader: string): string {
 }
 
 function applySecurityHeaders(res: ServerResponse, requestId: string): void {
+  const trace = getTraceContext();
+  if (trace) {
+    res.setHeader("X-Trace-Id", trace.traceId);
+    res.setHeader("traceparent", formatTraceparent(trace.traceId, trace.spanId));
+  }
   res.setHeader("X-Request-Id", requestId);
   res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   res.setHeader(
@@ -251,14 +295,33 @@ function applyRateLimitHeaders(res: ServerResponse, decision: RateLimitDecision)
   }
 }
 
-function sendJson(res: ServerResponse, statusCode: number, body: unknown, requestId: string): void {
+function sendJsonBase(
+  res: ServerResponse,
+  statusCode: number,
+  body: unknown,
+  requestId: string,
+  acceptEncoding = "",
+  durationMs?: number,
+): void {
   applySecurityHeaders(res, requestId);
+  if (durationMs !== undefined) {
+    res.setHeader("Server-Timing", `app;dur=${durationMs.toFixed(2)}`);
+  }
   res.statusCode = statusCode;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.end(JSON.stringify(body));
+  const raw = Buffer.from(JSON.stringify(body), "utf8");
+  const encoding = raw.length >= MIN_COMPRESS_BYTES ? chooseEncoding(acceptEncoding) : null;
+  if (encoding) {
+    const compressed = compressBufferSync(raw, encoding);
+    res.setHeader("Content-Encoding", encoding);
+    res.setHeader("Vary", "Accept-Encoding");
+    res.end(compressed);
+    return;
+  }
+  res.end(raw);
 }
 
-function sendProblem(
+function sendProblemBase(
   res: ServerResponse,
   params: {
     status: number;
@@ -267,10 +330,14 @@ function sendProblem(
     detail: string;
     instance: string;
     requestId: string;
+    durationMs?: number;
     extra?: Record<string, unknown>;
   },
 ): void {
   applySecurityHeaders(res, params.requestId);
+  if (params.durationMs !== undefined) {
+    res.setHeader("Server-Timing", `app;dur=${params.durationMs.toFixed(2)}`);
+  }
   res.statusCode = params.status;
   res.setHeader("Content-Type", "application/problem+json; charset=utf-8");
   res.end(
@@ -363,12 +430,34 @@ async function readJsonBody(
 }
 
 export function createApiRequestHandler(deps: ApiAppDependencies) {
+  const circuitBreakers = deps.circuitBreakers ?? new CircuitBreakerRegistry();
+  const cache = deps.cache ?? new StatelessCache({ registry: circuitBreakers });
+  const idempotencyStore = deps.idempotencyStore ?? new InMemoryIdempotencyStore();
+  const jobQueue = deps.jobQueue ?? new BackgroundJobQueue();
+  const latencyHistogram = deps.latencyHistogram ?? new LatencyHistogram();
+  const requestTimeoutMs = deps.requestTimeoutMs ?? 25_000;
+
+  if (deps.platformRepo?.recordSecurityEvent) {
+    const recordSecurityEvent = deps.platformRepo.recordSecurityEvent.bind(deps.platformRepo);
+    jobQueue.registerHandler("siem.persist_security_event", async (payload) => {
+      await recordSecurityEvent({
+        eventType: String(payload.eventType),
+        severity: payload.severity as "low" | "medium" | "high" | "critical",
+        actorUserId: (payload.actorUserId as string | null) ?? null,
+        clinicId: (payload.clinicId as string | null) ?? null,
+        clientIp: String(payload.clientIp ?? "unknown"),
+        requestId: String(payload.requestId ?? randomUUID()),
+        details: (payload.details as Record<string, unknown>) ?? {},
+      });
+    });
+  }
+
   const securityShield =
     deps.securityShield ??
     new SecurityShield({
       onPersistEvent: deps.platformRepo?.recordSecurityEvent
         ? async (ev) => {
-            await deps.platformRepo!.recordSecurityEvent!({
+            await jobQueue.enqueue("siem.persist_security_event", {
               eventType: ev.eventType,
               severity: ev.severity,
               actorUserId: ev.actorUserId ?? null,
@@ -387,10 +476,47 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
     const method = (req.method ?? "GET").toUpperCase();
     const urlObj = new URL(req.url ?? "/", "http://localhost");
     const pathname = urlObj.pathname;
+    const acceptEncoding = getHeader(req, "accept-encoding");
+    const startHr = process.hrtime.bigint();
+    const startTimeUnixNano = (BigInt(Date.now()) * 1_000_000n).toString();
+    const parsedTrace = parseTraceparent(getHeader(req, "traceparent"));
+    const traceCtx = {
+      traceId: parsedTrace?.traceId ?? generateTraceId(),
+      spanId: generateSpanId(),
+      parentSpanId: parsedTrace?.parentSpanId ?? null,
+      requestId,
+    };
+
+    const elapsedMs = () => Number(process.hrtime.bigint() - startHr) / 1_000_000;
+    const sendJson = (targetRes: ServerResponse, status: number, body: unknown, reqId: string) =>
+      sendJsonBase(targetRes, status, body, reqId, acceptEncoding, elapsedMs());
+    const sendProblem = (
+      targetRes: ServerResponse,
+      params: Parameters<typeof sendProblemBase>[1],
+    ) => sendProblemBase(targetRes, { ...params, durationMs: elapsedMs() });
+
     const readShieldedJson = (incoming: IncomingMessage) =>
       readJsonBody(incoming, { securityShield, pathname, clientIp, requestId });
 
-    try {
+    return runWithTraceContext(traceCtx, async () => {
+      let timeoutTimer: NodeJS.Timeout | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutTimer = setTimeout(() => {
+            reject(
+              new AuthGatewayError(
+                504,
+                "GATEWAY_TIMEOUT",
+                "Request timed out",
+                "The server timed out while completing this request. Please retry.",
+              ),
+            );
+          }, requestTimeoutMs);
+        });
+
+        await Promise.race([
+          (async () => {
+            try {
       const headCheck = securityShield.inspectRequestHead({
         method,
         rawUrl: req.url ?? "/",
@@ -1994,6 +2120,11 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           clientIp,
           deps,
           securityShield,
+          cache,
+          idempotencyStore,
+          jobQueue,
+          latencyHistogram,
+          circuitBreakers,
           getHeader,
           readJsonBody: readShieldedJson,
           sendJson,
@@ -3449,18 +3580,30 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             });
             return;
           }
-          const dispenseLog = await deps.pharmacyRepo.recordPrescriptionDispense({
-            pharmacistUserId: pharmacistUser.id,
-            clinicId: parsed.data.clinic_id,
-            prescriptionId,
-            dispenseStatus: parsed.data.dispense_status,
-            dispensedItemsSummary: parsed.data.dispensed_items_summary,
-            batchReference: parsed.data.batch_reference,
-            pharmacistNotes: parsed.data.pharmacist_notes,
-            requestId,
-            clientIp,
+          const outcome = await executeIdempotent({
+            store: idempotencyStore,
+            actorUserId: pharmacistUser.id,
+            idempotencyKey: getHeader(req, "idempotency-key"),
+            method,
+            routePath: pathname,
+            body: parsed.data,
+            execute: async () => ({
+              statusCode: 201,
+              body: await deps.pharmacyRepo!.recordPrescriptionDispense({
+                pharmacistUserId: pharmacistUser.id,
+                clinicId: parsed.data.clinic_id,
+                prescriptionId,
+                dispenseStatus: parsed.data.dispense_status,
+                dispensedItemsSummary: parsed.data.dispensed_items_summary,
+                batchReference: parsed.data.batch_reference,
+                pharmacistNotes: parsed.data.pharmacist_notes,
+                requestId,
+                clientIp,
+              }),
+            }),
           });
-          sendJson(res, 201, dispenseLog, requestId);
+          if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+          sendJson(res, outcome.statusCode, outcome.body, requestId);
           return;
         }
 
@@ -3686,7 +3829,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             receptionUser.id,
             clinicIdParam,
           );
-          sendJson(res, 200, result, requestId);
+          const page = paginateArray(result.bills, parsePaginationParams(urlObj));
+          sendJson(res, 200, { ...result, bills: page.items, pagination: page.pagination }, requestId);
           return;
         }
 
@@ -3716,22 +3860,34 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             });
             return;
           }
-          const created = await deps.billingRepo.createClinicBillAtDesk({
+          const outcome = await executeIdempotent({
+            store: idempotencyStore,
             actorUserId: receptionUser.id,
-            actorRole: "receptionist",
-            clinicId: parsed.data.clinic_id,
-            nammaArogyaId: parsed.data.namma_arogya_id,
-            appointmentId: parsed.data.appointment_id,
-            items: parsed.data.items,
-            discountPaise: parsed.data.discount_paise,
-            paymentMethod: parsed.data.payment_method,
-            paymentReference: parsed.data.payment_reference,
-            markPaidImmediately: parsed.data.mark_paid_immediately,
-            notes: parsed.data.notes,
-            requestId,
-            clientIp,
+            idempotencyKey: getHeader(req, "idempotency-key"),
+            method,
+            routePath: pathname,
+            body: parsed.data,
+            execute: async () => ({
+              statusCode: 201,
+              body: await deps.billingRepo!.createClinicBillAtDesk({
+                actorUserId: receptionUser.id,
+                actorRole: "receptionist",
+                clinicId: parsed.data.clinic_id,
+                nammaArogyaId: parsed.data.namma_arogya_id,
+                appointmentId: parsed.data.appointment_id,
+                items: parsed.data.items,
+                discountPaise: parsed.data.discount_paise,
+                paymentMethod: parsed.data.payment_method,
+                paymentReference: parsed.data.payment_reference,
+                markPaidImmediately: parsed.data.mark_paid_immediately,
+                notes: parsed.data.notes,
+                requestId,
+                clientIp,
+              }),
+            }),
           });
-          sendJson(res, 201, created, requestId);
+          if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+          sendJson(res, outcome.statusCode, outcome.body, requestId);
           return;
         }
 
@@ -3774,16 +3930,28 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             });
             return;
           }
-          const paid = await deps.billingRepo.recordBillPayment({
+          const outcome = await executeIdempotent({
+            store: idempotencyStore,
             actorUserId: receptionUser.id,
-            actorRole: "receptionist",
-            billId,
-            paymentMethod: parsed.data.payment_method,
-            paymentReference: parsed.data.payment_reference,
-            requestId,
-            clientIp,
+            idempotencyKey: getHeader(req, "idempotency-key"),
+            method,
+            routePath: pathname,
+            body: parsed.data,
+            execute: async () => ({
+              statusCode: 200,
+              body: await deps.billingRepo!.recordBillPayment({
+                actorUserId: receptionUser.id,
+                actorRole: "receptionist",
+                billId,
+                paymentMethod: parsed.data.payment_method,
+                paymentReference: parsed.data.payment_reference,
+                requestId,
+                clientIp,
+              }),
+            }),
           });
-          sendJson(res, 200, paid, requestId);
+          if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+          sendJson(res, outcome.statusCode, outcome.body, requestId);
           return;
         }
 
@@ -4108,6 +4276,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             requestId,
             clientIp,
           });
+          await cache.invalidatePrefix("clinics:");
           sendJson(res, 201, created, requestId);
           return;
         }
@@ -4142,7 +4311,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             ownerUserId: ownerUser.id,
             clinicId,
           });
-          sendJson(res, 200, result, requestId);
+          const page = paginateArray(result.bills, parsePaginationParams(urlObj));
+          sendJson(res, 200, { ...result, bills: page.items, pagination: page.pagination }, requestId);
           return;
         }
 
@@ -4165,7 +4335,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             ownerUserId: ownerUser.id,
             clinicId,
           });
-          sendJson(res, 200, { clinic_id: clinicId, items }, requestId);
+          const page = paginateArray(items, parsePaginationParams(urlObj));
+          sendJson(res, 200, { clinic_id: clinicId, items: page.items, pagination: page.pagination }, requestId);
           return;
         }
 
@@ -4215,6 +4386,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               requestId,
               clientIp,
             });
+            await cache.invalidatePrefix("clinics:");
             sendJson(res, 201, member, requestId);
           } catch (err) {
             if (provisioned.created) {
@@ -4335,8 +4507,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
 
       // GET /api/v1/portal/clinics (Track C V2: Participating clinics & verified doctors directory for patient booking)
       if (pathname === "/api/v1/portal/clinics" && method === "GET") {
-        const clinics = deps.bookingRepo ? await deps.bookingRepo.listParticipatingClinics() : [];
-        sendJson(res, 200, { items: clinics }, requestId);
+        const cacheKey = "clinics:participating:v1";
+        let clinics = await cache.getJson<unknown[]>(cacheKey);
+        if (clinics) {
+          res.setHeader("X-Cache", "HIT");
+        } else {
+          clinics = deps.bookingRepo ? await deps.bookingRepo.listParticipatingClinics() : [];
+          await cache.setJson(cacheKey, clinics, 30);
+          res.setHeader("X-Cache", "MISS");
+        }
+        const page = paginateArray(clinics, parsePaginationParams(urlObj));
+        sendJson(res, 200, { items: page.items, pagination: page.pagination }, requestId);
         return;
       }
 
@@ -4378,18 +4559,30 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           });
           return;
         }
-        const created = await deps.bookingRepo.bookPatientAppointment({
-          patientUserId: user.id,
-          clinicId: parsed.data.clinic_id,
-          doctorUserId: parsed.data.doctor_user_id,
-          scheduledStartAt: parsed.data.scheduled_start_at,
-          scheduledEndAt: parsed.data.scheduled_end_at,
-          visitType: parsed.data.visit_type,
-          notes: parsed.data.notes,
-          requestId,
-          clientIp,
+        const outcome = await executeIdempotent({
+          store: idempotencyStore,
+          actorUserId: user.id,
+          idempotencyKey: getHeader(req, "idempotency-key"),
+          method,
+          routePath: pathname,
+          body: parsed.data,
+          execute: async () => ({
+            statusCode: 201,
+            body: await deps.bookingRepo!.bookPatientAppointment({
+              patientUserId: user.id,
+              clinicId: parsed.data.clinic_id,
+              doctorUserId: parsed.data.doctor_user_id,
+              scheduledStartAt: parsed.data.scheduled_start_at,
+              scheduledEndAt: parsed.data.scheduled_end_at,
+              visitType: parsed.data.visit_type,
+              notes: parsed.data.notes,
+              requestId,
+              clientIp,
+            }),
+          }),
         });
-        sendJson(res, 201, created, requestId);
+        if (outcome.replayed) res.setHeader("X-Idempotent-Replayed", "true");
+        sendJson(res, outcome.statusCode, outcome.body, requestId);
         return;
       }
 
@@ -5061,6 +5254,29 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         });
         return;
       }
+      if (err instanceof IdempotencyConflictError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof CircuitBreakerOpenError) {
+        res.setHeader("Retry-After", "30");
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
       if (err instanceof AuthGatewayError) {
         sendProblem(res, {
           status: err.statusCode,
@@ -5072,20 +5288,15 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         });
         return;
       }
-      console.error(
-        JSON.stringify({
-          level: "error",
-          event: "unhandled_api_error",
-          request_id: requestId,
-          method,
-          path: pathname,
-          error_name: err instanceof Error ? err.name : "UnknownError",
-          pg_code:
-            typeof err === "object" && err !== null && "code" in err
-              ? String((err as { code?: unknown }).code ?? "")
-              : null,
-        }),
-      );
+      logError("unhandled_api_error", {
+        method,
+        path: pathname,
+        error_name: err instanceof Error ? err.name : "UnknownError",
+        pg_code:
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { code?: unknown }).code ?? "")
+            : null,
+      });
       sendProblem(res, {
         status: 500,
         code: "INTERNAL_SERVER_ERROR",
@@ -5094,6 +5305,52 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         instance: pathname,
         requestId,
       });
+      return;
     }
+        })(),
+        timeoutPromise,
+      ]);
+    } catch (outerErr) {
+      if (outerErr instanceof AuthGatewayError && !res.headersSent) {
+        sendProblem(res, {
+          status: outerErr.statusCode,
+          code: outerErr.code,
+          title: outerErr.title,
+          detail: outerErr.message,
+          instance: pathname,
+          requestId,
+        });
+      }
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      const durationMs = elapsedMs();
+      const routePattern = normalizeRoutePattern(pathname);
+      latencyHistogram.record(routePattern, durationMs, res.statusCode || 200);
+      if (durationMs > 750) {
+        logWarn("api_slow_request", {
+          method,
+          route: routePattern,
+          status_code: res.statusCode || 200,
+          duration_ms: Math.round(durationMs * 100) / 100,
+        });
+      } else {
+        logInfo("api_request_complete", {
+          method,
+          route: routePattern,
+          status_code: res.statusCode || 200,
+          duration_ms: Math.round(durationMs * 100) / 100,
+        });
+      }
+      exportSpanToOtlp({
+        traceId: traceCtx.traceId,
+        spanId: traceCtx.spanId,
+        parentSpanId: traceCtx.parentSpanId,
+        name: `${method} ${routePattern}`,
+        startTimeUnixNano,
+        endTimeUnixNano: (BigInt(Date.now()) * 1_000_000n).toString(),
+        statusCode: res.statusCode || 200,
+      });
+    }
+    });
   };
 }

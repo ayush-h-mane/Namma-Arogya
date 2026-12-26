@@ -1,0 +1,52 @@
+name: Namma Arogya Post-Deploy Verify & Automated Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "Target Amplify URL to verify"
+        required: true
+        default: "https://namma-arogya.amplify.app"
+      environment:
+        description: "Amplify Gen 3 environment name"
+        required: true
+        default: "production"
+      dry_run:
+        description: "Run health and Pre-PHI checks without executing rollback"
+        required: false
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+
+jobs:
+  verify-and-rollback:
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_AUTO_ROLLBACK == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Configure AWS credentials (when role secret is present)
+        if: secrets.AWS_DEPLOY_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Verify live deployment & trigger automated rollback on gate failure
+        run: |
+          TARGET_URL="${{ inputs.target_url || 'https://namma-arogya.amplify.app' }}"
+          ENV_NAME="${{ inputs.environment || 'production' }}"
+          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${{ secrets.AWS_DEPLOY_ROLE_ARN }}" ]; then
+            node infrastructure/security/verify-and-rollback.mjs "$TARGET_URL" --env "$ENV_NAME" --dry-run
+          else
+            node infrastructure/security/verify-and-rollback.mjs "$TARGET_URL" --env "$ENV_NAME"
+          fi

@@ -6,6 +6,8 @@
  * auth endpoints while existing tracked buckets stay enforced.
  */
 
+import type { StatelessCache } from "./redisCache.js";
+
 export interface WindowRule {
   readonly limit: number;
   readonly windowSeconds: number;
@@ -138,6 +140,70 @@ export class FixedWindowRateLimiter {
       statusCode: 200,
       limit: tightestLimit,
       remaining: tightestRemaining,
+      resetEpoch: tightestReset,
+      retryAfter: 0,
+    };
+  }
+
+  /**
+   * Horizontally shared rate-limit check backed by Redis (`StatelessCache`) when
+   * `REDIS_URL` is configured, transparently falling back to local memory if unset/degraded.
+   */
+  async checkAndIncrementAsync(
+    keyPrefix: string,
+    rules: readonly WindowRule[],
+    cache?: StatelessCache,
+  ): Promise<RateLimitDecision> {
+    if (!cache) {
+      return this.checkAndIncrement(keyPrefix, rules);
+    }
+
+    const now = this.nowSec();
+    let tightestRemaining = Number.POSITIVE_INFINITY;
+    let tightestLimit = rules[0]?.limit ?? 1;
+    let tightestReset = now + (rules[0]?.windowSeconds ?? 60);
+    let maxRetryAfter = 0;
+    let blockedLimit = 0;
+    let blockedReset = now;
+
+    for (const rule of rules) {
+      const windowStart = Math.floor(now / rule.windowSeconds) * rule.windowSeconds;
+      const resetEpoch = windowStart + rule.windowSeconds;
+      const key = `rl:${keyPrefix}:${rule.windowSeconds}:${windowStart}`;
+      const nextCount = await cache.incrementWindow(key, rule.windowSeconds);
+      if (nextCount > rule.limit) {
+        const retryAfter = Math.max(1, resetEpoch - now);
+        if (retryAfter >= maxRetryAfter) {
+          maxRetryAfter = retryAfter;
+          blockedLimit = rule.limit;
+          blockedReset = resetEpoch;
+        }
+      } else {
+        const remaining = Math.max(0, rule.limit - nextCount);
+        if (remaining < tightestRemaining) {
+          tightestRemaining = remaining;
+          tightestLimit = rule.limit;
+          tightestReset = resetEpoch;
+        }
+      }
+    }
+
+    if (maxRetryAfter > 0) {
+      return {
+        allowed: false,
+        statusCode: 429,
+        limit: blockedLimit,
+        remaining: 0,
+        resetEpoch: blockedReset,
+        retryAfter: maxRetryAfter,
+      };
+    }
+
+    return {
+      allowed: true,
+      statusCode: 200,
+      limit: tightestLimit,
+      remaining: Number.isFinite(tightestRemaining) ? tightestRemaining : 0,
       resetEpoch: tightestReset,
       retryAfter: 0,
     };

@@ -583,6 +583,10 @@ function makeRequestId(): string {
   return "00000000-0000-4000-8000-000000000000";
 }
 
+export function createIdempotencyKey(): string {
+  return makeRequestId();
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -590,12 +594,14 @@ export async function apiRequest<T>(
     body?: unknown;
     signal?: AbortSignal;
     skipAuthHeader?: boolean;
+    headers?: Record<string, string>;
   } = {},
 ): Promise<T> {
-  const { method = "GET", body, signal, skipAuthHeader = false } = options;
+  const { method = "GET", body, signal, skipAuthHeader = false, headers: customHeaders } = options;
   const headers: Record<string, string> = {
     Accept: "application/json, application/problem+json",
     "X-Request-Id": makeRequestId(),
+    ...(customHeaders ?? {}),
   };
 
   if (body !== undefined) {
@@ -835,6 +841,7 @@ export const portalApi = {
     apiRequest<ClinicalAppointment>("/api/v1/portal/appointments", {
       method: "POST",
       body: payload,
+      headers: { "Idempotency-Key": createIdempotencyKey() },
     }),
 
   cancelAppointment: (appointmentId: string, reason?: string) =>
@@ -1384,7 +1391,11 @@ export const pharmacyApi = {
   ) =>
     apiRequest<PrescriptionDispenseLog>(
       `/api/v1/pharmacy/prescriptions/${encodeURIComponent(prescriptionId)}/dispense`,
-      { method: "POST", body: payload },
+      {
+        method: "POST",
+        body: payload,
+        headers: { "Idempotency-Key": createIdempotencyKey() },
+      },
     ),
 };
 
@@ -1532,6 +1543,7 @@ export const receptionApi = {
     apiRequest<ClinicBill>("/api/v1/reception/bills", {
       method: "POST",
       body: payload,
+      headers: { "Idempotency-Key": createIdempotencyKey() },
     }),
 
   recordBillPayment: (
@@ -1541,6 +1553,7 @@ export const receptionApi = {
     apiRequest<ClinicBill>(`/api/v1/reception/bills/${encodeURIComponent(billId)}/pay`, {
       method: "POST",
       body: payload,
+      headers: { "Idempotency-Key": createIdempotencyKey() },
     }),
 
   voidBill: (billId: string, reason: string) =>

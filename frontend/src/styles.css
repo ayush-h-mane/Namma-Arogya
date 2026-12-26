@@ -146,6 +146,17 @@
 
 /* ---------- Clinical Motion Keyframes ---------- */
 
+@keyframes naPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes naFadeUp {
   from {
     opacity: 0;
@@ -1806,6 +1817,74 @@ button.cs-kpi-card:hover {
   color: var(--na-text-secondary);
   text-align: center;
   margin-top: 0.25rem;
+}
+
+/* ---------- CLS Prevention, Transitions, Pagination & Responsive Polish ---------- */
+
+html {
+  scrollbar-gutter: stable;
+}
+
+.cs-page-transition {
+  min-height: 100vh;
+  animation: naPageEnter 220ms var(--na-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.cs-tab-panel {
+  min-height: 220px;
+}
+
+.cs-inline-skeleton {
+  display: grid;
+  gap: 0.65rem;
+  min-height: 132px;
+  padding: 0.75rem 0;
+}
+
+.cs-btn-compact {
+  padding: 0.38rem 0.75rem;
+  font-size: 0.84rem;
+  min-height: 34px;
+}
+
+.cs-pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--na-border);
+}
+
+.cs-pagination-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+@media (max-width: 1024px) {
+  .cs-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 768px) {
+  .cs-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .cs-auth-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cs-pagination-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 /* ---------- Back Navigation & Auth Header Actions ---------- */
