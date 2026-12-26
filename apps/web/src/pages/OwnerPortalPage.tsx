@@ -16,7 +16,14 @@ interface OwnerPortalPageProps {
 }
 
 type OwnerTab = "roster" | "onboard_doctor" | "onboard_staff" | "add_facility";
-type OwnerRoleFilter = "all" | "doctor" | "nurse" | "pharmacist" | "receptionist" | "clinic_owner";
+type OwnerRoleFilter =
+  | "all"
+  | "doctor"
+  | "nurse"
+  | "pharmacist"
+  | "receptionist"
+  | "lab_technician"
+  | "clinic_owner";
 
 export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const { t } = useTranslation();
@@ -43,9 +50,9 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
   const [staffName, setStaffName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
   const [staffPassword, setStaffPassword] = useState("");
-  const [staffRole, setStaffRole] = useState<"nurse" | "pharmacist" | "clinic_admin" | "receptionist">(
-    "nurse",
-  );
+  const [staffRole, setStaffRole] = useState<
+    "nurse" | "pharmacist" | "clinic_admin" | "receptionist" | "lab_technician"
+  >("nurse");
   const [staffLicense, setStaffLicense] = useState("");
 
   // Additional branch state
@@ -395,6 +402,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                             ["nurse", "Nurses"],
                             ["pharmacist", "Pharmacists"],
                             ["receptionist", "Receptionists"],
+                            ["lab_technician", "Lab Techs"],
                             ["clinic_owner", "Owners"],
                           ] as const
                         ).map(([roleKey, label]) => (
@@ -602,7 +610,8 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                               | "nurse"
                               | "pharmacist"
                               | "clinic_admin"
-                              | "receptionist",
+                              | "receptionist"
+                              | "lab_technician",
                           )
                         }
                       >
@@ -610,6 +619,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                         <option value="pharmacist">Pharmacist / Chemist</option>
                         <option value="clinic_admin">Clinic Administrator</option>
                         <option value="receptionist">Receptionist</option>
+                        <option value="lab_technician">Lab / Diagnostic Technician</option>
                       </select>
                     </label>
                     <label className="cs-field">

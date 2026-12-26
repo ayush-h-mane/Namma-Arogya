@@ -34,6 +34,9 @@
     "receptionOptionTitle": "Receptionist / Front Desk",
     "receptionOptionDesc": "Check in arriving patients, issue queue tokens, and manage clinic appointment slots.",
     "receptionOptionAction": "Continue to Reception Portal",
+    "labOptionTitle": "Lab / Diagnostic Technician",
+    "labOptionDesc": "Process clinic-ordered lab & imaging tests and upload verified diagnostic reports.",
+    "labOptionAction": "Continue to Lab Portal",
     "changePortal": "Change role",
     "signInTitle": "Sign in to Namma Arogya",
     "patientSignInTitle": "Patient Sign In",
@@ -51,6 +54,9 @@
     "receptionSignInTitle": "Receptionist / Front Desk Sign In",
     "receptionSignInHint": "Sign in with your facility-provisioned front-desk credentials to manage patient check-ins and appointments.",
     "receptionVerificationNote": "Receptionist accounts are provisioned by your clinic or hospital owner. Clinical notes, diagnoses, and reports are never exposed here.",
+    "labSignInTitle": "Lab / Diagnostic Technician Sign In",
+    "labSignInHint": "Sign in with your facility-provisioned lab technician credentials to collect samples and upload verified reports.",
+    "labVerificationNote": "Lab technician accounts are provisioned by your clinic or hospital owner. Private doctor notes and full history are never exposed here.",
     "createOwnerAccount": "New facility? Register your Clinic or Hospital",
     "doctorVerificationNote": "Doctor accounts are verified and provisioned through participating clinics. Patient accounts cannot sign in here.",
     "email": "Email address",
@@ -184,6 +190,9 @@
   },
   "reception": {
     "badge": "Reception / Front Desk Portal"
+  },
+  "lab": {
+    "badge": "Lab / Diagnostic Portal"
   },
   "workspace": {
     "foundationTitle": "Clinic Workspace Foundation",

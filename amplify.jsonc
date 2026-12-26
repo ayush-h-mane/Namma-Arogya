@@ -23,6 +23,8 @@
     "/pharmacy/*": { "to": "/index.html" },
     "/reception": { "to": "/index.html" },
     "/reception/*": { "to": "/index.html" },
+    "/lab": { "to": "/index.html" },
+    "/lab/*": { "to": "/index.html" },
     "/platform": { "to": "/index.html" },
     "/platform/*": { "to": "/index.html" }
   },

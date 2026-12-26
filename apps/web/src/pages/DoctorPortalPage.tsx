@@ -95,6 +95,15 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
   const [taskPriority, setTaskPriority] = useState<"routine" | "urgent">("routine");
   const [taskInstructions, setTaskInstructions] = useState("");
 
+  // Track C Module 5: Clinic diagnostic / lab order state
+  const [labEncounterId, setLabEncounterId] = useState("");
+  const [labTestName, setLabTestName] = useState("");
+  const [labCategory, setLabCategory] = useState<
+    "lab" | "imaging" | "dental_xray" | "discharge_summary" | "other"
+  >("lab");
+  const [labPriority, setLabPriority] = useState<"routine" | "urgent">("routine");
+  const [labInstructions, setLabInstructions] = useState("");
+
   const workspaceQuery = useQuery({
     queryKey: queryKeys.doctor.workspace(clinicSlug),
     queryFn: ({ signal }) => doctorApi.getWorkspace(clinicSlug, signal),
@@ -136,6 +145,40 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
       doctorApi.getPatientNurseObservations(clinicSlug, activePatient!.patient_id, signal),
     enabled: Boolean(clinicSlug && activePatient?.patient_id && activeTab === "nursing"),
     retry: false,
+  });
+
+  const labOrdersQuery = useQuery({
+    queryKey: queryKeys.doctor.labOrders(clinicSlug, activePatient?.patient_id ?? ""),
+    queryFn: ({ signal }) =>
+      doctorApi.getPatientLabOrders(clinicSlug, activePatient!.patient_id, signal),
+    enabled: Boolean(clinicSlug && activePatient?.patient_id && activeTab === "reports"),
+    retry: false,
+  });
+
+  const createLabOrderMutation = useMutation({
+    mutationFn: () =>
+      doctorApi.createLabOrder(clinicSlug, activePatient!.patient_id, {
+        encounter_id: labEncounterId,
+        test_name: labTestName.trim(),
+        order_category: labCategory,
+        priority: labPriority,
+        specimen_or_instructions: labInstructions.trim(),
+      }),
+    onSuccess: (created) => {
+      setActionError(null);
+      setActionMessage(`Diagnostic test "${created.test_name}" ordered for clinic lab.`);
+      setLabTestName("");
+      setLabInstructions("");
+      if (activePatient) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.doctor.labOrders(clinicSlug, activePatient.patient_id),
+        });
+      }
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof ApiProblemError ? err.detail : "Unable to place lab order.");
+    },
   });
 
   const assignNurseTaskMutation = useMutation({
@@ -1278,6 +1321,130 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
 
                     {activeTab === "reports" && (
                       <div style={{ marginTop: "1rem" }}>
+                        <form
+                          className="cs-form"
+                          style={{ marginBottom: "1.25rem", paddingBottom: "1rem", borderBottom: "1px solid var(--na-border)" }}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            createLabOrderMutation.mutate();
+                          }}
+                        >
+                          <h3>Order Clinic Lab / Diagnostic Test</h3>
+                          <p className="cs-muted">
+                            Assign a lab or imaging test to your clinic&apos;s diagnostic technician.
+                            Verified uploads attach automatically to the selected encounter.
+                          </p>
+                          <div className="cs-grid-2">
+                            <label className="cs-field">
+                              <span>Encounter</span>
+                              <select
+                                required
+                                value={labEncounterId}
+                                onChange={(e) => setLabEncounterId(e.target.value)}
+                              >
+                                <option value="">Select your encounter in this clinic...</option>
+                                {record.encounters
+                                  .filter(
+                                    (e) =>
+                                      e.authoring_clinic_id === record.viewing_clinic_id &&
+                                      e.authoring_doctor_user_id === record.viewing_doctor_user_id,
+                                  )
+                                  .map((e) => (
+                                    <option key={e.id} value={e.id}>
+                                      {e.encounter_date} — {e.chief_complaint.slice(0, 50)} ({e.status})
+                                    </option>
+                                  ))}
+                              </select>
+                            </label>
+                            <label className="cs-field">
+                              <span>Test Name</span>
+                              <input
+                                required
+                                minLength={2}
+                                maxLength={160}
+                                value={labTestName}
+                                onChange={(e) => setLabTestName(e.target.value)}
+                                placeholder="e.g., Complete Blood Count (CBC) & HbA1c"
+                              />
+                            </label>
+                            <label className="cs-field">
+                              <span>Category</span>
+                              <select
+                                value={labCategory}
+                                onChange={(e) =>
+                                  setLabCategory(
+                                    e.target.value as
+                                      | "lab"
+                                      | "imaging"
+                                      | "dental_xray"
+                                      | "discharge_summary"
+                                      | "other",
+                                  )
+                                }
+                              >
+                                <option value="lab">Lab Test</option>
+                                <option value="imaging">Imaging / Scan</option>
+                                <option value="dental_xray">Dental X-Ray</option>
+                                <option value="other">Other Diagnostic</option>
+                              </select>
+                            </label>
+                            <label className="cs-field">
+                              <span>Priority</span>
+                              <select
+                                value={labPriority}
+                                onChange={(e) =>
+                                  setLabPriority(e.target.value as "routine" | "urgent")
+                                }
+                              >
+                                <option value="routine">Routine</option>
+                                <option value="urgent">Urgent</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label className="cs-field">
+                            <span>Specimen / Preparation Instructions (optional)</span>
+                            <input
+                              type="text"
+                              maxLength={1000}
+                              value={labInstructions}
+                              onChange={(e) => setLabInstructions(e.target.value)}
+                              placeholder="e.g., Fasting 8-10 hours EDTA + Fluoride tubes"
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="cs-btn cs-btn-secondary"
+                            disabled={createLabOrderMutation.isPending}
+                          >
+                            {createLabOrderMutation.isPending
+                              ? "Submitting Order..."
+                              : "Send Test Order to Clinic Lab"}
+                          </button>
+                        </form>
+
+                        {labOrdersQuery.data && labOrdersQuery.data.items.length > 0 && (
+                          <div style={{ marginBottom: "1.25rem" }}>
+                            <h4>Clinic Lab Orders ({labOrdersQuery.data.items.length})</h4>
+                            <div className="cs-record-list">
+                              {labOrdersQuery.data.items.map((lo) => (
+                                <article key={lo.id} className="cs-record-item">
+                                  <div className="cs-record-header">
+                                    <div>
+                                      <span className="cs-badge">{lo.status.replace("_", " ").toUpperCase()}</span>{" "}
+                                      <span className="cs-contour-pill">{lo.priority.toUpperCase()}</span>
+                                      <h4 style={{ margin: "0.3rem 0 0.1rem" }}>{lo.test_name}</h4>
+                                      <div className="cs-muted" style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                                        Ordered {new Date(lo.created_at).toLocaleString()}
+                                        {lo.technician_notes ? ` · Tech: ${lo.technician_notes}` : ""}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </article>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         <form
                           className="cs-form"
                           onSubmit={(e) => {

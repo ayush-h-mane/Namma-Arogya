@@ -22,6 +22,7 @@ import {
   DoctorSessionConflictError,
   type DoctorRepository,
 } from "./doctorRepository.js";
+import { LabPortalError, type LabRepository } from "./labRepository.js";
 import {
   PatientAccessGrantRequiredError,
   PatientLookupNotFoundError,
@@ -51,14 +52,17 @@ import {
   AssignNurseTaskSchema,
   BookPatientAppointmentSchema,
   CancelPatientAppointmentSchema,
+  ConfirmLabReportUploadSchema,
   CreateAddendumSchema,
   CreateAppointmentSchema,
   CreateEncounterSchema,
   CreateFacilitySchema,
   CreateHistoryEntrySchema,
+  CreateLabOrderSchema,
   CreatePrescriptionSchema,
   DoctorPatientLookupSchema,
   ForgotPasswordSchema,
+  InitiateLabReportUploadSchema,
   InitiateReportUploadSchema,
   LoginSchema,
   MfaChallengeSchema,
@@ -79,6 +83,7 @@ import {
   StartDoctorClinicSessionSchema,
   UpdateDoctorAppointmentStatusSchema,
   UpdateDraftEncounterSchema,
+  UpdateLabOrderStatusSchema,
   UpdateNurseTaskStatusSchema,
   UpdateOwnerMemberStatusSchema,
   UpdatePatientProfileSchema,
@@ -113,6 +118,12 @@ const DOCTOR_NURSE_TASKS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/nurse-tasks$/;
 const DOCTOR_NURSE_OBS_RE =
   /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/nurse-observations$/;
+const DOCTOR_LAB_ORDERS_RE =
+  /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/([^/]+)\/lab-orders$/;
+const LAB_ORDER_STATUS_RE = /^\/api\/v1\/lab\/orders\/([^/]+)$/;
+const LAB_ORDER_UPLOAD_INIT_RE = /^\/api\/v1\/lab\/orders\/([^/]+)\/report\/upload-url$/;
+const LAB_ORDER_UPLOAD_CONFIRM_RE =
+  /^\/api\/v1\/lab\/orders\/([^/]+)\/report\/([^/]+)\/confirm$/;
 const NURSE_TASK_PATCH_RE = /^\/api\/v1\/nurse\/tasks\/([^/]+)$/;
 const PHARMACY_DISPENSE_RE = /^\/api\/v1\/pharmacy\/prescriptions\/([^/]+)\/dispense$/;
 const RECEPTION_APPT_CHECKIN_RE =
@@ -143,6 +154,7 @@ export interface ApiAppDependencies {
   readonly nurseRepo?: NurseRepository;
   readonly pharmacyRepo?: PharmacyRepository;
   readonly receptionRepo?: ReceptionRepository;
+  readonly labRepo?: LabRepository;
   readonly mfaRepo?: MfaRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly rateLimiter: FixedWindowRateLimiter;
@@ -571,6 +583,11 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isActiveReceptionist =
           receptionCtx.profile?.verification_status === "verified" &&
           receptionCtx.clinics.length > 0;
+        const labCtx = deps.labRepo
+          ? await deps.labRepo.getLabTechContext(result.user.id)
+          : { profile: null, clinics: [] };
+        const isActiveLabTech =
+          labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0;
         const requestedPortal = parsed.data.portal_role;
         const actualPortalLabel = isVerifiedDoctor
           ? "doctor"
@@ -582,7 +599,34 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                 ? "pharmacist"
                 : isActiveReceptionist
                   ? "receptionist"
-                  : "patient";
+                  : isActiveLabTech
+                    ? "lab_technician"
+                    : "patient";
+
+        if (requestedPortal === "lab_technician" && !isActiveLabTech) {
+          const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
+          const clearCookies = await deps.auth.signOutSession(issuedCookiePair);
+          res.setHeader("Set-Cookie", clearCookies);
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              event: "auth_portal_role_mismatch",
+              request_id: requestId,
+              requested_portal: "lab_technician",
+              actual_portal: actualPortalLabel,
+            }),
+          );
+          sendProblem(res, {
+            status: 403,
+            code: "PORTAL_ROLE_MISMATCH",
+            title: "Lab portal access denied",
+            detail:
+              "This account does not have an active lab technician assignment. Select your assigned portal to sign in.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
 
         if (requestedPortal === "receptionist" && !isActiveReceptionist) {
           const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -715,7 +759,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             isActiveOwner ||
             isActiveNurse ||
             isActivePharmacist ||
-            isActiveReceptionist
+            isActiveReceptionist ||
+            isActiveLabTech
               ? null
               : await deps.repo.getPatientProfile({
                   userId: result.user.id,
@@ -729,6 +774,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
             isActiveNurse ||
             isActivePharmacist ||
             isActiveReceptionist ||
+            isActiveLabTech ||
             !patientProfile
           ) {
             const issuedCookiePair = result.setCookieHeader.split(";")[0] ?? "";
@@ -750,7 +796,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                         ? "pharmacist"
                         : isActiveReceptionist
                           ? "receptionist"
-                          : "unregistered",
+                          : isActiveLabTech
+                            ? "lab_technician"
+                            : "unregistered",
               }),
             );
             sendProblem(res, {
@@ -767,7 +815,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                       ? "Pharmacist accounts cannot sign in through the Patient Portal. Please select Pharmacist / Chemist instead."
                       : isActiveReceptionist
                         ? "Receptionist accounts cannot sign in through the Patient Portal. Please select Receptionist / Front Desk instead."
-                        : "No Patient Portal profile exists for this account. Register as a patient to continue.",
+                        : isActiveLabTech
+                          ? "Lab technician accounts cannot sign in through the Patient Portal. Please select Lab / Diagnostic Technician instead."
+                          : "No Patient Portal profile exists for this account. Register as a patient to continue.",
               instance: pathname,
               requestId,
             });
@@ -1013,6 +1063,11 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isActiveReceptionist =
           receptionCtx.profile?.verification_status === "verified" &&
           receptionCtx.clinics.length > 0;
+        const labCtx = deps.labRepo
+          ? await deps.labRepo.getLabTechContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveLabTech =
+          labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1381,6 +1436,11 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const isActiveReceptionist =
           receptionCtx.profile?.verification_status === "verified" &&
           receptionCtx.clinics.length > 0;
+        const labCtx = deps.labRepo
+          ? await deps.labRepo.getLabTechContext(user.id)
+          : { profile: null, clinics: [] };
+        const isActiveLabTech =
+          labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0;
         const mfaStatus = deps.mfaRepo
           ? await deps.mfaRepo.getStatus({
               userId: user.id,
@@ -1445,7 +1505,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
                     ? "pharmacist"
                     : isActiveReceptionist
                       ? "receptionist"
-                      : "patient",
+                      : isActiveLabTech
+                        ? "lab_technician"
+                        : "patient",
             doctor_profile: doctorCtx.profile,
             doctor_memberships: doctorCtx.memberships,
             doctor_active_session: doctorCtx.activeSession,
@@ -1689,6 +1751,89 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           taskType: parsed.data.task_type,
           priority: parsed.data.priority,
           instructions: parsed.data.instructions,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 201, created, requestId);
+        return;
+      }
+
+      // POST/GET /api/v1/clinics/:slug/doctor/patients/:patientId/lab-orders
+      const docLabOrdersMatch =
+        method === "POST" || method === "GET" ? pathname.match(DOCTOR_LAB_ORDERS_RE) : null;
+      if (docLabOrdersMatch?.[1] && docLabOrdersMatch[2]) {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in as a verified doctor to manage lab orders.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const clinicParam = decodeURIComponent(docLabOrdersMatch[1]);
+        const patientIdParam = decodeURIComponent(docLabOrdersMatch[2]);
+        const ws = await deps.doctorRepo.requireActiveClinicWorkspace({
+          userId: user.id,
+          clinicIdOrSlug: clinicParam,
+          requestId,
+          clientIp,
+        });
+        if (!UUID_RE.test(patientIdParam)) {
+          sendProblem(res, {
+            status: 404,
+            code: "PATIENT_NOT_FOUND",
+            title: "Patient not found",
+            detail: "Invalid patient identifier.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.labRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "LAB_PORTAL_UNAVAILABLE",
+            title: "Lab portal unavailable",
+            detail: "Lab orders repository is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (method === "GET") {
+          const items = await deps.labRepo.listPatientLabOrdersForDoctor({
+            clinicId: ws.activeSession.clinic_id,
+            patientId: patientIdParam,
+          });
+          sendJson(res, 200, { items }, requestId);
+          return;
+        }
+        const raw = await readJsonBody(req);
+        const parsed = CreateLabOrderSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const created = await deps.labRepo.createLabOrderFromDoctor({
+          doctorUserId: user.id,
+          clinicId: ws.activeSession.clinic_id,
+          patientId: patientIdParam,
+          encounterId: parsed.data.encounter_id,
+          testName: parsed.data.test_name,
+          orderCategory: parsed.data.order_category,
+          priority: parsed.data.priority,
+          specimenOrInstructions: parsed.data.specimen_or_instructions,
           requestId,
           clientIp,
         });
@@ -2529,6 +2674,9 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         const receptionCtx = deps.receptionRepo
           ? await deps.receptionRepo.getReceptionistContext(portalUser.id)
           : { profile: null, clinics: [] };
+        const labCtx = deps.labRepo
+          ? await deps.labRepo.getLabTechContext(portalUser.id)
+          : { profile: null, clinics: [] };
         if (
           doctorCtx.profile?.verification_status === "verified" ||
           ownerProfile?.status === "active" ||
@@ -2536,7 +2684,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           (pharmacistCtx.profile?.verification_status === "verified" &&
             pharmacistCtx.clinics.length > 0) ||
           (receptionCtx.profile?.verification_status === "verified" &&
-            receptionCtx.clinics.length > 0)
+            receptionCtx.clinics.length > 0) ||
+          (labCtx.profile?.verification_status === "verified" && labCtx.clinics.length > 0)
         ) {
           sendProblem(res, {
             status: 403,
@@ -3028,6 +3177,192 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
           code: "NOT_FOUND",
           title: "Not found",
           detail: "The requested Reception Portal endpoint does not exist.",
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+
+      // Strict Lab / Diagnostic Technician Portal Guard & Endpoints (/api/v1/lab/*)
+      if (pathname.startsWith("/api/v1/lab/")) {
+        const labUser = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!labUser) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to your Lab Portal to continue.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        if (!deps.labRepo) {
+          sendProblem(res, {
+            status: 503,
+            code: "LAB_PORTAL_UNAVAILABLE",
+            title: "Lab portal unavailable",
+            detail: "Lab portal service is not configured.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const labCtx = await deps.labRepo.getLabTechContext(labUser.id);
+        if (
+          !labCtx.profile ||
+          labCtx.profile.verification_status !== "verified" ||
+          labCtx.clinics.length === 0
+        ) {
+          sendProblem(res, {
+            status: 403,
+            code: "LAB_TECH_ACCOUNT_REQUIRED",
+            title: "Verified lab technician required",
+            detail:
+              "Only active lab technicians provisioned by a clinic or hospital owner can access the Lab Portal.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+
+        // GET /api/v1/lab/workspace
+        if (pathname === "/api/v1/lab/workspace" && method === "GET") {
+          const clinicIdParam = urlObj.searchParams.get("clinic_id") || undefined;
+          const ws = await deps.labRepo.getLabWorkspace(labUser.id, clinicIdParam);
+          sendJson(res, 200, ws, requestId);
+          return;
+        }
+
+        // POST /api/v1/lab/orders/:orderId/report/upload-url
+        const labInitMatch = method === "POST" ? pathname.match(LAB_ORDER_UPLOAD_INIT_RE) : null;
+        if (labInitMatch?.[1]) {
+          const orderId = decodeURIComponent(labInitMatch[1]);
+          if (!UUID_RE.test(orderId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "LAB_ORDER_NOT_FOUND",
+              title: "Lab order not found",
+              detail: "Invalid diagnostic order identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = InitiateLabReportUploadSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const init = await deps.labRepo.initiateOrderReportUpload({
+            labTechUserId: labUser.id,
+            orderId,
+            title: parsed.data.title,
+            filename: parsed.data.filename,
+            contentType: parsed.data.content_type,
+            sizeBytes: parsed.data.size_bytes,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 201, init, requestId);
+          return;
+        }
+
+        // POST /api/v1/lab/orders/:orderId/report/:reportId/confirm
+        const labConfirmMatch =
+          method === "POST" ? pathname.match(LAB_ORDER_UPLOAD_CONFIRM_RE) : null;
+        if (labConfirmMatch?.[1] && labConfirmMatch[2]) {
+          const orderId = decodeURIComponent(labConfirmMatch[1]);
+          const reportId = decodeURIComponent(labConfirmMatch[2]);
+          if (!UUID_RE.test(orderId) || !UUID_RE.test(reportId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "LAB_ORDER_NOT_FOUND",
+              title: "Not found",
+              detail: "Invalid order or report identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = ConfirmLabReportUploadSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const outcome = await deps.labRepo.confirmOrderReportUpload({
+            labTechUserId: labUser.id,
+            orderId,
+            reportId,
+            technicianNotes: parsed.data.technician_notes,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, outcome, requestId);
+          return;
+        }
+
+        // PATCH /api/v1/lab/orders/:orderId
+        const labPatchMatch = method === "PATCH" ? pathname.match(LAB_ORDER_STATUS_RE) : null;
+        if (labPatchMatch?.[1]) {
+          const orderId = decodeURIComponent(labPatchMatch[1]);
+          if (!UUID_RE.test(orderId)) {
+            sendProblem(res, {
+              status: 404,
+              code: "LAB_ORDER_NOT_FOUND",
+              title: "Lab order not found",
+              detail: "Invalid diagnostic order identifier.",
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const raw = await readJsonBody(req);
+          const parsed = UpdateLabOrderStatusSchema.safeParse(raw);
+          if (!parsed.success) {
+            sendProblem(res, {
+              status: 422,
+              code: "VALIDATION_ERROR",
+              title: "Validation failed",
+              detail: formatZodError(parsed.error),
+              instance: pathname,
+              requestId,
+            });
+            return;
+          }
+          const updated = await deps.labRepo.updateLabOrderStatusByTech({
+            labTechUserId: labUser.id,
+            orderId,
+            status: parsed.data.status,
+            technicianNotes: parsed.data.technician_notes,
+            requestId,
+            clientIp,
+          });
+          sendJson(res, 200, updated, requestId);
+          return;
+        }
+
+        sendProblem(res, {
+          status: 404,
+          code: "NOT_FOUND",
+          title: "Not found",
+          detail: "The requested Lab Portal endpoint does not exist.",
           instance: pathname,
           requestId,
         });
@@ -3814,6 +4149,17 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         return;
       }
       if (err instanceof ReceptionPortalError) {
+        sendProblem(res, {
+          status: err.statusCode,
+          code: err.code,
+          title: err.title,
+          detail: err.message,
+          instance: pathname,
+          requestId,
+        });
+        return;
+      }
+      if (err instanceof LabPortalError) {
         sendProblem(res, {
           status: err.statusCode,
           code: err.code,

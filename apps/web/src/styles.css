@@ -43,6 +43,10 @@
   --na-reception-hover: #2f3f57;
   --na-reception-soft: #eef1f6;
   --na-reception-border: #c7d0df;
+  --na-lab-accent: #2c5b63;
+  --na-lab-hover: #21464d;
+  --na-lab-soft: #ebf4f5;
+  --na-lab-border: #bed8dc;
   --na-success: #216347;
   --na-success-bg: #ecf6f1;
   --na-success-border: #bfdcca;
@@ -98,6 +102,13 @@
   --na-accent-hover: var(--na-reception-hover);
   --na-accent-soft: var(--na-reception-soft);
   --na-accent-border: var(--na-reception-border);
+}
+
+.cs-lab-theme {
+  --na-accent: var(--na-lab-accent);
+  --na-accent-hover: var(--na-lab-hover);
+  --na-accent-soft: var(--na-lab-soft);
+  --na-accent-border: var(--na-lab-border);
 }
 
 /* ---------- Clinical Motion Keyframes ---------- */
@@ -468,6 +479,12 @@ a {
   --card-border: var(--na-reception-border);
 }
 
+.cs-role-card-lab {
+  --card-accent: var(--na-lab-accent);
+  --card-soft: var(--na-lab-soft);
+  --card-border: var(--na-lab-border);
+}
+
 .cs-stagger-1 {
   animation-delay: 20ms;
 }
@@ -485,6 +502,9 @@ a {
 }
 .cs-stagger-6 {
   animation-delay: 245ms;
+}
+.cs-stagger-7 {
+  animation-delay: 290ms;
 }
 
 .cs-role-icon {

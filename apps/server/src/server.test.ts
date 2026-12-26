@@ -82,6 +82,17 @@ import {
   type ReceptionistProfileDTO,
 } from "./receptionRepository.js";
 import {
+  LabPortalError,
+  type LabClinicMembershipDTO,
+  type LabDiagnosticOrderDTO,
+  type LabOrderCategory,
+  type LabOrderReportConfirmOutcomeDTO,
+  type LabOrderReportUploadInitDTO,
+  type LabRepository,
+  type LabTechProfileDTO,
+  type LabWorkspaceDTO,
+} from "./labRepository.js";
+import {
   MfaError,
   type MfaEnrollOutcomeDTO,
   type MfaRepository,
@@ -2655,6 +2666,295 @@ class InMemoryReceptionRepository implements ReceptionRepository {
   }
 }
 
+class InMemoryLabRepository implements LabRepository {
+  orders: LabDiagnosticOrderDTO[] = [];
+
+  constructor(
+    private readonly patientRepo: InMemoryPatientRepository,
+    private readonly doctorRepo: InMemoryDoctorRepository,
+    private readonly clinicalRepo: InMemoryClinicalRepository,
+    private readonly longitudinalRepo: InMemoryLongitudinalRepository,
+    private readonly ownerRepo: InMemoryOwnerRepository,
+    private readonly reportRepo: InMemoryReportRepository,
+  ) {}
+
+  async getLabTechContext(userId: string): Promise<{
+    profile: LabTechProfileDTO | null;
+    clinics: LabClinicMembershipDTO[];
+  }> {
+    const memberships = this.ownerRepo.roster.filter(
+      (r) => r.user_id === userId && r.role_code === "lab_technician" && r.status === "active",
+    );
+    if (memberships.length === 0) return { profile: null, clinics: [] };
+    const first = memberships[0]!;
+    return {
+      profile: {
+        user_id: userId,
+        full_name: first.full_name,
+        staff_role: "lab_technician",
+        license_number: first.registration_or_license,
+        verification_status: "verified",
+      },
+      clinics: memberships.map((m) => {
+        const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === m.clinic_id);
+        return {
+          membership_id: m.membership_id,
+          clinic_id: m.clinic_id,
+          clinic_name: fac?.name ?? "Clinic",
+          clinic_slug: fac?.slug ?? "clinic",
+          city: fac?.city ?? "Bengaluru",
+        };
+      }),
+    };
+  }
+
+  async getLabWorkspace(userId: string, clinicId?: string): Promise<LabWorkspaceDTO> {
+    const ctx = await this.getLabTechContext(userId);
+    if (!ctx.profile || ctx.clinics.length === 0) {
+      throw new LabPortalError(403, "LAB_TECH_ACCOUNT_REQUIRED", "Denied", "Lab tech required.");
+    }
+    const allowed = new Set(ctx.clinics.map((c) => c.clinic_id));
+    if (clinicId && !allowed.has(clinicId)) {
+      throw new LabPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    const scoped = clinicId ? new Set([clinicId]) : allowed;
+    return {
+      technician: ctx.profile,
+      clinics: ctx.clinics,
+      orders: this.orders.filter((o) => scoped.has(o.clinic_id)),
+    };
+  }
+
+  async createLabOrderFromDoctor(params: {
+    doctorUserId: string;
+    clinicId: string;
+    patientId: string;
+    encounterId: string;
+    testName: string;
+    orderCategory: LabOrderCategory;
+    priority: "routine" | "urgent";
+    specimenOrInstructions: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<LabDiagnosticOrderDTO> {
+    const hasGrant = this.longitudinalRepo.grants.some(
+      (g) =>
+        g.doctor_user_id === params.doctorUserId &&
+        g.clinic_id === params.clinicId &&
+        g.patient_id === params.patientId &&
+        !g.revoked_at &&
+        new Date(g.expires_at).getTime() > Date.now(),
+    );
+    if (!hasGrant) throw new PatientAccessGrantRequiredError();
+    const enc = this.clinicalRepo.encounters.find(
+      (e) =>
+        e.id === params.encounterId &&
+        e.patient_id === params.patientId &&
+        e.authoring_clinic_id === params.clinicId,
+    );
+    if (!enc) throw new LabPortalError(404, "ENCOUNTER_NOT_FOUND", "Not found", "No encounter.");
+    const patient = Array.from(this.patientRepo.byUserId.values()).find(
+      (p) => p.patient_id === params.patientId,
+    )!;
+    const doc = this.doctorRepo.profiles.get(params.doctorUserId);
+    const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === params.clinicId);
+    const now = new Date().toISOString();
+    const order: LabDiagnosticOrderDTO = {
+      id: randomUUID(),
+      clinic_id: params.clinicId,
+      clinic_name: fac?.name ?? "Clinic",
+      patient_id: patient.patient_id,
+      patient_name: patient.full_name,
+      patient_namma_arogya_id: patient.namma_arogya_id,
+      encounter_id: enc.id,
+      ordered_by_doctor_user_id: params.doctorUserId,
+      ordered_by_doctor_name: doc?.full_name ?? "Doctor",
+      test_name: params.testName,
+      order_category: params.orderCategory,
+      priority: params.priority,
+      specimen_or_instructions: params.specimenOrInstructions,
+      status: "ordered",
+      report_id: null,
+      processed_by_user_id: null,
+      processed_by_name: null,
+      technician_notes: "",
+      sample_collected_at: null,
+      completed_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.orders.unshift(order);
+    return order;
+  }
+
+  async listPatientLabOrdersForDoctor(params: {
+    clinicId: string;
+    patientId: string;
+  }): Promise<LabDiagnosticOrderDTO[]> {
+    return this.orders.filter(
+      (o) => o.clinic_id === params.clinicId && o.patient_id === params.patientId,
+    );
+  }
+
+  async updateLabOrderStatusByTech(params: {
+    labTechUserId: string;
+    orderId: string;
+    status: "sample_collected" | "cancelled";
+    technicianNotes: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<LabDiagnosticOrderDTO> {
+    const ctx = await this.getLabTechContext(params.labTechUserId);
+    const idx = this.orders.findIndex((o) => o.id === params.orderId);
+    if (idx < 0) throw new LabPortalError(404, "LAB_ORDER_NOT_FOUND", "Not found", "Missing.");
+    const cur = this.orders[idx]!;
+    if (!ctx.clinics.some((c) => c.clinic_id === cur.clinic_id)) {
+      throw new LabPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    if (cur.status === "completed" || cur.status === "cancelled") {
+      throw new LabPortalError(409, "LAB_ORDER_ALREADY_FINAL", "Final", "Already final.");
+    }
+    const now = new Date().toISOString();
+    const updated: LabDiagnosticOrderDTO = {
+      ...cur,
+      status: params.status,
+      processed_by_user_id: params.labTechUserId,
+      processed_by_name: ctx.profile!.full_name,
+      technician_notes: params.technicianNotes,
+      sample_collected_at:
+        params.status === "sample_collected" ? (cur.sample_collected_at ?? now) : cur.sample_collected_at,
+      updated_at: now,
+    };
+    this.orders[idx] = updated;
+    return updated;
+  }
+
+  async initiateOrderReportUpload(params: {
+    labTechUserId: string;
+    orderId: string;
+    title: string;
+    filename: string;
+    contentType: AllowedReportMime;
+    sizeBytes: number;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<LabOrderReportUploadInitDTO> {
+    const ctx = await this.getLabTechContext(params.labTechUserId);
+    const order = this.orders.find((o) => o.id === params.orderId);
+    if (!order) throw new LabPortalError(404, "LAB_ORDER_NOT_FOUND", "Not found", "Missing.");
+    if (!ctx.clinics.some((c) => c.clinic_id === order.clinic_id)) {
+      throw new LabPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    if (order.status !== "ordered" && order.status !== "sample_collected") {
+      throw new LabPortalError(409, "LAB_ORDER_NOT_UPLOADABLE", "Not uploadable", "Cannot upload.");
+    }
+    const reportId = randomUUID();
+    const storageKey = `reports/${order.clinic_id}/${order.patient_id}/${reportId}.${MIME_TO_EXT[params.contentType]}`;
+    const fac = this.ownerRepo.facilities.find((f) => f.clinic_id === order.clinic_id);
+    const row = {
+      id: reportId,
+      encounter_id: order.encounter_id,
+      patient_id: order.patient_id,
+      authoring_clinic_id: order.clinic_id,
+      authoring_clinic_name: order.clinic_name,
+      authoring_clinic_city: fac?.city ?? "Bengaluru",
+      authoring_doctor_user_id: order.ordered_by_doctor_user_id,
+      authoring_doctor_name: order.ordered_by_doctor_name,
+      title: params.title,
+      report_category: order.order_category,
+      original_filename: sanitizeReportFilename(params.filename),
+      declared_mime: params.contentType,
+      verified_mime: null,
+      size_bytes: params.sizeBytes,
+      sha256_hex: null,
+      upload_status: "pending" as const,
+      magic_bytes_verified: false,
+      verified_at: null,
+      retracted_at: null,
+      retraction_reason: null,
+      created_at: new Date().toISOString(),
+      retractable_by_current_doctor: false,
+      storage_key: storageKey,
+    };
+    this.reportRepo.reports.unshift(row);
+    return {
+      order_id: order.id,
+      report_id: reportId,
+      upload_url: `https://s3.ap-south-1.amazonaws.com/mock-bucket/${storageKey}?X-Amz-Expires=120`,
+      upload_method: "PUT",
+      required_content_type: params.contentType,
+      expires_in_seconds: 120,
+    };
+  }
+
+  async confirmOrderReportUpload(params: {
+    labTechUserId: string;
+    orderId: string;
+    reportId: string;
+    technicianNotes: string;
+    requestId: string;
+    clientIp: string | null;
+  }): Promise<LabOrderReportConfirmOutcomeDTO> {
+    const ctx = await this.getLabTechContext(params.labTechUserId);
+    const ordIdx = this.orders.findIndex((o) => o.id === params.orderId);
+    if (ordIdx < 0) throw new LabPortalError(404, "LAB_ORDER_NOT_FOUND", "Not found", "Missing.");
+    const order = this.orders[ordIdx]!;
+    if (!ctx.clinics.some((c) => c.clinic_id === order.clinic_id)) {
+      throw new LabPortalError(403, "CLINIC_ACCESS_DENIED", "Denied", "Wrong clinic.");
+    }
+    const repIdx = this.reportRepo.reports.findIndex(
+      (r) => r.id === params.reportId && r.encounter_id === order.encounter_id,
+    );
+    const rep = this.reportRepo.reports[repIdx];
+    if (!rep) throw new LabPortalError(404, "REPORT_NOT_FOUND", "Not found", "Missing report.");
+    const bytes = this.reportRepo.objects.get(rep.storage_key);
+    if (!bytes) {
+      throw new LabPortalError(400, "REPORT_OBJECT_NOT_UPLOADED", "Not uploaded", "Upload first.");
+    }
+    const magic = inspectReportMagicBytes(bytes, rep.declared_mime);
+    if (!magic.valid || !magic.detectedMime) {
+      this.reportRepo.objects.delete(rep.storage_key);
+      this.reportRepo.reports[repIdx] = { ...rep, upload_status: "rejected" };
+      this.reportRepo.securityEvents.push({
+        eventType: "malicious_file_upload_blocked",
+        reportId: rep.id,
+      });
+      throw new LabPortalError(
+        422,
+        "INVALID_FILE_SIGNATURE",
+        "Invalid or disguised file rejected",
+        magic.rejectionReason ?? "Invalid magic bytes.",
+      );
+    }
+    const now = new Date().toISOString();
+    const updatedRep = {
+      ...rep,
+      verified_mime: magic.detectedMime,
+      size_bytes: bytes.length,
+      sha256_hex: "0".repeat(64),
+      upload_status: "verified" as const,
+      magic_bytes_verified: true,
+      verified_at: now,
+      retractable_by_current_doctor: false,
+    };
+    this.reportRepo.reports[repIdx] = updatedRep;
+    const updatedOrder: LabDiagnosticOrderDTO = {
+      ...order,
+      status: "completed",
+      report_id: rep.id,
+      processed_by_user_id: params.labTechUserId,
+      processed_by_name: ctx.profile!.full_name,
+      technician_notes: params.technicianNotes,
+      sample_collected_at: order.sample_collected_at ?? now,
+      completed_at: now,
+      updated_at: now,
+    };
+    this.orders[ordIdx] = updatedOrder;
+    const { storage_key: _k, ...repDto } = updatedRep;
+    return { order: updatedOrder, report: repDto };
+  }
+}
+
 async function startTestServer(options?: {
   requireEmailVerification?: boolean;
   enforceDoctorMfa?: boolean;
@@ -2671,6 +2971,14 @@ async function startTestServer(options?: {
   const nurseRepo = new InMemoryNurseRepository(repo, doctorRepo, ownerRepo);
   const pharmacyRepo = new InMemoryPharmacyRepository(repo, clinicalRepo, ownerRepo);
   const receptionRepo = new InMemoryReceptionRepository(repo, doctorRepo, ownerRepo, bookingRepo);
+  const labRepo = new InMemoryLabRepository(
+    repo,
+    doctorRepo,
+    clinicalRepo,
+    longitudinalRepo,
+    ownerRepo,
+    reportRepo,
+  );
   const mfaRepo = new InMemoryMfaRepository();
   const rateLimiter = new FixedWindowRateLimiter();
   const handler = createApiRequestHandler({
@@ -2685,6 +2993,7 @@ async function startTestServer(options?: {
     nurseRepo,
     pharmacyRepo,
     receptionRepo,
+    labRepo,
     mfaRepo,
     enforceDoctorMfa: options?.enforceDoctorMfa ?? false,
     rateLimiter,
@@ -2710,6 +3019,7 @@ async function startTestServer(options?: {
     nurseRepo,
     pharmacyRepo,
     receptionRepo,
+    labRepo,
     mfaRepo,
   };
 }
@@ -5146,6 +5456,295 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
       body: JSON.stringify({
         email: "rec.neha@nammaarogya.example.com",
         password: "ReceptionStrongPassword!2026",
+        portal_role: "patient",
+      }),
+    });
+    expect(crossLogin.status).toBe(403);
+  });
+
+  it("supports Track C Module 5: Lab Portal diagnostic orders, sample collection, magic-byte S3 verification, cross-clinic block & strict 7-way isolation", async () => {
+    const { baseUrl, reportRepo } = await startTestServer();
+
+    // 1. Register Patient, Clinic A Owner + Doctor + Lab Tech, and Clinic B Owner + Lab Tech
+    const patReg = await fetch(`${baseUrl}/api/v1/auth/patient/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Lab Test Patient",
+        email: "lab.pat@nammaarogya.example.com",
+        contact_number: "+919845099991",
+        permanent_address: "55 Koramangala 4th Block, Bengaluru",
+        password: "SyntheticPassword!2026",
+        preferred_locale: "en",
+        dpdp_consent_accepted: true,
+      }),
+    });
+    const patCookie = (patReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const patProfile = ((await patReg.json()) as { patient: PatientProfileDTO }).patient;
+
+    const ownerAReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Clinic A Lab Owner",
+        email: "ownerA.lab@nammaarogya.example.com",
+        contact_phone: "+919845099992",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "Koramangala Diagnostics Clinic",
+        facility_type: "clinic",
+        license_number: "KPME-BLR-2026-9906",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "80 Feet Rd, Koramangala",
+        facility_phone: "+918025531234",
+      }),
+    });
+    const ownerACookie = (ownerAReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const clinicA = ((await ownerAReg.json()) as { facility: OwnedFacilityDTO }).facility;
+
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/doctors`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerACookie },
+      body: JSON.stringify({
+        full_name: "Dr. Sneha Rao",
+        email: "dr.sneha@nammaarogya.example.com",
+        initial_password: "DoctorStrongPassword!2026",
+        registration_number: "KMC-2026-9906",
+        discipline: "medical",
+        specialty: "Internal Medicine",
+      }),
+    });
+
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicA.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerACookie },
+      body: JSON.stringify({
+        full_name: "Kiran Lab Tech",
+        email: "lab.kiran@nammaarogya.example.com",
+        initial_password: "LabStrongPassword!2026",
+        staff_role: "lab_technician",
+        license_number: "MLT-KA-2026-101",
+      }),
+    });
+
+    const ownerBReg = await fetch(`${baseUrl}/api/v1/auth/owner/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        owner_full_name: "Clinic B Lab Owner",
+        email: "ownerB.lab@nammaarogya.example.com",
+        contact_phone: "+919845099993",
+        password: "OwnerStrongPassword!2026",
+        facility_name: "HSR Other Lab",
+        facility_type: "diagnostic_center",
+        license_number: "KPME-BLR-2026-9907",
+        city: "Bengaluru",
+        state: "Karnataka",
+        address_line: "27th Main, HSR",
+        facility_phone: "+918025591234",
+      }),
+    });
+    const ownerBCookie = (ownerBReg.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const clinicB = ((await ownerBReg.json()) as { facility: OwnedFacilityDTO }).facility;
+    await fetch(`${baseUrl}/api/v1/owner/facilities/${clinicB.clinic_id}/staff`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerBCookie },
+      body: JSON.stringify({
+        full_name: "Other Clinic Tech",
+        email: "lab.other@nammaarogya.example.com",
+        initial_password: "LabStrongPassword!2026",
+        staff_role: "lab_technician",
+        license_number: "MLT-KA-2026-202",
+      }),
+    });
+
+    // 2. Doctor logs in, creates finalized encounter, and orders urgent CBC panel
+    const docLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "dr.sneha@nammaarogya.example.com",
+        password: "DoctorStrongPassword!2026",
+        portal_role: "doctor",
+      }),
+    });
+    const docCookie = (docLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    await fetch(`${baseUrl}/api/v1/auth/doctor/clinic-session/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ clinic_id: clinicA.clinic_id }),
+    });
+    await fetch(`${baseUrl}/api/v1/clinics/${clinicA.slug}/doctor/patients/lookup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: docCookie },
+      body: JSON.stringify({ namma_arogya_id: patProfile.namma_arogya_id }),
+    });
+    const encResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${clinicA.slug}/doctor/patients/${patProfile.patient_id}/encounters`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          discipline: "medical",
+          chief_complaint: "Persistent fatigue",
+          examination_analysis: "Order CBC & Ferritin",
+          private_clinical_notes: "SECRET_DOCTOR_LAB_NOTE",
+          finalize_immediately: true,
+        }),
+      },
+    );
+    const enc = (await encResp.json()) as EncounterDTO;
+
+    const orderResp = await fetch(
+      `${baseUrl}/api/v1/clinics/${clinicA.slug}/doctor/patients/${patProfile.patient_id}/lab-orders`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: docCookie },
+        body: JSON.stringify({
+          encounter_id: enc.id,
+          test_name: "Complete Blood Count (CBC)",
+          order_category: "lab",
+          priority: "urgent",
+          specimen_or_instructions: "EDTA whole blood",
+        }),
+      },
+    );
+    expect(orderResp.status).toBe(201);
+    const order = (await orderResp.json()) as LabDiagnosticOrderDTO;
+    expect(order.status).toBe("ordered");
+
+    // 3. Lab Tech logs in via lab_technician portal -> 200, sees Clinic A order ONLY (zero private doctor notes)
+    const labLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "lab.kiran@nammaarogya.example.com",
+        password: "LabStrongPassword!2026",
+        portal_role: "lab_technician",
+      }),
+    });
+    expect(labLogin.status).toBe(200);
+    const labCookie = (labLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const wsRaw = await (
+      await fetch(`${baseUrl}/api/v1/lab/workspace`, { headers: { cookie: labCookie } })
+    ).text();
+    expect(wsRaw).not.toContain("SECRET_DOCTOR_LAB_NOTE");
+    expect(wsRaw).not.toContain("55 Koramangala 4th Block");
+    expect(wsRaw).not.toContain("+919845099991");
+    const ws = JSON.parse(wsRaw) as LabWorkspaceDTO;
+    expect(ws.orders).toHaveLength(1);
+
+    // Clinic B lab tech cannot update Clinic A order -> 403 CLINIC_ACCESS_DENIED
+    const otherLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "lab.other@nammaarogya.example.com",
+        password: "LabStrongPassword!2026",
+        portal_role: "lab_technician",
+      }),
+    });
+    const otherCookie = (otherLogin.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(
+      (
+        await fetch(`${baseUrl}/api/v1/lab/orders/${order.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", cookie: otherCookie },
+          body: JSON.stringify({ status: "sample_collected", technician_notes: "" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // 4. Lab Tech marks sample_collected -> 200
+    const collectResp = await fetch(`${baseUrl}/api/v1/lab/orders/${order.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: labCookie },
+      body: JSON.stringify({
+        status: "sample_collected",
+        technician_notes: "EDTA tube collected cleanly",
+      }),
+    });
+    expect(collectResp.status).toBe(200);
+    expect(((await collectResp.json()) as LabDiagnosticOrderDTO).status).toBe("sample_collected");
+
+    // 5. Spoofed SVG disguised as PDF rejected with 422 INVALID_FILE_SIGNATURE & deleted
+    const spoofInit = (await (
+      await fetch(`${baseUrl}/api/v1/lab/orders/${order.id}/report/upload-url`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: labCookie },
+        body: JSON.stringify({
+          title: "Spoofed CBC",
+          filename: "cbc.pdf",
+          content_type: "application/pdf",
+          size_bytes: 32,
+        }),
+      })
+    ).json()) as LabOrderReportUploadInitDTO;
+    const spoofRepRow = reportRepo.reports.find((r) => r.id === spoofInit.report_id)!;
+    reportRepo.objects.set(spoofRepRow.storage_key, Buffer.from("<svg onload=alert(1)/>"));
+
+    const spoofConfirm = await fetch(
+      `${baseUrl}/api/v1/lab/orders/${order.id}/report/${spoofInit.report_id}/confirm`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: labCookie },
+        body: JSON.stringify({ technician_notes: "Attempted spoof" }),
+      },
+    );
+    expect(spoofConfirm.status).toBe(422);
+    expect(reportRepo.objects.has(spoofRepRow.storage_key)).toBe(false);
+
+    // 6. Valid %PDF-1.4 report verifies cleanly, completes order, and appears on Patient Portal!
+    const validInit = (await (
+      await fetch(`${baseUrl}/api/v1/lab/orders/${order.id}/report/upload-url`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: labCookie },
+        body: JSON.stringify({
+          title: "CBC & Ferritin Lab Report",
+          filename: "cbc-report.pdf",
+          content_type: "application/pdf",
+          size_bytes: 24,
+        }),
+      })
+    ).json()) as LabOrderReportUploadInitDTO;
+    const validRepRow = reportRepo.reports.find((r) => r.id === validInit.report_id)!;
+    reportRepo.objects.set(validRepRow.storage_key, Buffer.from("%PDF-1.4\n%ValidLabPDF\n"));
+
+    const validConfirm = await fetch(
+      `${baseUrl}/api/v1/lab/orders/${order.id}/report/${validInit.report_id}/confirm`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: labCookie },
+        body: JSON.stringify({ technician_notes: "Verified CBC values uploaded" }),
+      },
+    );
+    expect(validConfirm.status).toBe(200);
+    const outcome = (await validConfirm.json()) as LabOrderReportConfirmOutcomeDTO;
+    expect(outcome.order.status).toBe("completed");
+    expect(outcome.order.report_id).toBe(validInit.report_id);
+    expect(outcome.report.magic_bytes_verified).toBe(true);
+
+    const patRecords = (await (
+      await fetch(`${baseUrl}/api/v1/portal/records`, { headers: { cookie: patCookie } })
+    ).json()) as { reports?: Array<{ id: string; title: string }> };
+    expect(patRecords.reports?.some((r) => r.id === validInit.report_id)).toBe(true);
+
+    // 7. Strict 7-way portal isolation & cross-portal login denial
+    expect((await fetch(`${baseUrl}/api/v1/portal/profile`, { headers: { cookie: labCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/owner/facilities`, { headers: { cookie: labCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/nurse/workspace`, { headers: { cookie: labCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/pharmacy/workspace`, { headers: { cookie: labCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/reception/workspace`, { headers: { cookie: labCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/clinics/${clinicA.slug}/doctor/workspace`, { headers: { cookie: labCookie } })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/v1/lab/workspace`, { headers: { cookie: patCookie } })).status).toBe(403);
+
+    const crossLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "lab.kiran@nammaarogya.example.com",
+        password: "LabStrongPassword!2026",
         portal_role: "patient",
       }),
     });
