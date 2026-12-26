@@ -57,7 +57,10 @@ export type PortalRole =
   | "nurse"
   | "pharmacist"
   | "receptionist"
-  | "lab_technician";
+  | "lab_technician"
+  | "manager"
+  | "platform_admin"
+  | "insurer";
 
 export interface AuthTokenResponse {
   session_active?: boolean;
@@ -502,6 +505,8 @@ export interface PatientConsentSummary {
   accepted_at: string;
 }
 
+export type BloodGroup = "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-";
+
 export interface PatientProfileResponse {
   patient_id: string;
   user_id: string;
@@ -511,6 +516,10 @@ export interface PatientProfileResponse {
   contact_number: string;
   permanent_address: string;
   preferred_locale: "en" | "kn";
+  blood_group?: BloodGroup | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  known_allergies_summary?: string | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -548,6 +557,10 @@ export interface UpdatePatientProfilePayload {
   contact_number?: string;
   permanent_address?: string;
   preferred_locale?: "en" | "kn";
+  blood_group?: BloodGroup | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  known_allergies_summary?: string | null;
 }
 
 let onSecurityTrigger: ((event: SecurityEventType) => void) | null = null;

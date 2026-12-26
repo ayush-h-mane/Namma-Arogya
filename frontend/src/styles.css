@@ -47,6 +47,18 @@
   --na-lab-hover: #21464d;
   --na-lab-soft: #ebf4f5;
   --na-lab-border: #bed8dc;
+  --na-manager-accent: #3f4b63;
+  --na-manager-hover: #303a4e;
+  --na-manager-soft: #eef1f7;
+  --na-manager-border: #c8d0e0;
+  --na-platform-accent: #364e4d;
+  --na-platform-hover: #283b3a;
+  --na-platform-soft: #edf3f3;
+  --na-platform-border: #c3d4d3;
+  --na-insurance-accent: #6b434b;
+  --na-insurance-hover: #533239;
+  --na-insurance-soft: #f7eff1;
+  --na-insurance-border: #dec7cc;
   --na-success: #216347;
   --na-success-bg: #ecf6f1;
   --na-success-border: #bfdcca;
@@ -109,6 +121,27 @@
   --na-accent-hover: var(--na-lab-hover);
   --na-accent-soft: var(--na-lab-soft);
   --na-accent-border: var(--na-lab-border);
+}
+
+.cs-manager-theme {
+  --na-accent: var(--na-manager-accent);
+  --na-accent-hover: var(--na-manager-hover);
+  --na-accent-soft: var(--na-manager-soft);
+  --na-accent-border: var(--na-manager-border);
+}
+
+.cs-platform-theme {
+  --na-accent: var(--na-platform-accent);
+  --na-accent-hover: var(--na-platform-hover);
+  --na-accent-soft: var(--na-platform-soft);
+  --na-accent-border: var(--na-platform-border);
+}
+
+.cs-insurance-theme {
+  --na-accent: var(--na-insurance-accent);
+  --na-accent-hover: var(--na-insurance-hover);
+  --na-accent-soft: var(--na-insurance-soft);
+  --na-accent-border: var(--na-insurance-border);
 }
 
 /* ---------- Clinical Motion Keyframes ---------- */
@@ -485,6 +518,24 @@ a {
   --card-border: var(--na-lab-border);
 }
 
+.cs-role-card-manager {
+  --card-accent: var(--na-manager-accent);
+  --card-soft: var(--na-manager-soft);
+  --card-border: var(--na-manager-border);
+}
+
+.cs-role-card-platform {
+  --card-accent: var(--na-platform-accent);
+  --card-soft: var(--na-platform-soft);
+  --card-border: var(--na-platform-border);
+}
+
+.cs-role-card-insurance {
+  --card-accent: var(--na-insurance-accent);
+  --card-soft: var(--na-insurance-soft);
+  --card-border: var(--na-insurance-border);
+}
+
 .cs-stagger-1 {
   animation-delay: 20ms;
 }
@@ -505,6 +556,15 @@ a {
 }
 .cs-stagger-7 {
   animation-delay: 290ms;
+}
+.cs-stagger-8 {
+  animation-delay: 335ms;
+}
+.cs-stagger-9 {
+  animation-delay: 380ms;
+}
+.cs-stagger-10 {
+  animation-delay: 425ms;
 }
 
 .cs-role-icon {
@@ -1625,6 +1685,74 @@ button.cs-kpi-card:hover {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 0.8rem;
+}
+
+.cs-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 0.75rem;
+}
+
+.cs-kpi-card {
+  background: var(--na-surface-soft);
+  border: 1px solid var(--na-border);
+  border-radius: var(--na-radius-sm);
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.cs-kpi-label {
+  font-size: 0.77rem;
+  color: var(--na-text-secondary);
+  font-weight: 600;
+}
+
+.cs-kpi-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--na-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.56rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid var(--na-border);
+  background: var(--na-surface);
+  color: var(--na-text-secondary);
+}
+
+.cs-status-pill-ok {
+  background: var(--na-success-bg);
+  border-color: var(--na-success-border);
+  color: var(--na-success);
+}
+
+.cs-status-pill-warn {
+  background: var(--na-warn-bg);
+  border-color: var(--na-warn-border);
+  color: var(--na-warn);
+}
+
+.cs-status-pill-danger {
+  background: var(--na-danger-bg);
+  border-color: var(--na-danger-border);
+  color: var(--na-danger);
+}
+
+.cs-inline-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.88rem;
+  color: var(--na-text);
+  cursor: pointer;
 }
 
 /* ---------- Calm Warm-Linen Skeleton Loader ---------- */

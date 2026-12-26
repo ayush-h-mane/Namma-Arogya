@@ -24,7 +24,7 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders all 7 role portal cards with balanced grouping, trust strip, and 1-click Kannada LanguageToggle", async () => {
+  it("renders all 10 role portal cards with balanced grouping, trust strip, and 1-click Kannada LanguageToggle", async () => {
     render(
       <MemoryRouter initialEntries={["/login"]}>
         <Routes>
@@ -40,6 +40,9 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     expect(screen.getByTestId("choose-pharmacy-portal")).toBeInTheDocument();
     expect(screen.getByTestId("choose-reception-portal")).toBeInTheDocument();
     expect(screen.getByTestId("choose-lab-portal")).toBeInTheDocument();
+    expect(screen.getByTestId("choose-manager-portal")).toBeInTheDocument();
+    expect(screen.getByTestId("choose-insurance-portal")).toBeInTheDocument();
+    expect(screen.getByTestId("choose-platform-portal")).toBeInTheDocument();
     expect(screen.getByLabelText("Privacy guarantees")).toBeInTheDocument();
 
     // Select Lab Portal and toggle language via 1-click segmented button
