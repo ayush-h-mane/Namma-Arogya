@@ -1,13 +1,21 @@
 {
   "app": {
     "name": "Namma Arogya",
-    "subtitle": "Patient & Doctor Health Records",
+    "subtitle": "Unified Digital Health Records",
     "phaseBadge": "Health Portal",
     "languageLabel": "Language"
   },
   "auth": {
     "choosePortalTitle": "Select how you want to continue",
-    "choosePortalSubtitle": "Patient and Doctor portals are kept strictly separate for privacy and clinical safety.",
+    "choosePortalSubtitle": "Each portal is strictly isolated by role to safeguard patient privacy and clinical attribution.",
+    "sectionPrimaryPortals": "Patients & Treating Doctors",
+    "sectionCareTeamPortals": "Facility & Care Team Portals",
+    "trustZeroAadhaar": "Zero Aadhaar required",
+    "trustAuditedAccess": "Every record lookup audited",
+    "trustZeroPhi": "Zero-PHI browser storage",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "signingIn": "Signing in...",
     "patientOptionTitle": "I am a Patient",
     "patientOptionDesc": "View your Patient ID, prescriptions, diagnostic reports, medical history, and appointments.",
     "patientOptionAction": "Continue to Patient Portal",
@@ -84,6 +92,8 @@
     "copiedId": "Copied",
     "printIdCard": "Print ID Card",
     "qrCaption": "Scan at clinic",
+    "enlargeQr": "Enlarge Patient ID QR code for clinic scanning",
+    "closeQr": "Close QR Card",
     "printSummary": "Print Summary",
     "printPrescription": "Print Prescription",
     "profileTitle": "Your Patient Profile",
@@ -154,6 +164,17 @@
     "upcomingEncounters": "Encounter, Findings/Analysis, Prescription & Addenda Authoring",
     "upcomingReports": "Diagnostic Report Vault (Magic-Byte Verified Private S3)",
     "upcomingAppointments": "Follow-Up Appointment Scheduling"
+  },
+  "owner": {
+    "badge": "Facility Owner Portal"
+  },
+  "nurse": {
+    "badge": "Nurse Portal"
+  },
+  "pharmacy": {
+    "badge": "Pharmacy Portal",
+    "readyToDispense": "Ready to dispense",
+    "dispensed": "Dispensed"
   },
   "workspace": {
     "foundationTitle": "Clinic Workspace Foundation",

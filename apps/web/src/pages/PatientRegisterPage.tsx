@@ -2,13 +2,17 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
+import { BrandMark } from "../components/BrandMark";
+import { LanguageToggle } from "../components/LanguageToggle";
+import { PasswordInput } from "../components/PasswordInput";
+import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
 import {
   ApiProblemError,
   patientApi,
   type PatientRegisterResponse,
 } from "../lib/apiClient";
 import { setAuthSessionState } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import type { SupportedLocale } from "../lib/i18n";
 
 export function PatientRegisterPage() {
   const { t, i18n } = useTranslation();
@@ -73,25 +77,21 @@ export function PatientRegisterPage() {
     <main className="cs-auth-layout">
       <section className="cs-card cs-register-card">
         <header className="cs-auth-header">
-          <div>
-            <span className="cs-badge">{t("register.badge")}</span>
-            <h1>{t("app.name")}</h1>
-            <p className="cs-muted">{t("register.subtitle")}</p>
+          <div className="cs-brand-lockup">
+            <BrandMark />
+            <div>
+              <span className="cs-badge">{t("register.badge")}</span>
+              <h1>{t("app.name")}</h1>
+              <p className="cs-muted" style={{ marginBottom: 0 }}>
+                {t("register.subtitle")}
+              </p>
+            </div>
           </div>
-          <label className="cs-lang-picker">
-            <span>{t("app.languageLabel")}</span>
-            <select
-              value={i18n.language}
-              onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-            >
-              <option value="en">English</option>
-              <option value="kn">ಕನ್ನಡ (Kannada)</option>
-            </select>
-          </label>
+          <LanguageToggle />
         </header>
 
         {pendingConfirmation ? (
-          <div className="cs-form">
+          <div className="cs-form cs-form-animate">
             <h2>{t("register.verificationTitle")}</h2>
             <p className="cs-alert cs-alert-info">{pendingConfirmation.message}</p>
             <div className="cs-patient-id-box">
@@ -111,9 +111,10 @@ export function PatientRegisterPage() {
           <form onSubmit={handleSubmit} className="cs-form" aria-label="Patient registration form">
             <h2>{t("register.title")}</h2>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="reg-full-name">
               <span>{t("register.fullName")}</span>
               <input
+                id="reg-full-name"
                 name="full_name"
                 type="text"
                 required
@@ -125,9 +126,10 @@ export function PatientRegisterPage() {
               />
             </label>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="reg-email">
               <span>{t("register.email")}</span>
               <input
+                id="reg-email"
                 name="email"
                 type="email"
                 required
@@ -137,9 +139,10 @@ export function PatientRegisterPage() {
               />
             </label>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="reg-contact">
               <span>{t("register.contactNumber")}</span>
               <input
+                id="reg-contact"
                 name="contact_number"
                 type="tel"
                 required
@@ -153,9 +156,10 @@ export function PatientRegisterPage() {
               <small className="cs-field-hint">{t("register.contactHint")}</small>
             </label>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="reg-address">
               <span>{t("register.permanentAddress")}</span>
               <textarea
+                id="reg-address"
                 name="permanent_address"
                 required
                 minLength={5}
@@ -166,22 +170,26 @@ export function PatientRegisterPage() {
               />
             </label>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="patient-reg-password">
               <span>{t("register.password")}</span>
-              <input
+              <PasswordInput
+                id="patient-reg-password"
                 name="password"
-                type="password"
                 required
                 minLength={12}
                 maxLength={256}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                showLabel={t("auth.showPassword")}
+                hideLabel={t("auth.hidePassword")}
               />
+              <PasswordStrengthHint value={password} />
             </label>
 
-            <label className="cs-checkbox-field">
+            <label className="cs-checkbox-field" htmlFor="reg-dpdp-consent">
               <input
+                id="reg-dpdp-consent"
                 name="dpdp_consent_accepted"
                 type="checkbox"
                 required
@@ -200,7 +208,14 @@ export function PatientRegisterPage() {
             )}
 
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
-              {submitting ? t("register.submitting") : t("register.submitButton")}
+              {submitting ? (
+                <>
+                  <span className="cs-spinner" aria-hidden="true" />
+                  {t("register.submitting")}
+                </>
+              ) : (
+                t("register.submitButton")
+              )}
             </button>
 
             <Link to="/login?portal=patient" className="cs-btn cs-btn-link cs-link-btn">

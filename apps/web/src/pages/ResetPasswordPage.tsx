@@ -2,6 +2,10 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { BrandMark } from "../components/BrandMark";
+import { LanguageToggle } from "../components/LanguageToggle";
+import { PasswordInput } from "../components/PasswordInput";
+import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
 import { ApiProblemError, authApi } from "../lib/apiClient";
 
 export function ResetPasswordPage() {
@@ -32,9 +36,21 @@ export function ResetPasswordPage() {
   return (
     <main className="cs-auth-layout">
       <section className="cs-card cs-auth-card">
-        <h1>{t("auth.resetTitle")}</h1>
+        <header className="cs-auth-header">
+          <div className="cs-brand-lockup">
+            <BrandMark />
+            <div>
+              <h1>{t("app.name")}</h1>
+              <p className="cs-muted" style={{ margin: 0, fontSize: "0.86rem" }}>
+                {t("auth.resetTitle")}
+              </p>
+            </div>
+          </div>
+          <LanguageToggle />
+        </header>
+
         {done ? (
-          <div className="cs-form">
+          <div className="cs-form cs-form-animate">
             <p className="cs-alert cs-alert-info">
               Password updated and all prior sessions were revoked.
             </p>
@@ -48,26 +64,44 @@ export function ResetPasswordPage() {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="cs-form">
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="reset-new-password">
               <span>{t("auth.newPassword")}</span>
-              <input
-                type="password"
+              <PasswordInput
+                id="reset-new-password"
+                name="new_password"
                 minLength={12}
                 required
+                autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
+                showLabel={t("auth.showPassword")}
+                hideLabel={t("auth.hidePassword")}
               />
+              <PasswordStrengthHint value={newPassword} />
             </label>
-            {error && <p className="cs-alert cs-alert-error" role="alert">{error}</p>}
+            {error && (
+              <p className="cs-alert cs-alert-error" role="alert">
+                {error}
+              </p>
+            )}
             <button
               type="submit"
               className="cs-btn cs-btn-primary"
               disabled={submitting || !tokenHash}
             >
-              {t("auth.confirmReset")}
+              {submitting ? (
+                <>
+                  <span className="cs-spinner" aria-hidden="true" />
+                  {t("auth.confirmReset")}
+                </>
+              ) : (
+                t("auth.confirmReset")
+              )}
             </button>
           </form>
         )}
+
+        <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
       </section>
     </main>
   );

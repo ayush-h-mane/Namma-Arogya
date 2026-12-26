@@ -2,19 +2,11 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { BrandMark } from "../components/BrandMark";
+import { LanguageToggle } from "../components/LanguageToggle";
+import { PasswordInput } from "../components/PasswordInput";
 import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
-import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
-
-function BrandMark() {
-  return (
-    <span className="cs-brand-mark" aria-hidden="true">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
 
 function PatientIcon() {
   return (
@@ -71,8 +63,17 @@ function PharmacyIcon() {
   );
 }
 
+function ShieldCheckIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" strokeLinejoin="round" />
+      <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function LoginPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -110,6 +111,14 @@ export function LoginPage() {
     setInfo(null);
     setPassword("");
     setSearchParams({}, { replace: true });
+  }
+
+  function getPortalBadgeLabel(portal: PortalRole): string {
+    if (portal === "patient") return t("portal.badge");
+    if (portal === "doctor") return t("doctor.badge");
+    if (portal === "nurse") return t("nurse.badge");
+    if (portal === "pharmacist") return t("pharmacy.badge");
+    return t("owner.badge");
   }
 
   async function handleLogin(e: FormEvent) {
@@ -237,16 +246,7 @@ export function LoginPage() {
               </p>
             </div>
           </div>
-          <label className="cs-lang-picker">
-            <span>{t("app.languageLabel")}</span>
-            <select
-              value={i18n.language}
-              onChange={(e) => void switchAppLocale(e.target.value as SupportedLocale)}
-            >
-              <option value="en">English</option>
-              <option value="kn">ಕನ್ನಡ</option>
-            </select>
-          </label>
+          <LanguageToggle />
         </header>
 
         {selectedPortal === null ? (
@@ -258,81 +258,124 @@ export function LoginPage() {
               </p>
             </div>
 
-            <div className="cs-role-grid">
+            <p className="cs-role-section-label">{t("auth.sectionPrimaryPortals")}</p>
+            <div className="cs-role-grid-primary">
               <button
                 type="button"
-                className="cs-role-card"
+                className="cs-role-card cs-stagger-1"
                 data-testid="choose-patient-portal"
                 onClick={() => choosePortal("patient")}
               >
                 <PatientIcon />
                 <span className="cs-role-title">{t("auth.patientOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.patientOptionDesc")}</p>
-                <span className="cs-role-cta">{t("auth.patientOptionAction")} &rarr;</span>
+                <span className="cs-role-cta">
+                  {t("auth.patientOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
               </button>
 
               <button
                 type="button"
-                className="cs-role-card cs-role-card-doctor"
+                className="cs-role-card cs-role-card-doctor cs-stagger-2"
                 data-testid="choose-doctor-portal"
                 onClick={() => choosePortal("doctor")}
               >
                 <DoctorIcon />
                 <span className="cs-role-title">{t("auth.doctorOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.doctorOptionDesc")}</p>
-                <span className="cs-role-cta">{t("auth.doctorOptionAction")} &rarr;</span>
+                <span className="cs-role-cta">
+                  {t("auth.doctorOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
               </button>
+            </div>
 
+            <p className="cs-role-section-label cs-role-section-label-spaced">
+              {t("auth.sectionCareTeamPortals")}
+            </p>
+            <div className="cs-role-grid-secondary">
               <button
                 type="button"
-                className="cs-role-card cs-role-card-nurse"
-                data-testid="choose-nurse-portal"
-                onClick={() => choosePortal("nurse")}
-              >
-                <NurseIcon />
-                <span className="cs-role-title">{t("auth.nurseOptionTitle")}</span>
-                <p className="cs-role-desc">{t("auth.nurseOptionDesc")}</p>
-                <span className="cs-role-cta">{t("auth.nurseOptionAction")} &rarr;</span>
-              </button>
-
-              <button
-                type="button"
-                className="cs-role-card cs-role-card-owner"
+                className="cs-role-card cs-role-card-compact cs-role-card-owner cs-stagger-3"
                 data-testid="choose-owner-portal"
                 onClick={() => choosePortal("owner")}
               >
                 <OwnerIcon />
                 <span className="cs-role-title">{t("auth.ownerOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.ownerOptionDesc")}</p>
-                <span className="cs-role-cta">{t("auth.ownerOptionAction")} &rarr;</span>
+                <span className="cs-role-cta">
+                  {t("auth.ownerOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
               </button>
 
               <button
                 type="button"
-                className="cs-role-card cs-role-card-pharmacy"
+                className="cs-role-card cs-role-card-compact cs-role-card-nurse cs-stagger-4"
+                data-testid="choose-nurse-portal"
+                onClick={() => choosePortal("nurse")}
+              >
+                <NurseIcon />
+                <span className="cs-role-title">{t("auth.nurseOptionTitle")}</span>
+                <p className="cs-role-desc">{t("auth.nurseOptionDesc")}</p>
+                <span className="cs-role-cta">
+                  {t("auth.nurseOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="cs-role-card cs-role-card-compact cs-role-card-pharmacy cs-stagger-5"
                 data-testid="choose-pharmacy-portal"
                 onClick={() => choosePortal("pharmacist")}
               >
                 <PharmacyIcon />
                 <span className="cs-role-title">{t("auth.pharmacyOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.pharmacyOptionDesc")}</p>
-                <span className="cs-role-cta">{t("auth.pharmacyOptionAction")} &rarr;</span>
+                <span className="cs-role-cta">
+                  {t("auth.pharmacyOptionAction")}{" "}
+                  <span className="cs-role-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </span>
               </button>
+            </div>
+
+            <div className="cs-trust-strip" aria-label="Privacy guarantees">
+              <span className="cs-trust-item">
+                <ShieldCheckIcon />
+                {t("auth.trustZeroAadhaar")}
+              </span>
+              <span className="cs-trust-item">
+                <ShieldCheckIcon />
+                {t("auth.trustAuditedAccess")}
+              </span>
+              <span className="cs-trust-item">
+                <ShieldCheckIcon />
+                {t("auth.trustZeroPhi")}
+              </span>
             </div>
           </div>
         ) : mode === "login" ? (
-          <form onSubmit={handleLogin} className="cs-form" data-testid={`${selectedPortal}-login-form`}>
+          <form
+            key={`login-${selectedPortal}`}
+            onSubmit={handleLogin}
+            className="cs-form cs-form-animate"
+            data-testid={`${selectedPortal}-login-form`}
+          >
             <div className="cs-back-row">
-              <span className="cs-badge">
-                {selectedPortal === "patient"
-                  ? t("portal.badge")
-                  : selectedPortal === "doctor"
-                    ? t("doctor.badge")
-                    : selectedPortal === "nurse"
-                      ? "Nurse Portal"
-                      : selectedPortal === "pharmacist"
-                        ? "Pharmacy Portal"
-                        : "Facility Owner Portal"}
+              <span className="cs-badge" data-testid="selected-portal-badge">
+                {getPortalBadgeLabel(selectedPortal)}
               </span>
               <button
                 type="button"
@@ -368,9 +411,11 @@ export function LoginPage() {
               </p>
             </div>
 
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="login-email">
               <span>{t("auth.email")}</span>
               <input
+                id="login-email"
+                name="email"
                 type="email"
                 required
                 autoComplete="username"
@@ -378,14 +423,17 @@ export function LoginPage() {
                 onChange={(e) => setEmail(e.target.value)}
               />
             </label>
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="login-password">
               <span>{t("auth.password")}</span>
-              <input
-                type="password"
+              <PasswordInput
+                id="login-password"
+                name="password"
                 required
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                showLabel={t("auth.showPassword")}
+                hideLabel={t("auth.hidePassword")}
               />
             </label>
 
@@ -396,7 +444,14 @@ export function LoginPage() {
             )}
 
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
-              {t("auth.signInButton")}
+              {submitting ? (
+                <>
+                  <span className="cs-spinner" aria-hidden="true" />
+                  {t("auth.signingIn")}
+                </>
+              ) : (
+                t("auth.signInButton")
+              )}
             </button>
 
             <button
@@ -433,10 +488,14 @@ export function LoginPage() {
             )}
           </form>
         ) : (
-          <form onSubmit={handleForgot} className="cs-form">
+          <form
+            key={`forgot-${selectedPortal}`}
+            onSubmit={handleForgot}
+            className="cs-form cs-form-animate"
+          >
             <div className="cs-back-row">
-              <span className="cs-badge">
-                {selectedPortal === "patient" ? t("portal.badge") : t("doctor.badge")}
+              <span className="cs-badge" data-testid="selected-portal-badge">
+                {getPortalBadgeLabel(selectedPortal)}
               </span>
               <button
                 type="button"
@@ -447,11 +506,14 @@ export function LoginPage() {
               </button>
             </div>
             <h2>{t("auth.forgotPassword")}</h2>
-            <label className="cs-field">
+            <label className="cs-field" htmlFor="forgot-email">
               <span>{t("auth.email")}</span>
               <input
+                id="forgot-email"
+                name="email"
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
@@ -463,7 +525,14 @@ export function LoginPage() {
             )}
             {info && <p className="cs-alert cs-alert-info">{info}</p>}
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
-              {t("auth.sendResetLink")}
+              {submitting ? (
+                <>
+                  <span className="cs-spinner" aria-hidden="true" />
+                  {t("auth.sendResetLink")}
+                </>
+              ) : (
+                t("auth.sendResetLink")
+              )}
             </button>
             <button
               type="button"
