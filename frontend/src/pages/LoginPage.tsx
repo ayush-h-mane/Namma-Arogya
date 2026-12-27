@@ -7,6 +7,7 @@ import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
 import { SelectionBar } from "../components/SelectionBar";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 
@@ -810,11 +811,19 @@ export function LoginPage() {
               />
             </label>
             {error && (
-              <p className="cs-alert cs-alert-error" role="alert">
-                {error}
-              </p>
+              <ToastBanner
+                tone="error"
+                message={error}
+                onDismiss={() => setError(null)}
+              />
             )}
-            {info && <p className="cs-alert cs-alert-info">{info}</p>}
+            {info && (
+              <ToastBanner
+                tone="info"
+                message={info}
+                onDismiss={() => setInfo(null)}
+              />
+            )}
             <button type="submit" className="cs-btn cs-btn-primary" disabled={submitting}>
               {submitting ? (
                 <>

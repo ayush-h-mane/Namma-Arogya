@@ -7,11 +7,19 @@ import { EmptyState } from "../components/EmptyState";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { PatientIdQrCard } from "../components/PatientIdQrCard";
 import { PortalShell } from "../components/PortalShell";
+import { ToastBanner } from "../components/ToastBanner";
 import { PatientInsurancePanel } from "../components/v3/PatientInsurancePanel";
 import { PatientV3Panel } from "../components/v3/PatientV3Panel";
-import { ApiProblemError, authApi, portalApi, type BloodGroup } from "../lib/apiClient";
+import { ApiProblemError, authApi, portalApi, profileApi, type BloodGroup } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
+import {
+  getNameInitials,
+  notifyProfileAvatarChanged,
+  prepareProfileAvatarImage,
+  PROFILE_AVATAR_CHANGED_EVENT,
+  type PreparedAvatarImage,
+} from "../lib/imageUpload";
 import { useUrlTabState } from "../lib/navigationHistory";
 import {
   printBillingReceiptSheet,
@@ -69,6 +77,11 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
   const [emergencyName, setEmergencyName] = useState("");
   const [emergencyPhone, setEmergencyPhone] = useState("");
   const [knownAllergies, setKnownAllergies] = useState("");
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [pendingAvatarUpload, setPendingAvatarUpload] = useState<PreparedAvatarImage | null>(null);
+  const [pendingAvatarRemove, setPendingAvatarRemove] = useState(false);
+  const [savingProfileComposite, setSavingProfileComposite] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -179,6 +192,32 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     setKnownAllergies(profile.known_allergies_summary ?? "");
   }, [profileQuery.data]);
 
+  useEffect(() => {
+    const ac = new AbortController();
+    profileApi
+      .getAvatar(ac.signal)
+      .then((res) => {
+        if (!ac.signal.aborted) {
+          setAvatarUrl(res.avatar_data_url ?? null);
+        }
+      })
+      .catch(() => {
+        // Ignore gracefully when mocked routes omit /api/v1/profile/avatar
+      });
+
+    const onAvatarChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ avatarDataUrl?: string | null }>).detail;
+      if (detail && "avatarDataUrl" in detail) {
+        setAvatarUrl(detail.avatarDataUrl ?? null);
+      }
+    };
+    window.addEventListener(PROFILE_AVATAR_CHANGED_EVENT, onAvatarChange);
+    return () => {
+      ac.abort();
+      window.removeEventListener(PROFILE_AVATAR_CHANGED_EVENT, onAvatarChange);
+    };
+  }, []);
+
   const updateMutation = useMutation({
     mutationFn: () =>
       portalApi.updateProfile({
@@ -202,6 +241,26 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
       setSaveError(err instanceof ApiProblemError ? err.detail : "Unable to update profile.");
     },
   });
+
+  const p = profileQuery.data;
+  const hasFieldChanges = Boolean(
+    p &&
+      (fullName.trim() !== p.full_name.trim() ||
+        contactNumber.trim() !== p.contact_number.trim() ||
+        permanentAddress.trim() !== p.permanent_address.trim() ||
+        preferredLocale !== p.preferred_locale ||
+        (bloodGroup || null) !== (p.blood_group ?? null) ||
+        (emergencyName.trim() || null) !== (p.emergency_contact_name ?? null) ||
+        (emergencyPhone.trim() || null) !== (p.emergency_contact_phone ?? null) ||
+        (knownAllergies.trim() || null) !== (p.known_allergies_summary ?? null)),
+  );
+  const hasAvatarChanges = Boolean(
+    pendingAvatarUpload !== null || (pendingAvatarRemove && avatarUrl),
+  );
+  const hasProfileChanges = hasFieldChanges || hasAvatarChanges;
+  const currentAvatarPreview = pendingAvatarRemove
+    ? null
+    : (pendingAvatarUpload?.preview_data_url ?? avatarUrl);
 
   async function handleCopyId() {
     const idValue = profileQuery.data?.namma_arogya_id;
@@ -233,11 +292,72 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
     }
   }
 
-  function handleSaveProfile(e: FormEvent) {
+  async function handleProfilePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    setSaveError(null);
+    setSaveMessage(null);
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const prepared = await prepareProfileAvatarImage(file);
+      setPendingAvatarUpload(prepared);
+      setPendingAvatarRemove(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Unable to process selected image.");
+    }
+  }
+
+  function handleCancelEditProfile() {
+    if (p) {
+      setFullName(p.full_name);
+      setContactNumber(p.contact_number);
+      setPermanentAddress(p.permanent_address);
+      setPreferredLocale(p.preferred_locale);
+      setBloodGroup(p.blood_group ?? "");
+      setEmergencyName(p.emergency_contact_name ?? "");
+      setEmergencyPhone(p.emergency_contact_phone ?? "");
+      setKnownAllergies(p.known_allergies_summary ?? "");
+    }
+    setPendingAvatarUpload(null);
+    setPendingAvatarRemove(false);
+    setSaveError(null);
+    setIsEditingProfile(false);
+  }
+
+  async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
+    if (!hasProfileChanges || savingProfileComposite) return;
     setSaveMessage(null);
     setSaveError(null);
-    updateMutation.mutate();
+    setSavingProfileComposite(true);
+    try {
+      if (pendingAvatarUpload) {
+        const savedAvatar = await profileApi.uploadAvatar({
+          mime_type: pendingAvatarUpload.mime_type,
+          image_base64: pendingAvatarUpload.image_base64,
+        });
+        setAvatarUrl(savedAvatar.avatar_data_url ?? null);
+        notifyProfileAvatarChanged(savedAvatar.avatar_data_url ?? null);
+      } else if (pendingAvatarRemove && avatarUrl) {
+        await profileApi.deleteAvatar();
+        setAvatarUrl(null);
+        notifyProfileAvatarChanged(null);
+      }
+
+      if (hasFieldChanges) {
+        await updateMutation.mutateAsync();
+      } else {
+        setSaveMessage(t("portal.profileSaved"));
+      }
+      setPendingAvatarUpload(null);
+      setPendingAvatarRemove(false);
+      setIsEditingProfile(false);
+    } catch (err) {
+      setSaveMessage(null);
+      setSaveError(err instanceof ApiProblemError ? err.detail : "Unable to update profile.");
+    } finally {
+      setSavingProfileComposite(false);
+    }
   }
 
   async function handleDownloadPatientReport(reportId: string) {
@@ -268,6 +388,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
       sidebarTitle="Health Record"
       activeId={activeTab}
       onSelect={setActiveTab}
+      onEditProfile={() => {
+        setActiveTab("profile");
+        setIsEditingProfile(true);
+      }}
       items={[
         { id: "profile", label: "Profile" },
         { id: "summary", label: "Summary" },
@@ -464,8 +588,68 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
             <div key={activeTab} className="cs-tab-panel">
             {activeTab === "profile" && (
               <section className="cs-card">
-                <h2>{t("portal.profileTitle")}</h2>
-                <p className="cs-muted">{t("portal.profileHint")}</p>
+                <div className="cs-profile-hero">
+                  <div className="cs-profile-hero-left">
+                    <div className="cs-avatar-circle cs-avatar-lg" aria-label="Profile photo">
+                      {currentAvatarPreview ? (
+                        <img src={currentAvatarPreview} alt={profileQuery.data.full_name} />
+                      ) : (
+                        <span>{getNameInitials(profileQuery.data.full_name)}</span>
+                      )}
+                    </div>
+                    <div>
+                      <h2 style={{ margin: 0 }}>{t("portal.profileTitle")}</h2>
+                      <p className="cs-muted" style={{ margin: "0.2rem 0 0" }}>
+                        {t("portal.profileHint")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="cs-action-row">
+                    {!isEditingProfile ? (
+                      <button
+                        type="button"
+                        className="cs-btn cs-btn-secondary"
+                        data-testid="edit-profile-btn"
+                        onClick={() => {
+                          setSaveError(null);
+                          setSaveMessage(null);
+                          setIsEditingProfile(true);
+                        }}
+                      >
+                        {t("portal.editProfile", "Edit Profile")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="cs-btn cs-btn-quiet"
+                        data-testid="cancel-edit-profile-btn"
+                        onClick={handleCancelEditProfile}
+                      >
+                        &times; {t("portal.cancelEdit", "Cancel")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {saveError && (
+                  <div style={{ marginTop: "0.85rem" }}>
+                    <ToastBanner
+                      tone="error"
+                      message={saveError}
+                      onDismiss={() => setSaveError(null)}
+                    />
+                  </div>
+                )}
+                {saveMessage && (
+                  <div style={{ marginTop: "0.85rem" }}>
+                    <ToastBanner
+                      tone="info"
+                      message={saveMessage}
+                      onDismiss={() => setSaveMessage(null)}
+                      testId="patient-profile-saved-toast"
+                    />
+                  </div>
+                )}
 
                 <dl className="cs-meta-grid">
                   <div>
@@ -491,126 +675,214 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   </div>
                 </dl>
 
-                <form onSubmit={handleSaveProfile} className="cs-form cs-profile-form">
-                  <label className="cs-field">
-                    <span>{t("register.fullName")}</span>
-                    <input
-                      name="full_name"
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={150}
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                    />
-                  </label>
+                {!isEditingProfile ? (
+                  <dl className="cs-meta-grid" style={{ marginTop: "1rem" }}>
+                    <div>
+                      <dt>{t("register.fullName")}</dt>
+                      <dd>{profileQuery.data.full_name}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("register.contactNumber")}</dt>
+                      <dd>{profileQuery.data.contact_number}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("register.permanentAddress")}</dt>
+                      <dd>{profileQuery.data.permanent_address}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("app.languageLabel")}</dt>
+                      <dd>{profileQuery.data.preferred_locale === "kn" ? "ಕನ್ನಡ (Kannada)" : "English"}</dd>
+                    </div>
+                    <div>
+                      <dt>Blood Group</dt>
+                      <dd>{profileQuery.data.blood_group || "Not specified"}</dd>
+                    </div>
+                    <div>
+                      <dt>Emergency Contact</dt>
+                      <dd>
+                        {profileQuery.data.emergency_contact_name
+                          ? `${profileQuery.data.emergency_contact_name}${
+                              profileQuery.data.emergency_contact_phone
+                                ? ` (${profileQuery.data.emergency_contact_phone})`
+                                : ""
+                            }`
+                          : "Not specified"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Known Allergies Summary</dt>
+                      <dd>{profileQuery.data.known_allergies_summary || "None recorded"}</dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <form onSubmit={(e) => void handleSaveProfile(e)} className="cs-form cs-profile-form">
+                    <div className="cs-profile-photo-row">
+                      <div className="cs-avatar-circle cs-avatar-lg" aria-hidden="true">
+                        {currentAvatarPreview ? (
+                          <img src={currentAvatarPreview} alt={fullName || "Profile"} />
+                        ) : (
+                          <span>{getNameInitials(fullName || profileQuery.data.full_name)}</span>
+                        )}
+                      </div>
+                      <div className="cs-profile-photo-actions">
+                        <label className="cs-btn cs-btn-secondary cs-btn-compact cs-avatar-upload-btn">
+                          <span>
+                            {currentAvatarPreview
+                              ? t("portal.changePhoto", "Change photo")
+                              : t("portal.uploadPhoto", "Upload photo")}
+                          </span>
+                          <input
+                            type="file"
+                            data-testid="patient-avatar-input"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => void handleProfilePhotoSelect(e)}
+                            style={{ display: "none" }}
+                          />
+                        </label>
+                        {currentAvatarPreview && (
+                          <button
+                            type="button"
+                            className="cs-btn cs-btn-quiet cs-btn-compact"
+                            data-testid="patient-remove-avatar-btn"
+                            onClick={() => {
+                              setPendingAvatarUpload(null);
+                              setPendingAvatarRemove(true);
+                              setSaveMessage(null);
+                            }}
+                          >
+                            {t("portal.removePhoto", "Remove photo")}
+                          </button>
+                        )}
+                        <span className="cs-field-hint">{t("portal.profilePhotoHint")}</span>
+                      </div>
+                    </div>
 
-                  <label className="cs-field">
-                    <span>{t("register.contactNumber")}</span>
-                    <input
-                      name="contact_number"
-                      type="tel"
-                      required
-                      minLength={10}
-                      maxLength={20}
-                      value={contactNumber}
-                      onChange={(e) => setContactNumber(e.target.value)}
-                    />
-                  </label>
-
-                  <label className="cs-field">
-                    <span>{t("register.permanentAddress")}</span>
-                    <textarea
-                      name="permanent_address"
-                      required
-                      minLength={5}
-                      maxLength={500}
-                      rows={3}
-                      value={permanentAddress}
-                      onChange={(e) => setPermanentAddress(e.target.value)}
-                    />
-                  </label>
-
-                  <label className="cs-field">
-                    <span>{t("app.languageLabel")}</span>
-                    <select
-                      name="preferred_locale"
-                      value={preferredLocale}
-                      onChange={(e) => setPreferredLocale(e.target.value as SupportedLocale)}
-                    >
-                      <option value="en">English</option>
-                      <option value="kn">ಕನ್ನಡ (Kannada)</option>
-                    </select>
-                  </label>
-
-                  <div className="cs-grid-2">
-                    <label className="cs-field" htmlFor="patient-blood-group">
-                      <span>Blood Group (optional)</span>
-                      <select
-                        id="patient-blood-group"
-                        name="blood_group"
-                        value={bloodGroup}
-                        onChange={(e) => setBloodGroup(e.target.value as BloodGroup | "")}
-                      >
-                        <option value="">Not specified</option>
-                        {(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const).map((bg) => (
-                          <option key={bg} value={bg}>
-                            {bg}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="cs-field" htmlFor="patient-emergency-name">
-                      <span>Emergency Contact Name (optional)</span>
+                    <label className="cs-field">
+                      <span>{t("register.fullName")}</span>
                       <input
-                        id="patient-emergency-name"
-                        name="emergency_contact_name"
+                        name="full_name"
+                        type="text"
+                        required
                         minLength={2}
                         maxLength={150}
-                        value={emergencyName}
-                        onChange={(e) => setEmergencyName(e.target.value)}
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
                       />
                     </label>
-                    <label className="cs-field" htmlFor="patient-emergency-phone">
-                      <span>Emergency Contact Phone (optional)</span>
+
+                    <label className="cs-field">
+                      <span>{t("register.contactNumber")}</span>
                       <input
-                        id="patient-emergency-phone"
-                        name="emergency_contact_phone"
+                        name="contact_number"
                         type="tel"
+                        required
                         minLength={10}
                         maxLength={20}
-                        value={emergencyPhone}
-                        onChange={(e) => setEmergencyPhone(e.target.value)}
+                        value={contactNumber}
+                        onChange={(e) => setContactNumber(e.target.value)}
                       />
                     </label>
-                    <label className="cs-field" htmlFor="patient-known-allergies">
-                      <span>Known Allergies Summary (optional)</span>
-                      <input
-                        id="patient-known-allergies"
-                        name="known_allergies_summary"
+
+                    <label className="cs-field">
+                      <span>{t("register.permanentAddress")}</span>
+                      <textarea
+                        name="permanent_address"
+                        required
+                        minLength={5}
                         maxLength={500}
-                        placeholder="e.g., Penicillin, Sulfa drugs"
-                        value={knownAllergies}
-                        onChange={(e) => setKnownAllergies(e.target.value)}
+                        rows={3}
+                        value={permanentAddress}
+                        onChange={(e) => setPermanentAddress(e.target.value)}
                       />
                     </label>
-                  </div>
 
-                  {saveError && (
-                    <p className="cs-alert cs-alert-error" role="alert">
-                      {saveError}
-                    </p>
-                  )}
-                  {saveMessage && <p className="cs-alert cs-alert-info">{saveMessage}</p>}
+                    <label className="cs-field">
+                      <span>{t("app.languageLabel")}</span>
+                      <select
+                        name="preferred_locale"
+                        value={preferredLocale}
+                        onChange={(e) => setPreferredLocale(e.target.value as SupportedLocale)}
+                      >
+                        <option value="en">English</option>
+                        <option value="kn">ಕನ್ನಡ (Kannada)</option>
+                      </select>
+                    </label>
 
-                  <button
-                    type="submit"
-                    className="cs-btn cs-btn-primary"
-                    disabled={updateMutation.isPending}
-                  >
-                    {updateMutation.isPending ? t("portal.savingProfile") : t("portal.saveProfile")}
-                  </button>
-                </form>
+                    <div className="cs-grid-2">
+                      <label className="cs-field" htmlFor="patient-blood-group">
+                        <span>Blood Group (optional)</span>
+                        <select
+                          id="patient-blood-group"
+                          name="blood_group"
+                          value={bloodGroup}
+                          onChange={(e) => setBloodGroup(e.target.value as BloodGroup | "")}
+                        >
+                          <option value="">Not specified</option>
+                          {(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const).map((bg) => (
+                            <option key={bg} value={bg}>
+                              {bg}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="cs-field" htmlFor="patient-emergency-name">
+                        <span>Emergency Contact Name (optional)</span>
+                        <input
+                          id="patient-emergency-name"
+                          name="emergency_contact_name"
+                          minLength={2}
+                          maxLength={150}
+                          value={emergencyName}
+                          onChange={(e) => setEmergencyName(e.target.value)}
+                        />
+                      </label>
+                      <label className="cs-field" htmlFor="patient-emergency-phone">
+                        <span>Emergency Contact Phone (optional)</span>
+                        <input
+                          id="patient-emergency-phone"
+                          name="emergency_contact_phone"
+                          type="tel"
+                          minLength={10}
+                          maxLength={20}
+                          value={emergencyPhone}
+                          onChange={(e) => setEmergencyPhone(e.target.value)}
+                        />
+                      </label>
+                      <label className="cs-field" htmlFor="patient-known-allergies">
+                        <span>Known Allergies Summary (optional)</span>
+                        <input
+                          id="patient-known-allergies"
+                          name="known_allergies_summary"
+                          maxLength={500}
+                          placeholder="e.g., Penicillin, Sulfa drugs"
+                          value={knownAllergies}
+                          onChange={(e) => setKnownAllergies(e.target.value)}
+                        />
+                      </label>
+                    </div>
+
+                    {!hasProfileChanges && (
+                      <p className="cs-muted" style={{ margin: 0, fontSize: "0.84rem" }}>
+                        {t("portal.noChangesYet")}
+                      </p>
+                    )}
+
+                    {hasProfileChanges && (
+                      <div className="cs-action-row">
+                        <button
+                          type="submit"
+                          className="cs-btn cs-btn-primary"
+                          data-testid="save-profile-btn"
+                          disabled={updateMutation.isPending || savingProfileComposite}
+                        >
+                          {updateMutation.isPending || savingProfileComposite
+                            ? t("portal.savingProfile")
+                            : t("portal.saveUpdatedProfile", "Save updated profile")}
+                        </button>
+                      </div>
+                    )}
+                  </form>
+                )}
               </section>
             )}
 
@@ -824,9 +1096,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   Downloads use audited 60-second private S3 signed links.
                 </p>
                 {reportError && (
-                  <p className="cs-alert cs-alert-error" role="alert">
-                    {reportError}
-                  </p>
+                  <div style={{ marginBottom: "0.75rem" }}>
+                    <ToastBanner
+                      tone="error"
+                      message={reportError}
+                      onDismiss={() => setReportError(null)}
+                    />
+                  </div>
                 )}
                 {!(records.reports && records.reports.length) ? (
                   <p className="cs-muted">No verified diagnostic reports available yet.</p>
@@ -963,11 +1239,19 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   </label>
 
                   {bookError && (
-                    <p className="cs-alert cs-alert-error" role="alert">
-                      {bookError}
-                    </p>
+                    <ToastBanner
+                      tone="error"
+                      message={bookError}
+                      onDismiss={() => setBookError(null)}
+                    />
                   )}
-                  {bookMessage && <p className="cs-alert cs-alert-info">{bookMessage}</p>}
+                  {bookMessage && (
+                    <ToastBanner
+                      tone="info"
+                      message={bookMessage}
+                      onDismiss={() => setBookMessage(null)}
+                    />
+                  )}
 
                   <div>
                     <button

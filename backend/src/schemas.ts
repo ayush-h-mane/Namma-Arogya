@@ -1503,6 +1503,29 @@ export const UnblockIpsSchema = z
   })
   .strict();
 
+export const UploadProfileAvatarSchema = z
+  .object({
+    mime_type: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    image_base64: z
+      .string()
+      .trim()
+      .min(16, "Avatar image payload is too small.")
+      .max(248_000, "Avatar image payload exceeds 180 KB binary limit.")
+      .regex(/^[A-Za-z0-9+/=]+$/, "Avatar payload must be valid base64."),
+  })
+  .strict();
+
+export const UpdateAccountProfileSchema = z
+  .object({
+    full_name: z
+      .string()
+      .trim()
+      .transform((v, ctx) => normalizeNonBlank(v, "Full name", 2, ctx))
+      .optional(),
+    contact_phone: z.string().trim().max(24).optional(),
+  })
+  .strict();
+
 const FORBIDDEN_METADATA_KEYS = new Set([
   "full_name",
   "email",

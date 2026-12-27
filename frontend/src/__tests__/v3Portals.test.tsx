@@ -187,8 +187,48 @@ describe("V3 10-Portal Suite & Health Insurance Loop UI", () => {
   it("renders InsurancePortalPage queue & plan catalog and submits underwriting decision", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/api/v1/profile/avatar")) {
+          return new Response(
+            JSON.stringify({
+              has_avatar: false,
+              mime_type: null,
+              avatar_data_url: null,
+              updated_at: null,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/api/v1/insurance/requests/uw-1/decision")) {
+          return new Response(
+            JSON.stringify({
+              id: "uw-1",
+              patient_id: "pat-1",
+              patient_name: "Ananya Sharma (Demo)",
+              patient_namma_arogya_id: "NA-8BZB-0RQD-H",
+              insurer_user_id: "ins-1",
+              company_name: "Suraksha Health Ltd (Demo)",
+              plan_id: "plan-1",
+              plan_name: "Arogya Shield 5L",
+              clearance_certificate_id: "cert-1",
+              certificate_number: "CERT-2026-0001",
+              clearance_status: "cleared_no_active_conditions",
+              unresolved_conditions_count: 0,
+              doctor_name: "Dr. Rohan Kulkarni (Demo)",
+              clinic_name: "Indiranagar General Clinic (Demo)",
+              certificate_valid_until: "2027-03-26T00:00:00Z",
+              patient_consent_granted: true,
+              status: "eligible",
+              underwriter_notes: "Clearance verified",
+              quoted_annual_premium_paise: 950_000,
+              decided_at: "2026-12-26T01:00:00Z",
+              created_at: "2026-12-26T00:00:00Z",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
           JSON.stringify({
             insurer: {
               user_id: "ins-1",
@@ -241,36 +281,8 @@ describe("V3 10-Portal Suite & Health Insurance Loop UI", () => {
             ],
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            id: "uw-1",
-            patient_id: "pat-1",
-            patient_name: "Ananya Sharma (Demo)",
-            patient_namma_arogya_id: "NA-8BZB-0RQD-H",
-            insurer_user_id: "ins-1",
-            company_name: "Suraksha Health Ltd (Demo)",
-            plan_id: "plan-1",
-            plan_name: "Arogya Shield 5L",
-            clearance_certificate_id: "cert-1",
-            certificate_number: "CERT-2026-0001",
-            clearance_status: "cleared_no_active_conditions",
-            unresolved_conditions_count: 0,
-            doctor_name: "Dr. Rohan Kulkarni (Demo)",
-            clinic_name: "Indiranagar General Clinic (Demo)",
-            certificate_valid_until: "2027-03-26T00:00:00Z",
-            patient_consent_granted: true,
-            status: "eligible",
-            underwriter_notes: "Clearance verified",
-            quoted_annual_premium_paise: 950_000,
-            decided_at: "2026-12-26T01:00:00Z",
-            created_at: "2026-12-26T00:00:00Z",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      );
+        );
+      });
 
     const qc = createNammaArogyaQueryClient();
     const sc = createSecurityChannelController(qc);
@@ -297,7 +309,11 @@ describe("V3 10-Portal Suite & Health Insurance Loop UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /submit decision/i }));
 
     await waitFor(() =>
-      expect(String(fetchSpy.mock.calls[1]?.[0])).toContain("/api/v1/insurance/requests/uw-1/decision"),
+      expect(
+        fetchSpy.mock.calls.some((c) =>
+          String(c[0]).includes("/api/v1/insurance/requests/uw-1/decision"),
+        ),
+      ).toBe(true),
     );
   });
 

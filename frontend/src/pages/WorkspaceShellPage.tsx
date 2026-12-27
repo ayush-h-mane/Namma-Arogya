@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 
+import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, clinicApi } from "../lib/apiClient";
 import { setAuthSessionState } from "../lib/authMemory";
 import { switchAppLocale, type SupportedLocale } from "../lib/i18n";
@@ -199,8 +200,20 @@ export function WorkspaceShellPage({ contour, securityChannel }: WorkspaceShellP
               {t("workspace.switchClinicButton")}
             </button>
           </form>
-          {actionError && <p className="cs-alert cs-alert-error" role="alert">{actionError}</p>}
-          {actionInfo && <p className="cs-alert cs-alert-info">{actionInfo}</p>}
+          {actionError && (
+            <ToastBanner
+              tone="error"
+              message={actionError}
+              onDismiss={() => setActionError(null)}
+            />
+          )}
+          {actionInfo && (
+            <ToastBanner
+              tone="info"
+              message={actionInfo}
+              onDismiss={() => setActionInfo(null)}
+            />
+          )}
         </section>
 
         {activeClinicId && (

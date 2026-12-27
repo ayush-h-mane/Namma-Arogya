@@ -13,6 +13,10 @@ export const queryKeys = {
     me: () => ["auth", "me"] as const,
     mfaStatus: () => ["auth", "mfa", "status"] as const,
   },
+  profile: {
+    me: () => ["profile", "me"] as const,
+    avatar: () => ["profile", "avatar"] as const,
+  },
   clinic: {
     all: () => ["clinic"] as const,
     scope: (clinicId: string) => ["clinic", clinicId] as const,

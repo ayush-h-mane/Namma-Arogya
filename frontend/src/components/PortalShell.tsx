@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { profileApi } from "../lib/apiClient";
+import { getNameInitials, PROFILE_AVATAR_CHANGED_EVENT } from "../lib/imageUpload";
 import { BackButton } from "./BackButton";
 import { BrandMark } from "./BrandMark";
 import { LanguageToggle } from "./LanguageToggle";
 import type { SidebarNavItem } from "./PortalSidebar";
+import { ProfileEditModal } from "./ProfileEditModal";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface PortalShellProps<T extends string = string> {
@@ -19,6 +22,7 @@ interface PortalShellProps<T extends string = string> {
   readonly extraActions?: ReactNode;
   readonly showBack?: boolean;
   readonly backFallback?: string;
+  readonly onEditProfile?: () => void;
   readonly onSignOut: () => void;
   readonly onSignOutAll?: () => void;
   readonly children: ReactNode;
@@ -68,6 +72,7 @@ export function PortalShell<T extends string = string>({
   extraActions,
   showBack = true,
   backFallback = "/login",
+  onEditProfile,
   onSignOut,
   onSignOutAll,
   children,
@@ -75,8 +80,50 @@ export function PortalShell<T extends string = string>({
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [displayName, setDisplayName] = useState<string | null>(subtitle ?? null);
+
+  useEffect(() => {
+    setDisplayName(subtitle ?? null);
+  }, [subtitle]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    profileApi
+      .getAvatar(ac.signal)
+      .then((res) => {
+        if (!ac.signal.aborted) {
+          setAvatarUrl(res.avatar_data_url ?? null);
+        }
+      })
+      .catch(() => {
+        // Safely ignore when unauthenticated or in isolated component tests
+      });
+
+    const onAvatarChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ avatarDataUrl?: string | null }>).detail;
+      if (detail && "avatarDataUrl" in detail) {
+        setAvatarUrl(detail.avatarDataUrl ?? null);
+      }
+    };
+    window.addEventListener(PROFILE_AVATAR_CHANGED_EVENT, onAvatarChange);
+    return () => {
+      ac.abort();
+      window.removeEventListener(PROFILE_AVATAR_CHANGED_EVENT, onAvatarChange);
+    };
+  }, []);
 
   const activeItem = items.find((item) => item.id === activeId) ?? items[0];
+
+  function handleOpenEditProfile() {
+    setMobileOpen(false);
+    if (onEditProfile) {
+      onEditProfile();
+    } else {
+      setProfileModalOpen(true);
+    }
+  }
 
   return (
     <div
@@ -127,7 +174,7 @@ export function PortalShell<T extends string = string>({
             type="button"
             className="cs-sidebar-toggle cs-sidebar-drawer-close"
             data-testid="sidebar-mobile-close"
-            aria-label={t("app.close", "Close menu")}
+            aria-label={t("app.closeWindow", "Close menu")}
             onClick={() => setMobileOpen(false)}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -136,11 +183,48 @@ export function PortalShell<T extends string = string>({
           </button>
         </div>
 
-        {!collapsed && subtitle && (
-          <div className="cs-app-sidebar-identity" title={subtitle}>
-            <span className="cs-sidebar-title">{sidebarTitle ?? t("app.navigationMenu")}</span>
-            <span className="cs-app-sidebar-subtitle">{subtitle}</span>
+        {!collapsed ? (
+          <div className="cs-app-sidebar-identity" title={displayName ?? badgeLabel}>
+            <div className="cs-sidebar-profile-row">
+              <div className="cs-avatar-circle cs-avatar-sm" aria-hidden="true">
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt={displayName ?? "Profile"} />
+                ) : (
+                  <span>{getNameInitials(displayName ?? badgeLabel)}</span>
+                )}
+              </div>
+              <div className="cs-sidebar-profile-meta">
+                <span className="cs-sidebar-title">{sidebarTitle ?? t("app.navigationMenu")}</span>
+                <span className="cs-app-sidebar-subtitle">
+                  {displayName ?? badgeLabel}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="cs-btn cs-btn-quiet cs-btn-compact cs-sidebar-edit-profile-btn"
+              data-testid="shell-edit-profile-btn"
+              onClick={handleOpenEditProfile}
+            >
+              {t("portal.editProfile", "Edit Profile")}
+            </button>
           </div>
+        ) : (
+          <button
+            type="button"
+            className="cs-avatar-circle cs-avatar-sm cs-avatar-btn"
+            style={{ alignSelf: "center" }}
+            title={t("portal.editProfile", "Edit Profile")}
+            aria-label={t("portal.editProfile", "Edit Profile")}
+            data-testid="shell-edit-profile-btn"
+            onClick={handleOpenEditProfile}
+          >
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={displayName ?? "Profile"} />
+            ) : (
+              <span>{getNameInitials(displayName ?? badgeLabel)}</span>
+            )}
+          </button>
         )}
 
         <nav className="cs-sidebar-nav cs-app-sidebar-nav" aria-label={navLabel}>
@@ -172,23 +256,49 @@ export function PortalShell<T extends string = string>({
           })}
         </nav>
 
-        {!collapsed && (
+        {!collapsed ? (
           <div className="cs-app-sidebar-footer">
             <span className="cs-app-zero-phi-pill">{t("auth.trustZeroPhi")}</span>
+            <div className="cs-sidebar-footer-actions">
+              <button
+                type="button"
+                className="cs-btn cs-btn-secondary cs-btn-compact"
+                style={{ width: "100%", justifyContent: "center" }}
+                onClick={onSignOut}
+              >
+                {t("auth.signOut")}
+              </button>
+              {onSignOutAll && (
+                <button
+                  type="button"
+                  className="cs-btn cs-btn-quiet cs-btn-compact"
+                  style={{ width: "100%", justifyContent: "center" }}
+                  onClick={onSignOutAll}
+                >
+                  {t("auth.signOutAll")}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="cs-app-sidebar-footer" style={{ alignItems: "center" }}>
             <button
               type="button"
-              className="cs-btn cs-btn-quiet"
-              style={{ width: "100%", justifyContent: "center" }}
+              className="cs-sidebar-toggle"
+              title={t("auth.signOut")}
+              aria-label={t("auth.signOut")}
               onClick={onSignOut}
             >
-              {t("auth.signOut")}
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </button>
           </div>
         )}
       </aside>
 
       <div className="cs-app-main">
-        <header className="cs-app-topbar">
+        <header className="cs-app-topbar" data-testid="portal-topbar">
           <div className="cs-app-topbar-left">
             <button
               type="button"
@@ -205,7 +315,7 @@ export function PortalShell<T extends string = string>({
             {showBack && <BackButton fallbackTo={backFallback} />}
             <div className="cs-app-topbar-heading">
               <span className="cs-app-topbar-section">{activeItem?.label ?? badgeLabel}</span>
-              {subtitle && <span className="cs-app-topbar-context">{subtitle}</span>}
+              {displayName && <span className="cs-app-topbar-context">{displayName}</span>}
             </div>
             {extraActions}
           </div>
@@ -213,19 +323,23 @@ export function PortalShell<T extends string = string>({
           <div className="cs-app-topbar-right">
             <ThemeToggle />
             <LanguageToggle />
-            <button type="button" className="cs-btn cs-btn-secondary cs-btn-compact" onClick={onSignOut}>
-              {t("auth.signOut")}
-            </button>
-            {onSignOutAll && (
-              <button type="button" className="cs-btn cs-btn-danger cs-btn-compact" onClick={onSignOutAll}>
-                {t("auth.signOutAll")}
-              </button>
-            )}
           </div>
         </header>
 
         <main className="cs-app-content">{children}</main>
       </div>
+
+      {!onEditProfile && (
+        <ProfileEditModal
+          open={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+          fallbackName={displayName}
+          onSaved={(updated) => {
+            setDisplayName(updated.full_name);
+            setAvatarUrl(updated.avatar_data_url);
+          }}
+        />
+      )}
     </div>
   );
 }

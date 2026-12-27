@@ -127,6 +127,16 @@ export function PatientIdQrCard({
             className="cs-qr-modal-card"
             onClick={(e) => e.stopPropagation()}
           >
+            <button
+              type="button"
+              className="cs-modal-close"
+              data-testid="qr-modal-close"
+              aria-label={t("app.closeWindow", "Close")}
+              title={t("app.closeWindow", "Close")}
+              onClick={() => setQrExpanded(false)}
+            >
+              &times;
+            </button>
             <span className="cs-eyebrow">{t("portal.patientIdTitle")}</span>
             <p className="cs-patient-id-value" style={{ fontSize: "1.45rem" }}>
               {patientId}
