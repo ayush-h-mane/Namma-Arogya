@@ -35,7 +35,7 @@ export function ProfileEditModal({
 }: ProfileEditModalProps) {
   const { t } = useTranslation();
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState<AccountProfileResponse | null>(null);
   const [fullName, setFullName] = useState(fallbackName ?? "");
@@ -49,6 +49,9 @@ export function ProfileEditModal({
     if (!open) return;
     const ac = new AbortController();
     setLoading(true);
+    setProfile(null);
+    setFullName("");
+    setContactPhone("");
     setError(null);
     setSuccess(null);
     setPendingPhoto(null);
@@ -69,7 +72,10 @@ export function ProfileEditModal({
         if (!ac.signal.aborted) setLoading(false);
       });
 
-    return () => ac.abort();
+    return () => {
+      ac.abort();
+      setLoading(true);
+    };
   }, [open]);
 
   const initialName = profile?.full_name ?? fallbackName ?? "";
@@ -102,7 +108,7 @@ export function ProfileEditModal({
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (!hasChanges || saving) return;
+    if (!profile || !hasChanges || saving) return;
     setSaving(true);
     if (nameChanged) onPendingName?.(fullName.trim());
     setError(null);
@@ -179,8 +185,10 @@ export function ProfileEditModal({
           <div className="cs-skeleton-block" style={{ width: "75%", height: 18 }} />
           <div className="cs-skeleton-block" style={{ width: "55%", height: 16 }} />
         </div>
+      ) : !profile ? (
+        <p role="alert">{error ?? "Unable to load profile details."}</p>
       ) : (
-        <form className="cs-form" onSubmit={(e) => void handleSave(e)}>
+        <form className="cs-form" aria-busy={saving} onSubmit={(e) => void handleSave(e)}>
           <div className="cs-profile-photo-row">
             <div className="cs-avatar-circle cs-avatar-lg" aria-label="Profile photo preview">
               {currentAvatarPreview ? (
@@ -197,6 +205,7 @@ export function ProfileEditModal({
                     : t("portal.uploadPhoto", "Upload photo")}
                 </span>
                 <input
+                  disabled={saving}
                   type="file"
                   data-testid="modal-avatar-input"
                   accept="image/jpeg,image/png,image/webp"
@@ -206,6 +215,7 @@ export function ProfileEditModal({
               </label>
               {currentAvatarPreview && (
                 <button
+                  disabled={saving}
                   type="button"
                   className="cs-btn cs-btn-quiet cs-btn-compact"
                   data-testid="modal-remove-avatar-btn"
@@ -225,6 +235,7 @@ export function ProfileEditModal({
           <label className="cs-field">
             <span>{t("register.fullName")}</span>
             <input
+              disabled={saving}
               type="text"
               data-testid="modal-profile-fullname"
               required
@@ -241,6 +252,7 @@ export function ProfileEditModal({
           <label className="cs-field">
             <span>{t("register.contactNumber")}</span>
             <input
+              disabled={saving}
               type="tel"
               data-testid="modal-profile-phone"
               maxLength={24}

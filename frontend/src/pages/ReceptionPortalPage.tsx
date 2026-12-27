@@ -1,3 +1,5 @@
+import { LoadError } from "../components/LoadError";
+import { InlineSkeleton } from "../components/InlineSkeleton";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -617,7 +619,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                           <button
                             type="button"
                             className="cs-btn cs-btn-primary"
-                            disabled={checkInMutation.isPending}
+                            disabled={checkInMutation.isPending || statusMutation.isPending}
                             onClick={() => checkInMutation.mutate(appt.id)}
                           >
                             Check In
@@ -628,7 +630,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                             <button
                               type="button"
                               className="cs-btn cs-btn-secondary"
-                              disabled={statusMutation.isPending}
+                              disabled={checkInMutation.isPending || statusMutation.isPending}
                               onClick={() =>
                                 statusMutation.mutate({
                                   appointmentId: appt.id,
@@ -641,7 +643,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                             <button
                               type="button"
                               className="cs-btn cs-btn-quiet"
-                              disabled={statusMutation.isPending}
+                              disabled={checkInMutation.isPending || statusMutation.isPending}
                               onClick={() =>
                                 statusMutation.mutate({
                                   appointmentId: appt.id,
@@ -1073,8 +1075,12 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
               </button>
             </form>
 
-            <h3>Facility Bills ({billsQuery.data?.bills.length ?? 0})</h3>
-            {!billsQuery.data || billsQuery.data.bills.length === 0 ? (
+            <h3>Facility Bills{billsQuery.data && ` (${billsQuery.data.bills.length})`}</h3>
+            {billsQuery.isLoading ? (
+              <InlineSkeleton label="Loading facility bills..." />
+            ) : billsQuery.isError && !billsQuery.data ? (
+              <LoadError retry={() => void billsQuery.refetch()} />
+            ) : !billsQuery.data || billsQuery.data.bills.length === 0 ? (
               <EmptyState
                 title="No bills issued yet"
                 description="Itemized invoices and GST-ready receipts created at the desk will appear here."

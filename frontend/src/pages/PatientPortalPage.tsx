@@ -642,6 +642,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                         type="button"
                         className="cs-btn cs-btn-quiet"
                         data-testid="cancel-edit-profile-btn"
+                        disabled={savingProfileComposite}
                         onClick={handleCancelEditProfile}
                       >
                         &times; {t("portal.cancelEdit", "Cancel")}
@@ -751,6 +752,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                               : t("portal.uploadPhoto", "Upload photo")}
                           </span>
                           <input
+                            disabled={savingProfileComposite}
                             type="file"
                             data-testid="patient-avatar-input"
                             accept="image/jpeg,image/png,image/webp"
@@ -760,6 +762,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                         </label>
                         {currentAvatarPreview && (
                           <button
+                            disabled={savingProfileComposite}
                             type="button"
                             className="cs-btn cs-btn-quiet cs-btn-compact"
                             data-testid="patient-remove-avatar-btn"
@@ -779,6 +782,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <label className="cs-field">
                       <span>{t("register.fullName")}</span>
                       <input
+                        disabled={savingProfileComposite}
                         name="full_name"
                         type="text"
                         required
@@ -792,6 +796,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <label className="cs-field">
                       <span>{t("register.contactNumber")}</span>
                       <input
+                        disabled={savingProfileComposite}
                         name="contact_number"
                         type="tel"
                         required
@@ -805,6 +810,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <label className="cs-field">
                       <span>{t("register.permanentAddress")}</span>
                       <textarea
+                        disabled={savingProfileComposite}
                         name="permanent_address"
                         required
                         minLength={5}
@@ -818,6 +824,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <label className="cs-field">
                       <span>{t("app.languageLabel")}</span>
                       <select
+                        disabled={savingProfileComposite}
                         name="preferred_locale"
                         value={preferredLocale}
                         onChange={(e) => setPreferredLocale(e.target.value as SupportedLocale)}
@@ -831,6 +838,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <label className="cs-field" htmlFor="patient-blood-group">
                         <span>Blood Group (optional)</span>
                         <select
+                          disabled={savingProfileComposite}
                           id="patient-blood-group"
                           name="blood_group"
                           value={bloodGroup}
@@ -847,6 +855,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <label className="cs-field" htmlFor="patient-emergency-name">
                         <span>Emergency Contact Name (optional)</span>
                         <input
+                          disabled={savingProfileComposite}
                           id="patient-emergency-name"
                           name="emergency_contact_name"
                           minLength={2}
@@ -858,6 +867,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <label className="cs-field" htmlFor="patient-emergency-phone">
                         <span>Emergency Contact Phone (optional)</span>
                         <input
+                          disabled={savingProfileComposite}
                           id="patient-emergency-phone"
                           name="emergency_contact_phone"
                           type="tel"
@@ -870,6 +880,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <label className="cs-field" htmlFor="patient-known-allergies">
                         <span>Known Allergies Summary (optional)</span>
                         <input
+                          disabled={savingProfileComposite}
                           id="patient-known-allergies"
                           name="known_allergies_summary"
                           maxLength={500}
@@ -889,10 +900,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     {hasProfileChanges && (
                       <div className="cs-action-row">
                         <button
+                          disabled={savingProfileComposite}
                           type="submit"
                           className="cs-btn cs-btn-primary"
                           data-testid="save-profile-btn"
-                          disabled={updateMutation.isPending || savingProfileComposite}
                         >
                           <ActionLabel pending={savingProfileComposite} idle={t("portal.saveUpdatedProfile", "Save updated profile")} busy={t("portal.savingProfile")} />
                         </button>
@@ -1162,6 +1173,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   30-minute visit directly.
                 </p>
 
+                {clinicsDirectoryQuery.isLoading ? (
+                  <InlineSkeleton label="Loading participating clinics..." />
+                ) : clinicsDirectoryQuery.isError && !clinicsDirectoryQuery.data ? (
+                  <LoadError retry={() => void clinicsDirectoryQuery.refetch()} />
+                ) : !clinicsDirectoryQuery.data?.items.length ? (
+                  <EmptyState title="No clinics available" description="Check again later or contact your clinic to book directly." />
+                ) : (
                 <form
                   className="cs-form"
                   style={{ marginBottom: "1.5rem" }}
@@ -1280,10 +1298,11 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     </button>
                   </div>
                 </form>
+                )}
 
                 <h3>Your Scheduled &amp; Past Appointments</h3>
                 {records.appointments.length === 0 ? (
-                  <EmptyState title="No appointments scheduled yet." description="Use the booking form above to request a visit." />
+                  <EmptyState title="No appointments scheduled yet." description="Your upcoming and past appointments will appear here." />
                 ) : (
                   <div className="cs-record-list">
                     {records.appointments.map((a) => (

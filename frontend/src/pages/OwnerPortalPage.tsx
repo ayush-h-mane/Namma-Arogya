@@ -1,3 +1,4 @@
+import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
@@ -447,6 +448,8 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 </p>
                 {rosterQuery.isLoading ? (
                   <InlineSkeleton rows={3} label="Loading staff roster..." />
+                ) : rosterQuery.isError && !rosterQuery.data ? (
+                  <LoadError retry={() => void rosterQuery.refetch()} />
                 ) : (
                   <>
                     <div className="cs-filter-bar">
@@ -835,6 +838,8 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 </p>
                 {ownerBillsQuery.isLoading ? (
                   <InlineSkeleton rows={3} label="Loading facility billing ledger..." />
+                ) : ownerBillsQuery.isError && !ownerBillsQuery.data ? (
+                  <LoadError retry={() => void ownerBillsQuery.refetch()} />
                 ) : ownerBillsQuery.data ? (
                   <>
                     <div className="cs-kpi-grid" style={{ marginBottom: "1rem" }}>

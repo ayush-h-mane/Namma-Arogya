@@ -1,3 +1,4 @@
+import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -688,6 +689,8 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
             </section>
 
             {/* Track C (V2): Doctor Active-Clinic Appointment Queue */}
+            {clinicQueueQuery.isLoading && <InlineSkeleton label="Loading clinic appointments..." />}
+            {clinicQueueQuery.isError && !clinicQueueQuery.data && <LoadError retry={() => void clinicQueueQuery.refetch()} />}
             {clinicQueueQuery.data && clinicQueueQuery.data.items.length > 0 && (
               <section className="cs-card" data-testid="doctor-clinic-queue">
                 <div className="cs-section-header">
@@ -1449,6 +1452,8 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                           </button>
                         </form>
 
+                        {labOrdersQuery.isLoading && <InlineSkeleton label="Loading lab orders..." />}
+                        {labOrdersQuery.isError && !labOrdersQuery.data && <LoadError retry={() => void labOrdersQuery.refetch()} />}
                         {labOrdersQuery.data && labOrdersQuery.data.items.length > 0 && (
                           <div style={{ marginBottom: "1.25rem" }}>
                             <h4>Clinic Lab Orders ({labOrdersQuery.data.items.length})</h4>
@@ -1796,9 +1801,13 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                         </form>
 
                         <h4 style={{ marginTop: "1.25rem" }}>
-                          Nurse-Recorded Vitals ({nurseObsQuery.data?.vitals.length ?? 0})
+                          Nurse-Recorded Vitals{nurseObsQuery.data && ` (${nurseObsQuery.data.vitals.length})`}
                         </h4>
-                        {(nurseObsQuery.data?.vitals.length ?? 0) === 0 ? (
+                        {nurseObsQuery.isLoading ? (
+                          <InlineSkeleton label="Loading vitals and care tasks..." />
+                        ) : nurseObsQuery.isError && !nurseObsQuery.data ? (
+                          <LoadError retry={() => void nurseObsQuery.refetch()} />
+                        ) : !nurseObsQuery.data?.vitals.length ? (
                           <EmptyState
                             title="No nurse vitals recorded yet"
                             description="Vitals recorded by clinic nurses for this patient appear here in real time."
@@ -1811,7 +1820,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                         )}
 
                         <h4 style={{ marginTop: "1.25rem" }}>
-                          Assigned Clinic Care Tasks ({nurseObsQuery.data?.tasks.length ?? 0})
+                          Assigned Clinic Care Tasks{nurseObsQuery.data && ` (${nurseObsQuery.data.tasks.length})`}
                         </h4>
                         <div className="cs-record-list">
                           {(nurseObsQuery.data?.tasks ?? []).map((tk) => (

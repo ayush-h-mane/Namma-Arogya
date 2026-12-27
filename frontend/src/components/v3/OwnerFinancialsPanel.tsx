@@ -1,3 +1,4 @@
+import { ActionLabel } from "../ActionLabel";
 import { LoadError } from "../LoadError";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -233,8 +234,8 @@ export function OwnerFinancialsPanel({
               </div>
             </label>
           </div>
-          <button type="submit" className="cs-btn cs-btn-primary">
-            Add Payroll Record
+          <button type="submit" className="cs-btn cs-btn-primary" disabled={createPayrollMutation.isPending}>
+            <ActionLabel pending={createPayrollMutation.isPending} idle="Add Payroll Record" busy="Saving..." />
           </button>
         </form>
 
@@ -281,8 +282,8 @@ export function OwnerFinancialsPanel({
                       value={payRef}
                       onChange={(e) => setPayRef(e.target.value)}
                     />
-                    <button type="submit" className="cs-btn cs-btn-primary">
-                      Confirm
+                    <button type="submit" className="cs-btn cs-btn-primary" disabled={markPaidMutation.isPending}>
+                      <ActionLabel pending={markPaidMutation.isPending} idle="Confirm" busy="Saving..." />
                     </button>
                   </form>
                 )}
@@ -331,11 +332,16 @@ export function OwnerFinancialsPanel({
             <span>Description</span>
             <input required minLength={3} value={expDesc} onChange={(e) => setExpDesc(e.target.value)} />
           </label>
-          <button type="submit" className="cs-btn cs-btn-secondary">
-            Record Facility Expense
+          <button type="submit" className="cs-btn cs-btn-secondary" disabled={createExpenseMutation.isPending}>
+            <ActionLabel pending={createExpenseMutation.isPending} idle="Record Facility Expense" busy="Saving..." />
           </button>
         </form>
 
+        {expensesQuery.isLoading && <InlineSkeleton label="Loading facility expenses..." />}
+        {expensesQuery.isError && !expensesQuery.data && <LoadError retry={() => void expensesQuery.refetch()} />}
+        {expensesQuery.data?.items.length === 0 && (
+          <EmptyState title="No expenses recorded" description="Use the form above to record a facility expense." />
+        )}
         {(expensesQuery.data?.items ?? []).map((ex) => (
           <div key={ex.id} className="cs-member-row" style={{ marginBottom: "0.45rem" }}>
             <div>
@@ -346,6 +352,7 @@ export function OwnerFinancialsPanel({
                 <button
                   type="button"
                   className="cs-btn cs-btn-secondary"
+                  disabled={reviewExpenseMutation.isPending}
                   onClick={() => reviewExpenseMutation.mutate({ id: ex.id, decision: "approved" })}
                 >
                   Approve
@@ -353,6 +360,7 @@ export function OwnerFinancialsPanel({
                 <button
                   type="button"
                   className="cs-btn cs-btn-quiet"
+                  disabled={reviewExpenseMutation.isPending}
                   onClick={() => reviewExpenseMutation.mutate({ id: ex.id, decision: "rejected" })}
                 >
                   Reject

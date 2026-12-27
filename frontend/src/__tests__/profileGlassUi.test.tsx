@@ -63,6 +63,8 @@ describe("Topbar Sign-Out Removal, Edit Profile Modal, Image Upload, Close (x) B
   });
 
   it("opens ProfileEditModal with x close button and reveals Save updated profile only when edits or photo changes are made", async () => {
+    let finishSave!: () => void;
+    const pendingSave = new Promise<void>((resolve) => { finishSave = resolve; });
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/api/v1/profile/avatar") && (!init?.method || init.method === "GET")) {
@@ -91,6 +93,7 @@ describe("Topbar Sign-Out Removal, Edit Profile Modal, Image Upload, Close (x) B
         );
       }
       if (url.endsWith("/api/v1/profile/me") && init?.method === "PATCH") {
+        await pendingSave;
         return new Response(
           JSON.stringify({
             user_id: "u-1",
@@ -142,10 +145,15 @@ describe("Topbar Sign-Out Removal, Edit Profile Modal, Image Upload, Close (x) B
     const saveBtn = screen.getByTestId("modal-save-profile-btn");
     expect(saveBtn).toHaveTextContent(/save updated profile/i);
     fireEvent.click(saveBtn);
+    expect(screen.getByTestId("modal-profile-fullname")).toBeDisabled();
+    expect(screen.getByTestId("modal-profile-phone")).toBeDisabled();
+    expect(screen.getByTestId("portal-sidebar")).toHaveTextContent("Dr. Synthetic Updated");
+    finishSave();
 
     await waitFor(() => {
       expect(screen.getByText(/profile updated and audited successfully/i)).toBeInTheDocument();
     });
+    expect(screen.getByTestId("modal-profile-fullname")).toBeEnabled();
 
     expect(
       fetchMock.mock.calls.some(
