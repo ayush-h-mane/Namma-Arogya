@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { LoadError } from "../LoadError";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -202,7 +203,12 @@ export function PatientV3Panel() {
 
       <section className="cs-card">
         <h2>Family &amp; Dependent Links</h2>
-        <form onSubmit={handleLinkSubmit} className="cs-form" style={{ marginBottom: "1rem" }}>
+        <DraftForm
+          draft="family"
+          fields={{
+            depId: [depId, setDepId],
+            relationship: [relationship, setRelationship],
+          }} onSubmit={handleLinkSubmit} className="cs-form" style={{ marginBottom: "1rem" }}>
           <div className="cs-grid-2">
             <label className="cs-field" htmlFor="fam-dep-id">
               <span>Dependent Patient ID</span>
@@ -255,7 +261,7 @@ export function PatientV3Panel() {
           >
             {createFamilyMutation.isPending ? "Linking..." : "Link Family Member"}
           </button>
-        </form>
+        </DraftForm>
 
         {familyQuery.isLoading ? (
           <InlineSkeleton label="Loading records..." />

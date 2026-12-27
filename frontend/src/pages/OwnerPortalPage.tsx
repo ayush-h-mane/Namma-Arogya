@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -562,7 +563,15 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                   Provisions a verified Namma Arogya doctor account linked directly to this facility.
                   The doctor can immediately sign in through the Doctor Portal.
                 </p>
-                <form
+                <DraftForm
+                  draft="onboard-doctor" clinic={activeFacility?.clinic_id}
+                  fields={{
+                    docName: [docName, setDocName],
+                    docRegNo: [docRegNo, setDocRegNo],
+                    docEmail: [docEmail, setDocEmail],
+                    docDiscipline: [docDiscipline, setDocDiscipline],
+                    docSpecialty: [docSpecialty, setDocSpecialty],
+                  }}
                   className="cs-form"
                   onSubmit={(e: FormEvent) => {
                     e.preventDefault();
@@ -638,7 +647,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       <ActionLabel pending={onboardDoctorMutation.isPending} idle="Onboard Verified Doctor" busy="Onboarding..." />
                     </button>
                   </div>
-                </form>
+                </DraftForm>
               </section>
             )}
 
@@ -648,7 +657,14 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                 <p className="cs-muted">
                   Provision clinic-scoped accounts for nurses, pharmacists, or clinic administrators.
                 </p>
-                <form
+                <DraftForm
+                  draft="onboard-staff" clinic={activeFacility?.clinic_id}
+                  fields={{
+                    staffName: [staffName, setStaffName],
+                    staffRole: [staffRole, setStaffRole],
+                    staffEmail: [staffEmail, setStaffEmail],
+                    staffLicense: [staffLicense, setStaffLicense],
+                  }}
                   className="cs-form"
                   onSubmit={(e: FormEvent) => {
                     e.preventDefault();
@@ -725,14 +741,24 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       <ActionLabel pending={onboardStaffMutation.isPending} idle="Onboard Staff Member" busy="Onboarding..." />
                     </button>
                   </div>
-                </form>
+                </DraftForm>
               </section>
             )}
 
             {activeTab === "add_facility" && (
               <section className="cs-card">
                 <h2>Register Another Clinic or Hospital Branch</h2>
-                <form
+                <DraftForm
+                  draft="owner-facility"
+                  fields={{
+                    facName: [facName, setFacName],
+                    facType: [facType, setFacType],
+                    facLicense: [facLicense, setFacLicense],
+                    facPhone: [facPhone, setFacPhone],
+                    facCity: [facCity, setFacCity],
+                    facState: [facState, setFacState],
+                    facAddress: [facAddress, setFacAddress],
+                  }}
                   className="cs-form"
                   onSubmit={(e: FormEvent) => {
                     e.preventDefault();
@@ -826,7 +852,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       <ActionLabel pending={addFacilityMutation.isPending} idle="Register Facility Branch" busy="Registering..." />
                     </button>
                   </div>
-                </form>
+                </DraftForm>
               </section>
             )}
 

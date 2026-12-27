@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -416,7 +417,14 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
                         )}
 
                         {dispensingRxId === rx.id && (
-                          <form
+                          <DraftForm
+                            draft="dispense" clinic={activeClinicId} context={rx.id}
+                            fields={{
+                              dispenseStatus: [dispenseStatus, setDispenseStatus],
+                              batchReference: [batchReference, setBatchReference],
+                              dispensedSummary: [dispensedSummary, setDispensedSummary],
+                              pharmacistNotes: [pharmacistNotes, setPharmacistNotes],
+                            }}
                             onSubmit={(e) => handleDispenseSubmit(e, rx.id)}
                             className="cs-form"
                             style={{
@@ -489,7 +497,7 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
                                 Cancel
                               </button>
                             </div>
-                          </form>
+                          </DraftForm>
                         )}
                       </article>
                     ))}

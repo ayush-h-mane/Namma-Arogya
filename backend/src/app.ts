@@ -40,6 +40,7 @@ import {
   type DoctorRepository,
 } from "./doctorRepository.js";
 import { FieldEncryptionError } from "./fieldCrypto.js";
+import { accessDraft, draftSchema, hasDraftGrant } from "./formDrafts.js";
 import { FinancialsPortalError, type FinancialsRepository } from "./financialsRepository.js";
 import {
   executeIdempotent,
@@ -2117,7 +2118,8 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
       }
 
       // GET /api/v1/auth/me (patient + verified doctor portal context)
-      if (pathname === "/api/v1/auth/me" && method === "GET") {
+      const draftRequest = pathname === "/api/v1/profile/drafts" && method === "POST";
+      if ((pathname === "/api/v1/auth/me" && method === "GET") || draftRequest) {
         const cookieHeader = getHeader(req, "cookie");
         const user = await deps.auth.getAuthenticatedUser(cookieHeader);
         if (!user) {
@@ -2199,6 +2201,44 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
               factors: [],
               remaining_recovery_codes: 0,
             };
+        if (draftRequest) {
+          if (mfaStatus.mfa_required || getHeader(req, "x-draft-request") !== "1") {
+            sendJson(res, 403, { code: "DRAFT_ACCESS_DENIED" }, requestId);
+            return;
+          }
+          const parsed = draftSchema.safeParse(await readShieldedJson(req));
+          if (!parsed.success) {
+            sendJson(res, 400, { code: "INVALID_DRAFT" }, requestId);
+            return;
+          }
+          const input = parsed.data;
+          const member = (list: readonly { clinic_id: string }[]) =>
+            list.some((entry) => entry.clinic_id === input.clinic);
+          const profile = input.form === "account-profile";
+          const allowed = {
+            portal: !input.clinic,
+            c: isVerifiedDoctor && (profile || (doctorCtx.activeSession != null &&
+              [doctorCtx.activeSession.clinic_slug, doctorCtx.activeSession.clinic_id].includes(input.clinic))),
+            nurse: isActiveNurse && (profile || member(nurseCtx.clinics)),
+            manager: isActiveManager && (profile || member(managerCtx.clinics)),
+            pharmacy: isActivePharmacist && (profile || member(pharmacistCtx.clinics)),
+            reception: isActiveReceptionist && (profile || member(receptionCtx.clinics)),
+            lab: isActiveLabTech && (profile || member(labCtx.clinics)),
+            platform: isPlatformAdmin,
+            insurance: isActiveInsurer,
+            owner: isClinicOwner && (input.portal !== "owner" || profile ||
+              input.form === "owner-facility" ||
+              member(await deps.ownerRepo!.listOwnedFacilities(user.id))),
+          };
+          if (!allowed[input.portal] || (input.portal === "c" && !profile &&
+              !(await hasDraftGrant(user.id, doctorCtx.activeSession!.clinic_id, input.context)))) {
+            sendJson(res, 403, { code: "DRAFT_ACCESS_DENIED" }, requestId);
+            return;
+          }
+          const draft = await accessDraft(user.id, input);
+          sendJson(res, draft.status, draft.body, requestId);
+          return;
+        }
         sendJson(
           res,
           200,

@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { ActionLabel } from "../ActionLabel";
 import { LoadError } from "../LoadError";
 import { InlineSkeleton } from "../InlineSkeleton";
@@ -189,7 +190,15 @@ export function OwnerFinancialsPanel({
 
       <section className="cs-card">
         <h3>Staff Payroll — {clinicName}</h3>
-        <form
+        <DraftForm
+          draft="staff-payroll" clinic={clinicId}
+          fields={{
+            payStaffId: [payStaffId, setPayStaffId],
+            payPeriod: [payPeriod, setPayPeriod],
+            baseRupees: [baseRupees, setBaseRupees],
+            allowRupees: [allowRupees, setAllowRupees],
+            deductRupees: [deductRupees, setDeductRupees],
+          }}
           className="cs-form"
           style={{ marginBottom: "1rem" }}
           onSubmit={(e: FormEvent) => {
@@ -237,7 +246,7 @@ export function OwnerFinancialsPanel({
           <button type="submit" className="cs-btn cs-btn-primary" disabled={createPayrollMutation.isPending}>
             <ActionLabel pending={createPayrollMutation.isPending} idle="Add Payroll Record" busy="Saving..." />
           </button>
-        </form>
+        </DraftForm>
 
         {payrollQuery.isLoading ? (
           <InlineSkeleton label="Loading records..." />
@@ -267,7 +276,11 @@ export function OwnerFinancialsPanel({
                   </button>
                 )}
                 {payingId === pr.id && (
-                  <form
+                  <DraftForm
+                    draft="staff-paid" clinic={clinicId} context={pr.id}
+                    fields={{
+                      payRef: [payRef, setPayRef],
+                    }}
                     className="cs-inline-form"
                     style={{ marginTop: "0.5rem" }}
                     onSubmit={(e) => {
@@ -285,7 +298,7 @@ export function OwnerFinancialsPanel({
                     <button type="submit" className="cs-btn cs-btn-primary" disabled={markPaidMutation.isPending}>
                       <ActionLabel pending={markPaidMutation.isPending} idle="Confirm" busy="Saving..." />
                     </button>
-                  </form>
+                  </DraftForm>
                 )}
               </article>
             ))}
@@ -295,7 +308,15 @@ export function OwnerFinancialsPanel({
 
       <section className="cs-card">
         <h3>Expenses Ledger — {clinicName}</h3>
-        <form
+        <DraftForm
+          draft="expense" clinic={clinicId}
+          fields={{
+            expCategory: [expCategory, setExpCategory],
+            expVendor: [expVendor, setExpVendor],
+            expRupees: [expRupees, setExpRupees],
+            expDate: [expDate, setExpDate],
+            expDesc: [expDesc, setExpDesc],
+          }}
           className="cs-form"
           style={{ marginBottom: "1rem" }}
           onSubmit={(e: FormEvent) => {
@@ -335,7 +356,7 @@ export function OwnerFinancialsPanel({
           <button type="submit" className="cs-btn cs-btn-secondary" disabled={createExpenseMutation.isPending}>
             <ActionLabel pending={createExpenseMutation.isPending} idle="Record Facility Expense" busy="Saving..." />
           </button>
-        </form>
+        </DraftForm>
 
         {expensesQuery.isLoading && <InlineSkeleton label="Loading facility expenses..." />}
         {expensesQuery.isError && !expensesQuery.data && <LoadError retry={() => void expensesQuery.refetch()} />}

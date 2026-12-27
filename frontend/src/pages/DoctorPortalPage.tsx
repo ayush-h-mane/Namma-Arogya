@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -244,6 +245,47 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
       setLookupError(null);
       setActionError(null);
       setActionMessage(null);
+      if (activePatient?.patient_id !== patientHeader.patient_id) {
+        // Parent state survives a patient switch. Never seed another patient's
+        // form (or their autosave) with the previous patient's values.
+        setDiscipline("medical");
+        setChiefComplaint("");
+        setExamAnalysis("");
+        setPrivateNotes("");
+        setFinalizeImmediately(false);
+        setRxEncounterId(null);
+        setMedName("");
+        setMedDosage("");
+        setMedFreq("");
+        setMedDuration("");
+        setMedInstructions("");
+        setRxNotes("");
+        setAddendumTarget(null);
+        setAddendumReason("");
+        setAddendumText("");
+        setHistCategory("medical_condition");
+        setHistTitle("");
+        setHistStatus("active");
+        setHistDetails("");
+        setApptStart("");
+        setApptVisitType("follow_up");
+        setApptNotes("");
+        setRepEncounterId("");
+        setRepFile(null);
+        setRepCategory("lab");
+        setRepTitle("");
+        setRetractReportId(null);
+        setRetractReason("");
+        setTaskTitle("");
+        setTaskType("vitals");
+        setTaskPriority("routine");
+        setTaskInstructions("");
+        setLabEncounterId("");
+        setLabTestName("");
+        setLabCategory("lab");
+        setLabPriority("routine");
+        setLabInstructions("");
+      }
       setActivePatient(patientHeader);
       setActiveTab("timeline");
     },
@@ -1046,7 +1088,16 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                 ))}
 
                                 {rxEncounterId === enc.id && (
-                                  <form
+                                  <DraftForm
+                                    draft="rx" clinic={clinicSlug} context={JSON.stringify([activePatient.patient_id, enc.id])}
+                                    fields={{
+                                      medName: [medName, setMedName],
+                                      medDosage: [medDosage, setMedDosage],
+                                      medFreq: [medFreq, setMedFreq],
+                                      medDuration: [medDuration, setMedDuration],
+                                      medInstructions: [medInstructions, setMedInstructions],
+                                      rxNotes: [rxNotes, setRxNotes],
+                                    }}
                                     className="cs-form"
                                     style={{ marginTop: "0.85rem" }}
                                     onSubmit={(e) => {
@@ -1125,12 +1176,17 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                         Cancel
                                       </button>
                                     </div>
-                                  </form>
+                                  </DraftForm>
                                 )}
 
                                 {addendumTarget?.type === "encounter" &&
                                   addendumTarget.id === enc.id && (
-                                    <form
+                                    <DraftForm
+                                      draft="addendum" clinic={clinicSlug} context={JSON.stringify([activePatient.patient_id, enc.id])}
+                                      fields={{
+                                        addendumReason: [addendumReason, setAddendumReason],
+                                        addendumText: [addendumText, setAddendumText],
+                                      }}
                                       className="cs-form"
                                       style={{ marginTop: "0.85rem" }}
                                       onSubmit={(e) => {
@@ -1174,7 +1230,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                           Cancel
                                         </button>
                                       </div>
-                                    </form>
+                                    </DraftForm>
                                   )}
                               </article>
                             ))}
@@ -1184,7 +1240,14 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                     )}
 
                     {activeTab === "encounter" && (
-                      <form
+                      <DraftForm
+                        draft="encounter" clinic={clinicSlug} context={activePatient.patient_id}
+                        fields={{
+                          discipline: [discipline, setDiscipline],
+                          chiefComplaint: [chiefComplaint, setChiefComplaint],
+                          examAnalysis: [examAnalysis, setExamAnalysis],
+                          privateNotes: [privateNotes, setPrivateNotes],
+                        }}
                         className="cs-form"
                         style={{ marginTop: "1rem" }}
                         onSubmit={(e) => {
@@ -1251,12 +1314,19 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                         >
                           {finalizeImmediately ? "Save & Finalize Encounter" : "Save Draft Encounter"}
                         </button>
-                      </form>
+                      </DraftForm>
                     )}
 
                     {activeTab === "history" && (
                       <div style={{ marginTop: "1rem" }}>
-                        <form
+                        <DraftForm
+                          draft="history" clinic={clinicSlug} context={activePatient.patient_id}
+                          fields={{
+                            histCategory: [histCategory, setHistCategory],
+                            histStatus: [histStatus, setHistStatus],
+                            histTitle: [histTitle, setHistTitle],
+                            histDetails: [histDetails, setHistDetails],
+                          }}
                           className="cs-form"
                           onSubmit={(e) => {
                             e.preventDefault();
@@ -1326,7 +1396,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                           >
                             Save History / Surgery Entry
                           </button>
-                        </form>
+                        </DraftForm>
 
                         <h4 style={{ marginTop: "1.25rem" }}>
                           Recorded Medical, Dental &amp; Surgical History
@@ -1351,7 +1421,15 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
 
                     {activeTab === "reports" && (
                       <div style={{ marginTop: "1rem" }}>
-                        <form
+                        <DraftForm
+                          draft="order" clinic={clinicSlug} context={activePatient.patient_id}
+                          fields={{
+                            labEncounterId: [labEncounterId, setLabEncounterId],
+                            labTestName: [labTestName, setLabTestName],
+                            labCategory: [labCategory, setLabCategory],
+                            labPriority: [labPriority, setLabPriority],
+                            labInstructions: [labInstructions, setLabInstructions],
+                          }}
                           className="cs-form"
                           style={{ marginBottom: "1.25rem", paddingBottom: "1rem", borderBottom: "1px solid var(--na-border)" }}
                           onSubmit={(e) => {
@@ -1450,7 +1528,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                               ? "Submitting Order..."
                               : "Send Test Order to Clinic Lab"}
                           </button>
-                        </form>
+                        </DraftForm>
 
                         {labOrdersQuery.isLoading && <InlineSkeleton label="Loading lab orders..." />}
                         {labOrdersQuery.isError && !labOrdersQuery.data && <LoadError retry={() => void labOrdersQuery.refetch()} />}
@@ -1477,7 +1555,13 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                           </div>
                         )}
 
-                        <form
+                        <DraftForm
+                          draft="report" clinic={clinicSlug} context={activePatient.patient_id}
+                          fields={{
+                            repEncounterId: [repEncounterId, setRepEncounterId],
+                            repCategory: [repCategory, setRepCategory],
+                            repTitle: [repTitle, setRepTitle],
+                          }}
                           className="cs-form"
                           onSubmit={(e) => {
                             e.preventDefault();
@@ -1562,7 +1646,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                               ? "Uploading & Verifying Magic Bytes..."
                               : "Upload & Verify Report"}
                           </button>
-                        </form>
+                        </DraftForm>
 
                         <h4 style={{ marginTop: "1.25rem" }}>
                           Patient Diagnostic Reports ({record.reports.length})
@@ -1609,7 +1693,11 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                 </div>
                               </div>
                               {retractReportId === rep.id && (
-                                <form
+                                <DraftForm
+                                  draft="retract" clinic={clinicSlug} context={JSON.stringify([activePatient.patient_id, rep.id])}
+                                  fields={{
+                                    retractReason: [retractReason, setRetractReason],
+                                  }}
                                   className="cs-form"
                                   style={{ marginTop: "0.75rem" }}
                                   onSubmit={(e) => {
@@ -1639,7 +1727,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                                       Cancel
                                     </button>
                                   </div>
-                                </form>
+                                </DraftForm>
                               )}
                             </article>
                           ))}
@@ -1649,7 +1737,13 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
 
                     {activeTab === "appointments" && (
                       <div style={{ marginTop: "1rem" }}>
-                        <form
+                        <DraftForm
+                          draft="appointment" clinic={clinicSlug} context={activePatient.patient_id}
+                          fields={{
+                            apptStart: [apptStart, setApptStart],
+                            apptVisitType: [apptVisitType, setApptVisitType],
+                            apptNotes: [apptNotes, setApptNotes],
+                          }}
                           className="cs-form"
                           onSubmit={(e) => {
                             e.preventDefault();
@@ -1703,7 +1797,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                           >
                             Schedule Appointment
                           </button>
-                        </form>
+                        </DraftForm>
 
                         <h4 style={{ marginTop: "1.25rem" }}>Patient Appointments</h4>
                         <div className="cs-record-list">
@@ -1725,7 +1819,14 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
 
                     {activeTab === "nursing" && (
                       <div style={{ marginTop: "1rem" }}>
-                        <form
+                        <DraftForm
+                          draft="task" clinic={clinicSlug} context={activePatient.patient_id}
+                          fields={{
+                            taskTitle: [taskTitle, setTaskTitle],
+                            taskType: [taskType, setTaskType],
+                            taskPriority: [taskPriority, setTaskPriority],
+                            taskInstructions: [taskInstructions, setTaskInstructions],
+                          }}
                           className="cs-form"
                           onSubmit={(e) => {
                             e.preventDefault();
@@ -1798,7 +1899,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                               <ActionLabel pending={assignNurseTaskMutation.isPending} idle="Assign Nurse Task" busy="Assigning..." />
                             </button>
                           </div>
-                        </form>
+                        </DraftForm>
 
                         <h4 style={{ marginTop: "1.25rem" }}>
                           Nurse-Recorded Vitals{nurseObsQuery.data && ` (${nurseObsQuery.data.vitals.length})`}

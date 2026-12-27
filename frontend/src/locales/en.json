@@ -1,4 +1,16 @@
 {
+  "draft": {
+    "choose": "Your new edits aren't saved yet. Restore the old draft or replace it with your edits.",
+    "keep": "Save new edits",
+    "pending": "Saving draft…",
+    "saved": "Draft saved for 24 hours",
+    "recover": "A saved draft is available. Restoring replaces the fields in this form.",
+    "error": "Draft unavailable. Keep this tab open and retry.",
+    "conflict": "This draft changed elsewhere. Copy your edits before reopening the form.",
+    "restore": "Restore draft",
+    "discard": "Delete saved draft",
+    "retry": "Retry"
+  },
   "app": {
     "offline": "Offline. Keep this tab open. Changes won’t be sent until you submit again.",
     "reconnected": "Back online. Check any interrupted save before submitting again.",

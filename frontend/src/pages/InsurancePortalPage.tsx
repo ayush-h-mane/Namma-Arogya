@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -357,7 +358,13 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
                       )}
 
                       {decidingId === reqItem.id && (
-                        <form
+                        <DraftForm
+                          draft="decision" context={reqItem.id}
+                          fields={{
+                            decisionChoice: [decisionChoice, setDecisionChoice],
+                            quotedRupees: [quotedRupees, setQuotedRupees],
+                            underwriterNotes: [underwriterNotes, setUnderwriterNotes],
+                          }}
                           onSubmit={(e) => handleDecisionSubmit(e, reqItem.id)}
                           className="cs-form cs-form-animate"
                           style={{ marginTop: "0.85rem" }}
@@ -422,7 +429,7 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
                               Cancel
                             </button>
                           </div>
-                        </form>
+                        </DraftForm>
                       )}
                     </article>
                   );
@@ -434,7 +441,15 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
           <div style={{ display: "grid", gap: "1.2rem" }}>
             <section className="cs-card" data-testid="insurance-create-plan-card">
               <h2>Publish Health Insurance Plan</h2>
-              <form onSubmit={handleCreatePlanSubmit} className="cs-form">
+              <DraftForm
+                draft="plan"
+                fields={{
+                  planCode: [planCode, setPlanCode],
+                  planName: [planName, setPlanName],
+                  sumInsuredRupees: [sumInsuredRupees, setSumInsuredRupees],
+                  premiumRupees: [premiumRupees, setPremiumRupees],
+                  waitingDays: [waitingDays, setWaitingDays],
+                }} onSubmit={handleCreatePlanSubmit} className="cs-form">
                 <div className="cs-grid-2">
                   <label className="cs-field" htmlFor="ins-plan-code">
                     <span>Plan code</span>
@@ -514,7 +529,7 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
                 >
                   <ActionLabel pending={createPlanMutation.isPending} idle="Create Plan" busy="Publishing plan..." />
                 </button>
-              </form>
+              </DraftForm>
             </section>
 
             <section className="cs-card">

@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -232,7 +233,11 @@ export function PatientInsurancePanel() {
             description="Verified IRDAI health insurers will list plans here once active."
           />
         ) : (
-          <form onSubmit={handleApplySubmit} className="cs-form">
+          <DraftForm
+            draft="insurance"
+            fields={{
+              selectedPlanKey: [selectedPlanKey, setSelectedPlanKey],
+            }} onSubmit={handleApplySubmit} className="cs-form">
             <label className="cs-field" htmlFor="patient-ins-plan">
               <span>Select IRDAI Health Insurance Plan</span>
               <select
@@ -271,7 +276,7 @@ export function PatientInsurancePanel() {
             >
               {applyMutation.isPending ? "Submitting..." : "Submit Underwriting Request"}
             </button>
-          </form>
+          </DraftForm>
         )}
       </section>
 

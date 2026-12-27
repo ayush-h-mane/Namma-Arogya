@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { LoadError } from "../LoadError";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -174,7 +175,17 @@ export function PharmacyV3Panel({
         <>
           <section className="cs-card">
             <h2>Add / Update Medicine Batch</h2>
-            <form
+            <DraftForm
+              draft="inventory" clinic={clinicId}
+              fields={{
+                medName: [medName, setMedName],
+                genericName: [genericName, setGenericName],
+                batchNo: [batchNo, setBatchNo],
+                expiryDate: [expiryDate, setExpiryDate],
+                qty: [qty, setQty],
+                reorder: [reorder, setReorder],
+                unitRupees: [unitRupees, setUnitRupees],
+              }}
               className="cs-form"
               onSubmit={(e: FormEvent) => {
                 e.preventDefault();
@@ -213,7 +224,7 @@ export function PharmacyV3Panel({
               <button type="submit" className="cs-btn cs-btn-primary">
                 Save Inventory Batch
               </button>
-            </form>
+            </DraftForm>
           </section>
 
           <section className="cs-card">
@@ -271,7 +282,14 @@ export function PharmacyV3Panel({
       {section === "substitutions" && (
         <section className="cs-card">
           <h2>Request Doctor Substitution Approval</h2>
-          <form
+          <DraftForm
+            draft="substitution" clinic={clinicId}
+            fields={{
+              rxId: [rxId, setRxId],
+              origMed: [origMed, setOrigMed],
+              propMed: [propMed, setPropMed],
+              subReason: [subReason, setSubReason],
+            }}
             className="cs-form"
             style={{ marginBottom: "1rem" }}
             onSubmit={(e: FormEvent) => {
@@ -300,7 +318,7 @@ export function PharmacyV3Panel({
             <button type="submit" className="cs-btn cs-btn-primary">
               Send to Prescribing Doctor
             </button>
-          </form>
+          </DraftForm>
 
           {(subsQuery.data?.items ?? []).map((s) => (
             <div key={s.id} className="cs-member-row" style={{ marginBottom: "0.45rem" }}>
@@ -319,7 +337,17 @@ export function PharmacyV3Panel({
       {section === "bills" && (
         <section className="cs-card">
           <h2>Pharmacy GST Billing</h2>
-          <form
+          <DraftForm
+            draft="bill" clinic={clinicId}
+            fields={{
+              billPatientId: [billPatientId, setBillPatientId],
+              billMed: [billMed, setBillMed],
+              billBatch: [billBatch, setBillBatch],
+              billQty: [billQty, setBillQty],
+              billUnitRupees: [billUnitRupees, setBillUnitRupees],
+              payMethod: [payMethod, setPayMethod],
+              payRef: [payRef, setPayRef],
+            }}
             className="cs-form"
             style={{ marginBottom: "1rem" }}
             onSubmit={(e: FormEvent) => {
@@ -373,7 +401,7 @@ export function PharmacyV3Panel({
             <button type="submit" className="cs-btn cs-btn-primary">
               Issue GST Pharmacy Bill
             </button>
-          </form>
+          </DraftForm>
 
           {(billsQuery.data?.items ?? []).map((pb) => (
             <div key={pb.id} className="cs-member-row" style={{ marginBottom: "0.45rem" }}>

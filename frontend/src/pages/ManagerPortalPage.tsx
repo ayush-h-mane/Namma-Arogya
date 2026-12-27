@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { ActionLabel } from "../components/ActionLabel";
@@ -499,7 +500,15 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
           <div style={{ display: "grid", gap: "1.2rem" }}>
             <section className="cs-card">
               <h2>Schedule Staff Shift</h2>
-              <form
+              <DraftForm
+                draft="shift" clinic={activeClinicId}
+                fields={{
+                  shiftStaffId: [shiftStaffId, setShiftStaffId],
+                  shiftWard: [shiftWard, setShiftWard],
+                  shiftLabel: [shiftLabel, setShiftLabel],
+                  shiftDate: [shiftDate, setShiftDate],
+                  shiftNotes: [shiftNotes, setShiftNotes],
+                }}
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
                   shiftMutation.mutate();
@@ -572,7 +581,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                 >
                   <ActionLabel pending={shiftMutation.isPending} idle="Assign Shift" busy="Saving shift..." />
                 </button>
-              </form>
+              </DraftForm>
             </section>
 
             <section className="cs-card">
@@ -636,7 +645,14 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
           <div style={{ display: "grid", gap: "1.2rem" }}>
             <section className="cs-card">
               <h2>Register Ward Bed</h2>
-              <form
+              <DraftForm
+                draft="bed" clinic={activeClinicId}
+                fields={{
+                  bedWard: [bedWard, setBedWard],
+                  bedCode: [bedCode, setBedCode],
+                  bedType: [bedType, setBedType],
+                  bedRateRupees: [bedRateRupees, setBedRateRupees],
+                }}
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
                   createBedMutation.mutate();
@@ -698,7 +714,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                 >
                   <ActionLabel pending={createBedMutation.isPending} idle="Add Bed" busy="Adding bed..." />
                 </button>
-              </form>
+              </DraftForm>
             </section>
 
             <section className="cs-card">
@@ -772,7 +788,15 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
           <div style={{ display: "grid", gap: "1.2rem" }}>
             <section className="cs-card">
               <h2>Create Staff Payroll Entry</h2>
-              <form
+              <DraftForm
+                draft="payroll" clinic={activeClinicId}
+                fields={{
+                  payStaffId: [payStaffId, setPayStaffId],
+                  payPeriod: [payPeriod, setPayPeriod],
+                  baseSalaryRupees: [baseSalaryRupees, setBaseSalaryRupees],
+                  allowancesRupees: [allowancesRupees, setAllowancesRupees],
+                  deductionsRupees: [deductionsRupees, setDeductionsRupees],
+                }}
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
                   createPayrollMutation.mutate();
@@ -845,7 +869,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                 >
                   <ActionLabel pending={createPayrollMutation.isPending} idle="Create Payroll Record" busy="Creating..." />
                 </button>
-              </form>
+              </DraftForm>
             </section>
 
             <section className="cs-card">
@@ -893,7 +917,11 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                         </button>
                       )}
                       {payingPayrollId === pr.id && (
-                        <form
+                        <DraftForm
+                          draft="salary" clinic={activeClinicId} context={pr.id}
+                          fields={{
+                            payRef: [payRef, setPayRef],
+                          }}
                           onSubmit={(e) => {
                             e.preventDefault();
                             markPayrollPaidMutation.mutate(pr.id);
@@ -918,7 +946,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                           >
                             Cancel
                           </button>
-                        </form>
+                        </DraftForm>
                       )}
                     </article>
                   ))}
@@ -932,7 +960,16 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
           <div style={{ display: "grid", gap: "1.2rem" }}>
             <section className="cs-card">
               <h2>Record Hospital Expense</h2>
-              <form
+              <DraftForm
+                draft="expense" clinic={activeClinicId}
+                fields={{
+                  expCategory: [expCategory, setExpCategory],
+                  expVendor: [expVendor, setExpVendor],
+                  expAmountRupees: [expAmountRupees, setExpAmountRupees],
+                  expDate: [expDate, setExpDate],
+                  expDesc: [expDesc, setExpDesc],
+                  expRef: [expRef, setExpRef],
+                }}
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
                   createExpenseMutation.mutate();
@@ -1012,7 +1049,7 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                 >
                   <ActionLabel pending={createExpenseMutation.isPending} idle="Record Expense" busy="Recording..." />
                 </button>
-              </form>
+              </DraftForm>
             </section>
 
             <section className="cs-card">

@@ -1,3 +1,4 @@
+import { DraftForm } from "./DraftForm";
 import { ActionLabel } from "./ActionLabel";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -161,6 +162,7 @@ export function ProfileEditModal({
       setPendingPhoto(null);
       setRemovePhotoRequested(false);
       setSuccess(t("portal.profileSaved"));
+      return true;
     } catch (err) {
       setError(err instanceof ApiProblemError ? err.detail : "Unable to update profile.");
     } finally {
@@ -188,7 +190,12 @@ export function ProfileEditModal({
       ) : !profile ? (
         <p role="alert">{error ?? "Unable to load profile details."}</p>
       ) : (
-        <form className="cs-form" aria-busy={saving} onSubmit={(e) => void handleSave(e)}>
+        <DraftForm
+          draft="account-profile"
+          fields={{
+            fullName: [fullName, setFullName],
+            contactPhone: [contactPhone, setContactPhone],
+          }} className="cs-form" aria-busy={saving} onSubmit={handleSave}>
           <div className="cs-profile-photo-row">
             <div className="cs-avatar-circle cs-avatar-lg" aria-label="Profile photo preview">
               {currentAvatarPreview ? (
@@ -297,7 +304,7 @@ export function ProfileEditModal({
               </button>
             )}
           </div>
-        </form>
+        </DraftForm>
       )}
     </ModalDialog>
   );

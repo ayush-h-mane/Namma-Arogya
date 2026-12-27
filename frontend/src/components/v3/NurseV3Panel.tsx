@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { LoadError } from "../LoadError";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -108,7 +109,13 @@ export function NurseV3Panel({ clinicId, tasks }: NurseV3PanelProps) {
 
       <section className="cs-card">
         <h2>Record Nursing Shift Handover</h2>
-        <form
+        <DraftForm
+          draft="handover" clinic={clinicId}
+          fields={{
+            wardName: [wardName, setWardName],
+            shiftLabel: [shiftLabel, setShiftLabel],
+            handoverNotes: [handoverNotes, setHandoverNotes],
+          }}
           className="cs-form"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
@@ -144,7 +151,7 @@ export function NurseV3Panel({ clinicId, tasks }: NurseV3PanelProps) {
           <button type="submit" className="cs-btn cs-btn-primary">
             Submit Shift Handover
           </button>
-        </form>
+        </DraftForm>
 
         <h3 style={{ marginTop: "1.1rem" }}>Shift Handovers ({handoversQuery.data?.items.length ?? 0})</h3>
         {handoversQuery.isLoading ? (
@@ -187,7 +194,13 @@ export function NurseV3Panel({ clinicId, tasks }: NurseV3PanelProps) {
         {openTasks.length === 0 ? (
           <p className="cs-muted">No pending or in-progress tasks to escalate.</p>
         ) : (
-          <form
+          <DraftForm
+            draft="escalation" clinic={clinicId}
+            fields={{
+              escTaskId: [escTaskId, setEscTaskId],
+              escSeverity: [escSeverity, setEscSeverity],
+              escReason: [escReason, setEscReason],
+            }}
             className="cs-form"
             style={{ marginBottom: "1rem" }}
             onSubmit={(e: FormEvent) => {
@@ -232,7 +245,7 @@ export function NurseV3Panel({ clinicId, tasks }: NurseV3PanelProps) {
             <button type="submit" className="cs-btn cs-btn-danger">
               Escalate Task
             </button>
-          </form>
+          </DraftForm>
         )}
 
         <h3>Recent Escalations ({escalationsQuery.data?.items.length ?? 0})</h3>

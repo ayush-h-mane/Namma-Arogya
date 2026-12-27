@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -192,7 +193,12 @@ export function DoctorInsurancePanel({
                 </div>
 
                 {resolvingEntryId === c.history_entry_id && (
-                  <form
+                  <DraftForm
+                    draft="condition" clinic={clinicSlug} context={JSON.stringify([patientId, c.history_entry_id])}
+                    fields={{
+                      resolutionStatus: [resolutionStatus, setResolutionStatus],
+                      resolutionNotes: [resolutionNotes, setResolutionNotes],
+                    }}
                     className="cs-form cs-form-animate"
                     style={{ marginTop: "0.75rem" }}
                     onSubmit={(e: FormEvent) => {
@@ -243,7 +249,7 @@ export function DoctorInsurancePanel({
                         Cancel
                       </button>
                     </div>
-                  </form>
+                  </DraftForm>
                 )}
               </article>
             ))}
@@ -251,7 +257,13 @@ export function DoctorInsurancePanel({
         )}
       </div>
 
-      <form
+      <DraftForm
+        draft="clearance" clinic={clinicSlug} context={patientId}
+        fields={{
+          clearanceStatus: [clearanceStatus, setClearanceStatus],
+          validDays: [validDays, setValidDays],
+          clearanceRemarks: [clearanceRemarks, setClearanceRemarks],
+        }}
         className="cs-form cs-record-item"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
@@ -310,7 +322,7 @@ export function DoctorInsurancePanel({
             ? "Issuing Certificate..."
             : "Issue Clearance Certificate"}
         </button>
-      </form>
+      </DraftForm>
 
       {data.clearance_certificates.length > 0 && (
         <div>

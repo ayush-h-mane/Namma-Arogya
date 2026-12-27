@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -441,7 +442,12 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
                   </div>
 
                   {uploadingOrderId === order.id && (
-                    <form
+                    <DraftForm
+                      draft="lab-report" clinic={activeClinicId} context={order.id}
+                      fields={{
+                        reportTitle: [reportTitle, setReportTitle],
+                        techNotes: [techNotes, setTechNotes],
+                      }}
                       onSubmit={(e) => handleUploadSubmit(e, order.id)}
                       className="cs-form"
                       style={{
@@ -505,7 +511,7 @@ export function LabPortalPage({ securityChannel }: LabPortalPageProps) {
                           Cancel
                         </button>
                       </div>
-                    </form>
+                    </DraftForm>
                   )}
                 </article>
               ))}

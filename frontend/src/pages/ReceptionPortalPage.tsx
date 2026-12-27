@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { InlineSkeleton } from "../components/InlineSkeleton";
 import { ActionLabel } from "../components/ActionLabel";
@@ -717,7 +718,16 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                 to onboard a doctor first.
               </p>
             ) : (
-              <form
+              <DraftForm
+                draft="booking" clinic={activeClinicId}
+                fields={{
+                  patientIdInput: [patientIdInput, setPatientIdInput],
+                  visitType: [visitType, setVisitType],
+                  startLocal: [startLocal, setStartLocal],
+                  durationMinutes: [durationMinutes, setDurationMinutes],
+                  deskNotes: [deskNotes, setDeskNotes],
+                  selectedDoctorId: [selectedDoctorId, setSelectedDoctorId],
+                }}
                 onSubmit={handleBookSubmit}
                 className="cs-form"
                 style={{ marginTop: "1.15rem" }}
@@ -830,7 +840,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                       ? "Confirm Walk-In & Issue Queue Token"
                       : "Schedule Appointment"}
                 </button>
-              </form>
+              </DraftForm>
             )}
           </section>
         )}
@@ -864,7 +874,16 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
               </div>
             )}
 
-            <form
+            <DraftForm
+              draft="bill" clinic={activeClinicId}
+              fields={{
+                billPatientId: [billPatientId, setBillPatientId],
+                billDiscountRupees: [billDiscountRupees, setBillDiscountRupees],
+                billPayMethod: [billPayMethod, setBillPayMethod],
+                billPayRef: [billPayRef, setBillPayRef],
+                billNotes: [billNotes, setBillNotes],
+                billItems: [billItems, setBillItems],
+              }}
               className="cs-form"
               style={{ marginBottom: "1.35rem", paddingBottom: "1rem", borderBottom: "1px solid var(--na-border)" }}
               onSubmit={(e) => {
@@ -1073,7 +1092,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
               >
                 <ActionLabel pending={createBillMutation.isPending} idle="Issue Clinic Invoice / Receipt" busy="Issuing Bill..." />
               </button>
-            </form>
+            </DraftForm>
 
             <h3>Facility Bills{billsQuery.data && ` (${billsQuery.data.bills.length})`}</h3>
             {billsQuery.isLoading ? (
@@ -1152,7 +1171,12 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                     </div>
 
                     {payingBillId === bill.id && (
-                      <form
+                      <DraftForm
+                        draft="payment" clinic={activeClinicId} context={bill.id}
+                        fields={{
+                          settleMethod: [settleMethod, setSettleMethod],
+                          settleRef: [settleRef, setSettleRef],
+                        }}
                         className="cs-form"
                         style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px solid var(--na-border)" }}
                         onSubmit={(e) => {
@@ -1191,11 +1215,15 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                             Cancel
                           </button>
                         </div>
-                      </form>
+                      </DraftForm>
                     )}
 
                     {voidingBillId === bill.id && (
-                      <form
+                      <DraftForm
+                        draft="void" clinic={activeClinicId} context={bill.id}
+                        fields={{
+                          voidReason: [voidReason, setVoidReason],
+                        }}
                         className="cs-form"
                         style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px solid var(--na-border)" }}
                         onSubmit={(e) => {
@@ -1221,7 +1249,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                             Cancel
                           </button>
                         </div>
-                      </form>
+                      </DraftForm>
                     )}
                   </article>
                   ))}

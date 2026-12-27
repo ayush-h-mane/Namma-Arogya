@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
@@ -404,7 +405,11 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                           </p>
                         )}
                         {completingTaskId === task.id && (
-                          <form
+                          <DraftForm
+                            draft="complete" clinic={selectedClinicId || workspaceQuery.data.clinics[0]?.clinic_id} context={task.id}
+                            fields={{
+                              completionNote: [completionNote, setCompletionNote],
+                            }}
                             className="cs-form"
                             style={{ marginTop: "0.75rem" }}
                             onSubmit={(e: FormEvent) => {
@@ -440,7 +445,7 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                                 Cancel
                               </button>
                             </div>
-                          </form>
+                          </DraftForm>
                         )}
                       </article>
                     ))}
@@ -456,7 +461,18 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                   Vitals observations are append-only and immediately visible to the treating doctor
                   on the patient chart.
                 </p>
-                <form
+                <DraftForm
+                  draft="vitals" clinic={selectedClinicId || workspaceQuery.data.clinics[0]?.clinic_id} context={linkedTaskId ?? ""}
+                  fields={{
+                    patientIdInput: [patientIdInput, setPatientIdInput],
+                    bpSys: [bpSys, setBpSys],
+                    bpDia: [bpDia, setBpDia],
+                    pulse: [pulse, setPulse],
+                    tempC: [tempC, setTempC],
+                    spo2: [spo2, setSpo2],
+                    weightKg: [weightKg, setWeightKg],
+                    obsNote: [obsNote, setObsNote],
+                  }}
                   className="cs-form"
                   onSubmit={(e: FormEvent) => {
                     e.preventDefault();
@@ -563,7 +579,7 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                       <ActionLabel pending={recordVitalsMutation.isPending} idle="Save Vitals Observation" busy="Saving..." />
                     </button>
                   </div>
-                </form>
+                </DraftForm>
 
                 <h3 style={{ marginTop: "1.5rem" }}>Recent Clinic Vitals Log</h3>
                 {workspaceQuery.data.recent_vitals.length === 0 ? (

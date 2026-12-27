@@ -1,3 +1,4 @@
+import { DraftForm } from "../DraftForm";
 import { LoadError } from "../LoadError";
 import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -286,7 +287,12 @@ export function DoctorV3OpsPanel({
           </form>
         </div>
 
-        <form
+        <DraftForm
+          draft="emergency" clinic={clinicSlug} context={patientId}
+          fields={{
+            urgency: [urgency, setUrgency],
+            overrideReason: [overrideReason, setOverrideReason],
+          }}
           className="cs-form"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
@@ -320,12 +326,18 @@ export function DoctorV3OpsPanel({
           <button type="submit" className="cs-btn cs-btn-danger" disabled={overrideMutation.isPending}>
             Log Immutable Emergency Override
           </button>
-        </form>
+        </DraftForm>
       </section>
 
       <section className="cs-record-item">
         <h3 style={{ marginTop: 0 }}>Inpatient Admissions &amp; Ward Beds</h3>
-        <form
+        <DraftForm
+          draft="admit" clinic={clinicSlug} context={patientId}
+          fields={{
+            admitWard: [admitWard, setAdmitWard],
+            admitBedId: [admitBedId, setAdmitBedId],
+            admitReason: [admitReason, setAdmitReason],
+          }}
           className="cs-form"
           style={{ marginBottom: "0.9rem" }}
           onSubmit={(e: FormEvent) => {
@@ -365,7 +377,7 @@ export function DoctorV3OpsPanel({
           <button type="submit" className="cs-btn cs-btn-primary" disabled={admitMutation.isPending}>
             Admit {patientName}
           </button>
-        </form>
+        </DraftForm>
 
         {admissionsQuery.isLoading ? (
           <InlineSkeleton label="Loading records..." />
@@ -388,22 +400,33 @@ export function DoctorV3OpsPanel({
                   <span className="cs-status-pill">{adm.status}</span>
                 </div>
                 {adm.status === "admitted" && (
-                  <div className="cs-inline-form" style={{ marginTop: "0.5rem" }}>
+                  <DraftForm
+                    draft="discharge" clinic={clinicSlug} context={JSON.stringify([adm.patient_id, adm.id])}
+                    fields={{ notes: [dischargeNotesMap[adm.id] ?? "", (value: string) =>
+                      setDischargeNotesMap((prev) => ({ ...prev, [adm.id]: value }))] }}
+                    className="cs-inline-form"
+                    style={{ marginTop: "0.5rem" }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if ((e.nativeEvent as SubmitEvent).submitter) dischargeMutation.mutate(adm.id);
+                    }}
+                  >
                     <input
                       placeholder="Discharge notes"
+                      onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                       value={dischargeNotesMap[adm.id] ?? ""}
                       onChange={(e) =>
                         setDischargeNotesMap((prev) => ({ ...prev, [adm.id]: e.target.value }))
                       }
                     />
                     <button
-                      type="button"
+                      type="submit"
                       className="cs-btn cs-btn-secondary"
-                      onClick={() => dischargeMutation.mutate(adm.id)}
+                      disabled={dischargeMutation.isPending}
                     >
                       Discharge Patient
                     </button>
-                  </div>
+                  </DraftForm>
                 )}
               </article>
             ))}
@@ -413,7 +436,17 @@ export function DoctorV3OpsPanel({
 
       <section className="cs-record-item">
         <h3 style={{ marginTop: 0 }}>Reusable Prescription Templates &amp; Specialist Referrals</h3>
-        <form
+        <DraftForm
+          draft="template" clinic={clinicSlug} context={patientId}
+          fields={{
+            tplName: [tplName, setTplName],
+            tplMedName: [tplMedName, setTplMedName],
+            tplDosage: [tplDosage, setTplDosage],
+            tplDur: [tplDur, setTplDur],
+            tplFreq: [tplFreq, setTplFreq],
+            tplSpecialty: [tplSpecialty, setTplSpecialty],
+            tplNotes: [tplNotes, setTplNotes],
+          }}
           className="cs-form"
           style={{ marginBottom: "0.9rem" }}
           onSubmit={(e: FormEvent) => {
@@ -471,7 +504,7 @@ export function DoctorV3OpsPanel({
           <button type="submit" className="cs-btn cs-btn-secondary">
             Save Rx Template
           </button>
-        </form>
+        </DraftForm>
 
         {(templatesQuery.data?.items ?? []).map((tpl) => (
           <div key={tpl.id} className="cs-member-row" style={{ marginBottom: "0.45rem" }}>
@@ -488,7 +521,13 @@ export function DoctorV3OpsPanel({
           </div>
         ))}
 
-        <form
+        <DraftForm
+          draft="referral" clinic={clinicSlug} context={patientId}
+          fields={{
+            refSpecialty: [refSpecialty, setRefSpecialty],
+            refUrgency: [refUrgency, setRefUrgency],
+            refReason: [refReason, setRefReason],
+          }}
           className="cs-form"
           style={{ marginTop: "1rem" }}
           onSubmit={(e: FormEvent) => {
@@ -533,7 +572,7 @@ export function DoctorV3OpsPanel({
           <button type="submit" className="cs-btn cs-btn-secondary">
             Send Specialist Referral
           </button>
-        </form>
+        </DraftForm>
 
         {(referralsQuery.data?.items ?? []).length > 0 && (
           <div style={{ marginTop: "0.75rem" }}>

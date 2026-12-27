@@ -1,3 +1,4 @@
+import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -354,6 +355,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
       setPendingAvatarUpload(null);
       setPendingAvatarRemove(false);
       setIsEditingProfile(false);
+      return true;
     } catch (err) {
       setSaveMessage(null);
       setSaveError(err instanceof ApiProblemError ? err.detail : "Unable to update profile.");
@@ -735,7 +737,18 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     </div>
                   </dl>
                 ) : (
-                  <form onSubmit={(e) => void handleSaveProfile(e)} className="cs-form cs-profile-form">
+                  <DraftForm
+                    draft="patient-profile"
+                    fields={{
+                      fullName: [fullName, setFullName],
+                      contactNumber: [contactNumber, setContactNumber],
+                      permanentAddress: [permanentAddress, setPermanentAddress],
+                      preferredLocale: [preferredLocale, setPreferredLocale],
+                      bloodGroup: [bloodGroup, setBloodGroup],
+                      emergencyName: [emergencyName, setEmergencyName],
+                      emergencyPhone: [emergencyPhone, setEmergencyPhone],
+                      knownAllergies: [knownAllergies, setKnownAllergies],
+                    }} onSubmit={handleSaveProfile} className="cs-form cs-profile-form">
                     <div className="cs-profile-photo-row">
                       <div className="cs-avatar-circle cs-avatar-lg" aria-hidden="true">
                         {currentAvatarPreview ? (
@@ -909,7 +922,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                         </button>
                       </div>
                     )}
-                  </form>
+                  </DraftForm>
                 )}
               </section>
             )}
@@ -1180,7 +1193,15 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 ) : !clinicsDirectoryQuery.data?.items.length ? (
                   <EmptyState title="No clinics available" description="Check again later or contact your clinic to book directly." />
                 ) : (
-                <form
+                <DraftForm
+                  draft="appointment"
+                  fields={{
+                    bookClinicId: [bookClinicId, setBookClinicId],
+                    bookDoctorId: [bookDoctorId, setBookDoctorId],
+                    bookStart: [bookStart, setBookStart],
+                    bookVisitType: [bookVisitType, setBookVisitType],
+                    bookNotes: [bookNotes, setBookNotes],
+                  }}
                   className="cs-form"
                   style={{ marginBottom: "1.5rem" }}
                   onSubmit={(e) => {
@@ -1301,7 +1322,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <ActionLabel pending={bookAppointmentMutation.isPending} idle="Book Appointment" busy="Booking..." />
                     </button>
                   </div>
-                </form>
+                </DraftForm>
                 )}
 
                 <h3>Your Scheduled &amp; Past Appointments</h3>

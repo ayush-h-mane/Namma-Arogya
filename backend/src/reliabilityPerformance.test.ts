@@ -225,6 +225,38 @@ describe("Scalability, Reliability, Compression, Tracing & Idempotency", () => {
     });
   });
 
+  it("denies draft access without sign-in, the app header, the portal role or required MFA", async () => {
+    const stubs = createMinimalStubDeps();
+    const getStatus = vi.fn(async () => ({ mfa_required: true }));
+    const handler = createApiRequestHandler({
+      auth: stubs.auth,
+      repo: {} as never,
+      doctorRepo: { getDoctorContext: async () => ({ profile: null }) } as never,
+      longitudinalRepo: {} as never,
+      clinicalRepo: {} as never,
+      reportRepo: {} as never,
+      mfaRepo: { getStatus } as never,
+      rateLimiter: new FixedWindowRateLimiter(),
+      backendHealthCheck: async () => true,
+      appUrl: "https://namma-arogya.amplify.app",
+    });
+    const server = http.createServer((req, res) => { void handler(req, res); });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const read = (portal: string, header = "1") => sendRawHttp({
+      port, method: "POST", path: "/api/v1/profile/drafts",
+      headers: { "x-draft-request": header },
+      body: { portal, action: "read", clinic: "", context: "", form: "account-profile" },
+    });
+    expect((await read("portal")).statusCode).toBe(403);
+    getStatus.mockResolvedValue({ mfa_required: false });
+    expect((await read("portal", "0")).statusCode).toBe(403);
+    expect((await read("platform")).statusCode).toBe(403);
+    vi.mocked(stubs.auth.getAuthenticatedUser).mockResolvedValue(null);
+    expect((await read("portal")).statusCode).toBe(401);
+  });
+
   it("enforces caching, Brotli compression, pagination, W3C tracing, observability & idempotency over HTTP", async () => {
     const stubs = createMinimalStubDeps();
     const cache = new StatelessCache();

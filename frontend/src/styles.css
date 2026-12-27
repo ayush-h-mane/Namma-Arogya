@@ -3550,6 +3550,29 @@ html {
   }
 }
 
+.cs-draft-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 44px;
+  font-size: 0.86rem;
+  color: var(--na-text);
+  overflow-wrap: anywhere;
+}
+
+.cs-draft-feedback > span {
+  flex: 1 1 12rem;
+}
+
+.cs-draft-feedback .cs-btn {
+  min-height: 42px;
+  font-size: inherit;
+  padding: 0.4rem 0.7rem;
+}
+
 .cs-connection-status {
   position: fixed;
   z-index: 10000;
