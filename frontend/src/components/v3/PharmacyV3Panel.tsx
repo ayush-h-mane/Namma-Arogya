@@ -1,3 +1,5 @@
+import { LoadError } from "../LoadError";
+import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -216,7 +218,11 @@ export function PharmacyV3Panel({
 
           <section className="cs-card">
             <h2>Medicine Stock ({invQuery.data?.items.length ?? 0})</h2>
-            {(invQuery.data?.items ?? []).length === 0 ? (
+            {invQuery.isLoading ? (
+              <InlineSkeleton label="Loading records..." />
+            ) : invQuery.isError && !invQuery.data ? (
+              <LoadError retry={() => void invQuery.refetch()} />
+            ) : (invQuery.data?.items ?? []).length === 0 ? (
               <EmptyState title="No batches tracked yet" description="Add stock batches above." />
             ) : (
               <div className="cs-record-list">

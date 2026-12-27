@@ -1,3 +1,6 @@
+import { LoadError } from "../components/LoadError";
+import { InlineSkeleton } from "../components/InlineSkeleton";
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -484,7 +487,9 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                   </div>
                 </div>
               ) : (
-                <p className="cs-muted">Loading operational metrics...</p>
+                reportsQuery.isLoading ? <InlineSkeleton label="Loading operational metrics..." /> :
+                reportsQuery.isError ? <LoadError retry={() => void reportsQuery.refetch()} /> :
+                <EmptyState title="No metrics available" description="Select an active clinic to see its operational report." />
               )}
             </section>
           </div>
@@ -565,14 +570,18 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                   className="cs-btn cs-btn-primary"
                   disabled={shiftMutation.isPending}
                 >
-                  {shiftMutation.isPending ? "Saving shift..." : "Assign Shift"}
+                  <ActionLabel pending={shiftMutation.isPending} idle="Assign Shift" busy="Saving shift..." />
                 </button>
               </form>
             </section>
 
             <section className="cs-card">
               <h2>Shift Roster ({shiftsQuery.data?.items.length ?? 0})</h2>
-              {(shiftsQuery.data?.items ?? []).length === 0 ? (
+              {shiftsQuery.isLoading ? (
+                <InlineSkeleton label="Loading records..." />
+              ) : shiftsQuery.isError && !shiftsQuery.data ? (
+                <LoadError retry={() => void shiftsQuery.refetch()} />
+              ) : (shiftsQuery.data?.items ?? []).length === 0 ? (
                 <EmptyState
                   title="No shifts scheduled"
                   description="Assign your facility doctors, nurses, and front-desk staff using the form above."
@@ -687,14 +696,18 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                   className="cs-btn cs-btn-primary"
                   disabled={createBedMutation.isPending}
                 >
-                  {createBedMutation.isPending ? "Adding bed..." : "Add Bed"}
+                  <ActionLabel pending={createBedMutation.isPending} idle="Add Bed" busy="Adding bed..." />
                 </button>
               </form>
             </section>
 
             <section className="cs-card">
               <h2>Ward Beds ({bedsQuery.data?.items.length ?? 0})</h2>
-              {(bedsQuery.data?.items ?? []).length === 0 ? (
+              {bedsQuery.isLoading ? (
+                <InlineSkeleton label="Loading records..." />
+              ) : bedsQuery.isError && !bedsQuery.data ? (
+                <LoadError retry={() => void bedsQuery.refetch()} />
+              ) : (bedsQuery.data?.items ?? []).length === 0 ? (
                 <EmptyState
                   title="No beds configured yet"
                   description="Add ward beds above so doctors can assign inpatient admissions."
@@ -830,14 +843,18 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                   className="cs-btn cs-btn-primary"
                   disabled={createPayrollMutation.isPending}
                 >
-                  {createPayrollMutation.isPending ? "Creating..." : "Create Payroll Record"}
+                  <ActionLabel pending={createPayrollMutation.isPending} idle="Create Payroll Record" busy="Creating..." />
                 </button>
               </form>
             </section>
 
             <section className="cs-card">
               <h2>Payroll Ledger</h2>
-              {(payrollQuery.data?.items ?? []).length === 0 ? (
+              {payrollQuery.isLoading ? (
+                <InlineSkeleton label="Loading records..." />
+              ) : payrollQuery.isError && !payrollQuery.data ? (
+                <LoadError retry={() => void payrollQuery.refetch()} />
+              ) : (payrollQuery.data?.items ?? []).length === 0 ? (
                 <EmptyState
                   title="No payroll entries recorded"
                   description="Create monthly payroll records for facility staff above."
@@ -993,14 +1010,18 @@ export function ManagerPortalPage({ securityChannel }: ManagerPortalPageProps) {
                   className="cs-btn cs-btn-primary"
                   disabled={createExpenseMutation.isPending}
                 >
-                  {createExpenseMutation.isPending ? "Recording..." : "Record Expense"}
+                  <ActionLabel pending={createExpenseMutation.isPending} idle="Record Expense" busy="Recording..." />
                 </button>
               </form>
             </section>
 
             <section className="cs-card">
               <h2>Expense Ledger</h2>
-              {(expensesQuery.data?.items ?? []).length === 0 ? (
+              {expensesQuery.isLoading ? (
+                <InlineSkeleton label="Loading records..." />
+              ) : expensesQuery.isError && !expensesQuery.data ? (
+                <LoadError retry={() => void expensesQuery.refetch()} />
+              ) : (expensesQuery.data?.items ?? []).length === 0 ? (
                 <EmptyState
                   title="No expenses logged"
                   description="Record operational bills, supplies, or utility costs above."

@@ -1,3 +1,5 @@
+import { LoadError } from "../LoadError";
+import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -145,7 +147,11 @@ export function NurseV3Panel({ clinicId, tasks }: NurseV3PanelProps) {
         </form>
 
         <h3 style={{ marginTop: "1.1rem" }}>Shift Handovers ({handoversQuery.data?.items.length ?? 0})</h3>
-        {(handoversQuery.data?.items ?? []).length === 0 ? (
+        {handoversQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : handoversQuery.isError && !handoversQuery.data ? (
+          <LoadError retry={() => void handoversQuery.refetch()} />
+        ) : (handoversQuery.data?.items ?? []).length === 0 ? (
           <EmptyState title="No shift handovers yet" description="Logged handovers appear here." />
         ) : (
           <div className="cs-record-list">

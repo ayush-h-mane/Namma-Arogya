@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -286,7 +287,7 @@ export function PharmacyPortalPage({ securityChannel }: PharmacyPortalPageProps)
                 className="cs-btn cs-btn-primary"
                 disabled={lookupMutation.isPending}
               >
-                {lookupMutation.isPending ? "Verifying..." : "Verify Prescriptions"}
+                <ActionLabel pending={lookupMutation.isPending} idle="Verify Prescriptions" busy="Verifying..." />
               </button>
             </form>
 

@@ -235,12 +235,10 @@
 
 @keyframes naPageEnter {
   from {
-    opacity: 0;
-    transform: translateY(6px);
+    opacity: 0.6;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1962,6 +1960,58 @@ html {
 
 .cs-tab-panel {
   min-height: 220px;
+  animation: naPageEnter 160ms var(--na-ease-out);
+}
+
+.cs-action-label {
+  display: inline-grid;
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.cs-action-label > span {
+  grid-area: 1 / 1;
+  align-self: center;
+}
+
+.cs-action-label > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.cs-skeleton-topbar > *,
+.cs-skeleton-block {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cs-app-content,
+.cs-app-topbar,
+.cs-app-sidebar,
+.cs-empty-state,
+.cs-auth-split {
+  overflow-wrap: anywhere;
+}
+
+.cs-app-content,
+.cs-tab-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cs-app-content :is(.cs-card, .cs-field, .cs-kpi-card, .cs-record-list, .cs-record-item, .cs-table-wrap),
+.cs-auth-split > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cs-app-content :is(input, select, textarea, button) {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.cs-app-content .cs-btn {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .cs-inline-skeleton {
@@ -2431,7 +2481,7 @@ html {
   max-width: 100%;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .cs-workspace-grid,
   .cs-workspace-grid-collapsed {
     grid-template-columns: minmax(0, 1fr);
@@ -2812,7 +2862,7 @@ html {
   }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .cs-app-shell,
   .cs-app-shell-collapsed {
     grid-template-columns: minmax(0, 1fr);

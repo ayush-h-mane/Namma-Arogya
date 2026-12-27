@@ -1,3 +1,5 @@
+import { LoadError } from "../components/LoadError";
+import { InlineSkeleton } from "../components/InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -278,7 +280,11 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
               />
             </div>
 
-            {items.length === 0 ? (
+            {verificationsQuery.isLoading ? (
+              <InlineSkeleton label="Loading verifications..." />
+            ) : verificationsQuery.isError && !verificationsQuery.data ? (
+              <LoadError retry={() => void verificationsQuery.refetch()} />
+            ) : items.length === 0 ? (
               <EmptyState
                 title="No verification items in this filter"
                 description="Clinics, doctors, staff, and IRDAI health insurers appear here for governance review."
@@ -354,6 +360,8 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
 
         {activeTab === "security" && (
           <div style={{ display: "grid", gap: "1.2rem" }} data-testid="platform-security-section">
+            {siemQuery.isLoading && <InlineSkeleton label="Loading security overview..." />}
+            {siemQuery.isError && !siem && <LoadError retry={() => void siemQuery.refetch()} />}
             {siem && (
               <section className="cs-card" data-testid="platform-siem-summary">
                 <h2>Live Security Posture, WAF &amp; IDS/IPS Telemetry</h2>
@@ -463,7 +471,11 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
                   ))}
                 </div>
               </div>
-              {filteredEvents.length === 0 ? (
+              {securityQuery.isLoading ? (
+                <InlineSkeleton label="Loading events..." />
+              ) : securityQuery.isError && !securityQuery.data ? (
+                <LoadError retry={() => void securityQuery.refetch()} />
+              ) : filteredEvents.length === 0 ? (
                 <EmptyState
                   title="No security events logged"
                   description="Platform security events, IDS/IPS alerts, and MFA failures appear here."
@@ -526,7 +538,7 @@ export function PlatformPortalPage({ securityChannel }: PlatformPortalPageProps)
               {rbacQuery.data?.total_permissions ?? 0} enforced capabilities).
             </p>
             {!rbacQuery.data ? (
-              <p className="cs-muted">Loading RBAC policy matrix...</p>
+              rbacQuery.isError ? <LoadError retry={() => void rbacQuery.refetch()} /> : <InlineSkeleton label="Loading access permissions..." />
             ) : (
               <div className="cs-table-wrap">
                 <table className="cs-rx-table">

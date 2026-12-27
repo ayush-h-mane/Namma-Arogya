@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -683,7 +684,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                 className="cs-btn cs-btn-secondary"
                 disabled={lookupMutation.isPending}
               >
-                {lookupMutation.isPending ? "Checking ID..." : "Verify Patient ID"}
+                <ActionLabel pending={lookupMutation.isPending} idle="Verify Patient ID" busy="Checking ID..." />
               </button>
             </form>
 
@@ -1068,7 +1069,7 @@ export function ReceptionPortalPage({ securityChannel }: ReceptionPortalPageProp
                 className="cs-btn cs-btn-primary"
                 disabled={createBillMutation.isPending}
               >
-                {createBillMutation.isPending ? "Issuing Bill..." : "Issue Clinic Invoice / Receipt"}
+                <ActionLabel pending={createBillMutation.isPending} idle="Issue Clinic Invoice / Receipt" busy="Issuing Bill..." />
               </button>
             </form>
 

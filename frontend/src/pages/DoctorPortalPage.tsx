@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -579,7 +580,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
           disabled={endSessionMutation.isPending}
           onClick={() => endSessionMutation.mutate()}
         >
-          {endSessionMutation.isPending ? t("doctor.endingShift") : t("doctor.endActiveShift")}
+          <ActionLabel pending={endSessionMutation.isPending} idle={t("doctor.endActiveShift")} busy={t("doctor.endingShift")} />
         </button>
       }
       onSignOut={() => void handleLogout(false)}
@@ -662,7 +663,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   className="cs-btn cs-btn-primary"
                   disabled={lookupMutation.isPending}
                 >
-                  {lookupMutation.isPending ? t("doctor.lookingUp") : t("doctor.lookupButton")}
+                  <ActionLabel pending={lookupMutation.isPending} idle={t("doctor.lookupButton")} busy={t("doctor.lookingUp")} />
                 </button>
                 {activePatient && (
                   <button
@@ -1789,7 +1790,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                               className="cs-btn cs-btn-primary"
                               disabled={assignNurseTaskMutation.isPending}
                             >
-                              {assignNurseTaskMutation.isPending ? "Assigning..." : "Assign Nurse Task"}
+                              <ActionLabel pending={assignNurseTaskMutation.isPending} idle="Assign Nurse Task" busy="Assigning..." />
                             </button>
                           </div>
                         </form>

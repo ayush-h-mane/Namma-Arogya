@@ -1,3 +1,4 @@
+import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -103,7 +104,7 @@ export function DoctorInsurancePanel({
   if (statusQuery.isLoading) {
     return (
       <div style={{ marginTop: "1rem" }}>
-        <p className="cs-muted">Loading health insurance condition clearance status...</p>
+        <InlineSkeleton label="Loading health insurance condition clearance status..." />
       </div>
     );
   }

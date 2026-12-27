@@ -1,11 +1,40 @@
+import { LoadError } from "../LoadError";
+import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
+import { ActionLabel } from "../ActionLabel";
 import { EmptyState } from "../EmptyState";
 import { ToastBanner } from "../ToastBanner";
 import { ApiProblemError } from "../../lib/apiClient";
 import { queryKeys } from "../../lib/queryKeys";
-import { formatInrPaise, patientV3Api, type FamilyRelationship } from "../../lib/v3ApiClient";
+import { formatInrPaise, patientV3Api, type UserNotificationDTO, type FamilyRelationship } from "../../lib/v3ApiClient";
+
+function NotificationReadButton({ notification }: { notification: UserNotificationDTO }) {
+  const client = useQueryClient();
+  const key = queryKeys.portal.notifications();
+  const markRead = useMutation({
+    mutationFn: () => patientV3Api.markNotificationRead(notification.id),
+    onMutate: () => client.cancelQueries({ queryKey: key }),
+    onSuccess: (updated) => {
+      client.setQueryData<{ items: UserNotificationDTO[] }>(key, (current) =>
+        current && { ...current, items: current.items.map((n) => n.id === updated.id ? updated : n) },
+      );
+    },
+  });
+
+  // Each row owns its pending state, so a failed request only reverts that row.
+  const read = notification.is_read || markRead.isPending;
+  return (
+    <div>
+      <button type="button" className="cs-btn cs-btn-quiet" disabled={read}
+        aria-busy={markRead.isPending} onClick={() => markRead.mutate()}>
+        <ActionLabel pending={read} idle="Mark Read" busy="Read" />
+      </button>
+      {markRead.isError && !read && <p role="alert">Could not mark as read. Try again.</p>}
+    </div>
+  );
+}
 
 export function PatientV3Panel() {
   const queryClient = useQueryClient();
@@ -90,12 +119,7 @@ export function PatientV3Panel() {
     },
   });
 
-  const markReadMutation = useMutation({
-    mutationFn: (notificationId: string) => patientV3Api.markNotificationRead(notificationId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.portal.notifications() });
-    },
-  });
+
 
   function handleLinkSubmit(e: FormEvent) {
     e.preventDefault();
@@ -118,7 +142,11 @@ export function PatientV3Panel() {
           authorize consultation updates.
         </p>
 
-        {(otpsQuery.data?.items ?? []).length === 0 ? (
+        {otpsQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : otpsQuery.isError && !otpsQuery.data ? (
+          <LoadError retry={() => void otpsQuery.refetch()} />
+        ) : (otpsQuery.data?.items ?? []).length === 0 ? (
           <p className="cs-muted">No pending or recent consent OTP requests.</p>
         ) : (
           <div className="cs-record-list" style={{ marginBottom: "1rem" }}>
@@ -147,8 +175,12 @@ export function PatientV3Panel() {
         )}
 
         <h3>Notifications ({notifsQuery.data?.items.length ?? 0})</h3>
-        {(notifsQuery.data?.items ?? []).length === 0 ? (
-          <p className="cs-muted">No alerts right now.</p>
+        {notifsQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : notifsQuery.isError && !notifsQuery.data ? (
+          <LoadError retry={() => void notifsQuery.refetch()} />
+        ) : (notifsQuery.data?.items ?? []).length === 0 ? (
+          <EmptyState title="No alerts right now" description="New updates from your care team will appear here." />
         ) : (
           <div className="cs-record-list">
             {notifsQuery.data!.items.map((n) => (
@@ -160,15 +192,7 @@ export function PatientV3Panel() {
                       {n.message}
                     </div>
                   </div>
-                  {!n.is_read && (
-                    <button
-                      type="button"
-                      className="cs-btn cs-btn-quiet"
-                      onClick={() => markReadMutation.mutate(n.id)}
-                    >
-                      Mark Read
-                    </button>
-                  )}
+                  <NotificationReadButton notification={n} />
                 </div>
               </article>
             ))}
@@ -233,7 +257,11 @@ export function PatientV3Panel() {
           </button>
         </form>
 
-        {(familyQuery.data?.items ?? []).length === 0 ? (
+        {familyQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : familyQuery.isError && !familyQuery.data ? (
+          <LoadError retry={() => void familyQuery.refetch()} />
+        ) : (familyQuery.data?.items ?? []).length === 0 ? (
           <EmptyState
             title="No family members linked"
             description="Link children, parents, or spouses by their Namma Arogya Patient ID."
@@ -283,7 +311,11 @@ export function PatientV3Panel() {
         )}
 
         <h3>Specialist Referrals ({referralsQuery.data?.items.length ?? 0})</h3>
-        {(referralsQuery.data?.items ?? []).length === 0 ? (
+        {referralsQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : referralsQuery.isError && !referralsQuery.data ? (
+          <LoadError retry={() => void referralsQuery.refetch()} />
+        ) : (referralsQuery.data?.items ?? []).length === 0 ? (
           <p className="cs-muted">No cross-clinic referrals recorded.</p>
         ) : (
           <div className="cs-record-list" style={{ marginBottom: "1rem" }}>
@@ -306,7 +338,11 @@ export function PatientV3Panel() {
         )}
 
         <h3>Pharmacy Bills &amp; GST Receipts ({pharmacyBillsQuery.data?.items.length ?? 0})</h3>
-        {(pharmacyBillsQuery.data?.items ?? []).length === 0 ? (
+        {pharmacyBillsQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : pharmacyBillsQuery.isError && !pharmacyBillsQuery.data ? (
+          <LoadError retry={() => void pharmacyBillsQuery.refetch()} />
+        ) : (pharmacyBillsQuery.data?.items ?? []).length === 0 ? (
           <p className="cs-muted">No pharmacy bills issued yet.</p>
         ) : (
           <div className="cs-record-list">

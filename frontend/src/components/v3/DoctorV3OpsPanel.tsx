@@ -1,3 +1,5 @@
+import { LoadError } from "../LoadError";
+import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -365,7 +367,11 @@ export function DoctorV3OpsPanel({
           </button>
         </form>
 
-        {(admissionsQuery.data?.items ?? []).length === 0 ? (
+        {admissionsQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : admissionsQuery.isError && !admissionsQuery.data ? (
+          <LoadError retry={() => void admissionsQuery.refetch()} />
+        ) : (admissionsQuery.data?.items ?? []).length === 0 ? (
           <p className="cs-muted">No clinic admissions recorded.</p>
         ) : (
           <div className="cs-record-list">
@@ -547,7 +553,11 @@ export function DoctorV3OpsPanel({
           Pharmacy Substitutions ({subsQuery.data?.items.length ?? 0}) &amp; Nurse Escalations (
           {escalationsQuery.data?.items.length ?? 0})
         </h3>
-        {(subsQuery.data?.items ?? []).length === 0 ? (
+        {subsQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : subsQuery.isError && !subsQuery.data ? (
+          <LoadError retry={() => void subsQuery.refetch()} />
+        ) : (subsQuery.data?.items ?? []).length === 0 ? (
           <EmptyState
             title="No pending pharmacy substitution requests"
             description="Generic substitution requests sent by clinic pharmacists appear here for approval."

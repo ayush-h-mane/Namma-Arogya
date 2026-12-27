@@ -1,3 +1,5 @@
+import { LoadError } from "../components/LoadError";
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -381,7 +383,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
       badgeLabel={t("portal.badge")}
       subtitle={
         profileQuery.data
-          ? `${profileQuery.data.full_name} · ${profileQuery.data.namma_arogya_id}`
+          ? `${savingProfileComposite ? fullName.trim() : profileQuery.data.full_name} · ${profileQuery.data.namma_arogya_id}`
           : undefined
       }
       navLabel="Patient Portal Sections"
@@ -495,6 +497,23 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
             />
 
             {/* Concise Health Summary Banner (OD-04 Deterministic Rollup) */}
+            {recordsQuery.isLoading && (
+              <section role="status" aria-label="Loading health summary">
+                <div className="cs-kpi-grid">
+                  {Array.from({ length: 5 }, (_, index) => (
+                    <div key={index} className="cs-skeleton-block" style={{ height: 108 }} />
+                  ))}
+                </div>
+                <InlineSkeleton rows={4} label="Loading health records..." />
+              </section>
+            )}
+            {recordsQuery.isError && !records && (
+              <EmptyState
+                title="Health records could not be loaded"
+                description="Check your connection and try again."
+                action={<button type="button" className="cs-btn cs-btn-secondary" onClick={() => void recordsQuery.refetch()}>Retry</button>}
+              />
+            )}
             {records && (
               <>
                 <section className="cs-kpi-grid" aria-label="Health record snapshot">
@@ -875,9 +894,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                           data-testid="save-profile-btn"
                           disabled={updateMutation.isPending || savingProfileComposite}
                         >
-                          {updateMutation.isPending || savingProfileComposite
-                            ? t("portal.savingProfile")
-                            : t("portal.saveUpdatedProfile", "Save updated profile")}
+                          <ActionLabel pending={savingProfileComposite} idle={t("portal.saveUpdatedProfile", "Save updated profile")} busy={t("portal.savingProfile")} />
                         </button>
                       </div>
                     )}
@@ -890,7 +907,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               <section className="cs-card">
                 <h2>Recent Finalized Clinical Visits</h2>
                 {records.summary.recent_encounter_headlines.length === 0 ? (
-                  <p className="cs-muted">No finalized clinical visits recorded yet.</p>
+                  <EmptyState title="No finalized clinical visits recorded yet." description="Your visits appear here after your doctor finalizes them." />
                 ) : (
                   <div className="cs-record-list">
                     {records.summary.recent_encounter_headlines.map((h) => (
@@ -913,7 +930,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               <section className="cs-card" data-testid="patient-encounters-list">
                 <h2>Finalized Examinations, Analysis &amp; Visits (Read-Only)</h2>
                 {records.encounters.length === 0 ? (
-                  <p className="cs-muted">No finalized visits yet. Doctor drafts stay private until finalized.</p>
+                  <EmptyState title="No finalized visits yet. Doctor drafts stay private until finalized." description="Your visits appear here after your doctor finalizes them." />
                 ) : (
                   <div className="cs-record-list">
                     {records.encounters.map((enc) => (
@@ -949,7 +966,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               <section className="cs-card" data-testid="patient-history-list">
                 <h2>Medical &amp; Dental History and Surgeries (Read-Only)</h2>
                 {[...records.history_entries, ...records.surgeries].length === 0 ? (
-                  <p className="cs-muted">No medical history, dental history, allergies, or surgeries recorded yet.</p>
+                  <EmptyState title="No medical history, dental history, allergies, or surgeries recorded yet." description="Share your history with your clinician at your next appointment." />
                 ) : (
                   <div className="cs-record-list">
                     {[...records.history_entries, ...records.surgeries].map((h) => (
@@ -1105,7 +1122,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   </div>
                 )}
                 {!(records.reports && records.reports.length) ? (
-                  <p className="cs-muted">No verified diagnostic reports available yet.</p>
+                  <EmptyState title="No verified diagnostic reports available yet." description="Reports appear here once your clinic verifies them and finalizes the visit." />
                 ) : (
                   <div className="cs-record-list">
                     {records.reports.map((rep) => (
@@ -1259,14 +1276,14 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       className="cs-btn cs-btn-primary"
                       disabled={bookAppointmentMutation.isPending || !bookClinicId || !bookDoctorId}
                     >
-                      {bookAppointmentMutation.isPending ? "Booking..." : "Book Appointment"}
+                      <ActionLabel pending={bookAppointmentMutation.isPending} idle="Book Appointment" busy="Booking..." />
                     </button>
                   </div>
                 </form>
 
                 <h3>Your Scheduled &amp; Past Appointments</h3>
                 {records.appointments.length === 0 ? (
-                  <p className="cs-muted">No appointments scheduled yet.</p>
+                  <EmptyState title="No appointments scheduled yet." description="Use the booking form above to request a visit." />
                 ) : (
                   <div className="cs-record-list">
                     {records.appointments.map((a) => (
@@ -1304,7 +1321,11 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </section>
             )}
 
-            {activeTab === "access" && (
+            {activeTab === "access" && accessLogsQuery.isLoading && <InlineSkeleton label="Loading access history..." />}
+            {activeTab === "access" && accessLogsQuery.isError && !accessLogsQuery.data && (
+              <LoadError retry={() => void accessLogsQuery.refetch()} />
+            )}
+            {activeTab === "access" && accessLogsQuery.data && (
               <section className="cs-card" data-testid="patient-access-transparency">
                 <h2>{t("portal.accessLogsTitle")}</h2>
                 <p className="cs-muted">{t("portal.accessLogsSubtitle")}</p>
@@ -1379,6 +1400,8 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 </p>
                 {billsQuery.isLoading ? (
                   <InlineSkeleton rows={2} label="Loading your clinic bills..." />
+                ) : billsQuery.isError && !billsQuery.data ? (
+                  <LoadError retry={() => void billsQuery.refetch()} />
                 ) : !billsQuery.data || billsQuery.data.items.length === 0 ? (
                   <EmptyState
                     title="No clinic bills recorded yet"

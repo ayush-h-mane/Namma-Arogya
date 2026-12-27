@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -187,7 +188,7 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
                     disabled={endMutation.isPending}
                     onClick={() => endMutation.mutate()}
                   >
-                    {endMutation.isPending ? t("doctor.endingShift") : t("doctor.endActiveShift")}
+                    <ActionLabel pending={endMutation.isPending} idle={t("doctor.endActiveShift")} busy={t("doctor.endingShift")} />
                   </button>
                 </div>
               </section>
@@ -214,7 +215,7 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
                     disabled={endMutation.isPending}
                     onClick={() => endMutation.mutate()}
                   >
-                    {endMutation.isPending ? t("doctor.endingShift") : t("doctor.endActiveShift")}
+                    <ActionLabel pending={endMutation.isPending} idle={t("doctor.endActiveShift")} busy={t("doctor.endingShift")} />
                   </button>
                 </div>
               </section>

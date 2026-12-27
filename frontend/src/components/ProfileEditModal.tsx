@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +20,7 @@ interface ProfileEditModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly fallbackName?: string | null;
+  readonly onPendingName?: (name: string | null) => void;
   readonly onSaved?: (profile: AccountProfileResponse) => void;
   readonly onProfileUpdated?: (profile: AccountProfileResponse) => void;
 }
@@ -27,6 +29,7 @@ export function ProfileEditModal({
   open,
   onClose,
   fallbackName,
+  onPendingName,
   onSaved,
   onProfileUpdated,
 }: ProfileEditModalProps) {
@@ -101,6 +104,7 @@ export function ProfileEditModal({
     e.preventDefault();
     if (!hasChanges || saving) return;
     setSaving(true);
+    if (nameChanged) onPendingName?.(fullName.trim());
     setError(null);
     setSuccess(null);
 
@@ -154,6 +158,7 @@ export function ProfileEditModal({
     } catch (err) {
       setError(err instanceof ApiProblemError ? err.detail : "Unable to update profile.");
     } finally {
+      onPendingName?.(null);
       setSaving(false);
     }
   }
@@ -276,7 +281,7 @@ export function ProfileEditModal({
                 data-testid="modal-save-profile-btn"
                 disabled={saving}
               >
-                {saving ? t("portal.savingProfile") : t("portal.saveUpdatedProfile")}
+                <ActionLabel pending={saving} idle={t("portal.saveUpdatedProfile")} busy={t("portal.savingProfile")} />
               </button>
             )}
           </div>

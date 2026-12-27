@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -559,7 +560,7 @@ export function NursePortalPage({ securityChannel }: NursePortalPageProps) {
                       className="cs-btn cs-btn-primary"
                       disabled={recordVitalsMutation.isPending}
                     >
-                      {recordVitalsMutation.isPending ? "Saving..." : "Save Vitals Observation"}
+                      <ActionLabel pending={recordVitalsMutation.isPending} idle="Save Vitals Observation" busy="Saving..." />
                     </button>
                   </div>
                 </form>

@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -411,7 +412,7 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
                               className="cs-btn cs-btn-primary"
                               disabled={decideMutation.isPending}
                             >
-                              {decideMutation.isPending ? "Saving..." : "Submit Decision"}
+                              <ActionLabel pending={decideMutation.isPending} idle="Submit Decision" busy="Saving..." />
                             </button>
                             <button
                               type="button"
@@ -511,7 +512,7 @@ export function InsurancePortalPage({ securityChannel }: InsurancePortalPageProp
                   className="cs-btn cs-btn-primary"
                   disabled={createPlanMutation.isPending}
                 >
-                  {createPlanMutation.isPending ? "Publishing plan..." : "Create Plan"}
+                  <ActionLabel pending={createPlanMutation.isPending} idle="Create Plan" busy="Publishing plan..." />
                 </button>
               </form>
             </section>

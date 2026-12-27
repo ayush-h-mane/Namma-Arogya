@@ -82,7 +82,10 @@ export function PortalShell<T extends string = string>({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [displayName, setDisplayName] = useState<string | null>(subtitle ?? null);
+  const [pendingName, setPendingName] = useState<string | null>(null);
+  const [savedName, setDisplayName] = useState<string | null>(subtitle ?? null);
+
+  const displayName = pendingName ?? savedName;
 
   useEffect(() => {
     setDisplayName(subtitle ?? null);
@@ -333,7 +336,8 @@ export function PortalShell<T extends string = string>({
         <ProfileEditModal
           open={profileModalOpen}
           onClose={() => setProfileModalOpen(false)}
-          fallbackName={displayName}
+          fallbackName={savedName}
+          onPendingName={setPendingName}
           onSaved={(updated) => {
             setDisplayName(updated.full_name);
             setAvatarUrl(updated.avatar_data_url);

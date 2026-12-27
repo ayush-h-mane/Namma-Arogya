@@ -1,3 +1,4 @@
+import { ActionLabel } from "../components/ActionLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -631,7 +632,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       className="cs-btn cs-btn-primary"
                       disabled={onboardDoctorMutation.isPending}
                     >
-                      {onboardDoctorMutation.isPending ? "Onboarding..." : "Onboard Verified Doctor"}
+                      <ActionLabel pending={onboardDoctorMutation.isPending} idle="Onboard Verified Doctor" busy="Onboarding..." />
                     </button>
                   </div>
                 </form>
@@ -718,7 +719,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       className="cs-btn cs-btn-primary"
                       disabled={onboardStaffMutation.isPending}
                     >
-                      {onboardStaffMutation.isPending ? "Onboarding..." : "Onboard Staff Member"}
+                      <ActionLabel pending={onboardStaffMutation.isPending} idle="Onboard Staff Member" busy="Onboarding..." />
                     </button>
                   </div>
                 </form>
@@ -819,7 +820,7 @@ export function OwnerPortalPage({ securityChannel }: OwnerPortalPageProps) {
                       className="cs-btn cs-btn-primary"
                       disabled={addFacilityMutation.isPending}
                     >
-                      {addFacilityMutation.isPending ? "Registering..." : "Register Facility Branch"}
+                      <ActionLabel pending={addFacilityMutation.isPending} idle="Register Facility Branch" busy="Registering..." />
                     </button>
                   </div>
                 </form>

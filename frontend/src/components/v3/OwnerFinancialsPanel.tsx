@@ -1,3 +1,5 @@
+import { LoadError } from "../LoadError";
+import { InlineSkeleton } from "../InlineSkeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -151,7 +153,7 @@ export function OwnerFinancialsPanel({
       <section className="cs-card">
         <h2>Multi-Hospital P&amp;L Overview (Zero-PHI)</h2>
         {!pnl ? (
-          <p className="cs-muted">Loading cross-facility financial analytics...</p>
+          analyticsQuery.isError ? <LoadError retry={() => void analyticsQuery.refetch()} /> : <InlineSkeleton label="Loading financial analytics..." />
         ) : (
           <>
             <div className="cs-kpi-grid">
@@ -236,7 +238,11 @@ export function OwnerFinancialsPanel({
           </button>
         </form>
 
-        {(payrollQuery.data?.items ?? []).length === 0 ? (
+        {payrollQuery.isLoading ? (
+          <InlineSkeleton label="Loading records..." />
+        ) : payrollQuery.isError && !payrollQuery.data ? (
+          <LoadError retry={() => void payrollQuery.refetch()} />
+        ) : (payrollQuery.data?.items ?? []).length === 0 ? (
           <EmptyState title="No payroll entries" description="Add staff payroll entries above." />
         ) : (
           <div className="cs-record-list">
