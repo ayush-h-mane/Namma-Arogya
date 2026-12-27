@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -715,9 +715,9 @@ describe("V3 10-Portal Suite & Health Insurance Loop UI", () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /siem & ids\/ips/i })).toBeInTheDocument(),
+      expect(within(screen.getByTestId("portal-sidebar")).getByRole("button", { name: /siem & ids\/ips/i })).toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByRole("button", { name: /siem & ids\/ips/i }));
+    fireEvent.click(within(screen.getByTestId("portal-sidebar")).getByRole("button", { name: /siem & ids\/ips/i }));
 
     await waitFor(() =>
       expect(screen.getByTestId("platform-siem-summary")).toHaveTextContent("198.51.100.77"),
@@ -731,7 +731,7 @@ describe("V3 10-Portal Suite & Health Insurance Loop UI", () => {
       expect(fetchSpy.mock.calls.some((c) => String(c[0]).includes("/api/v1/platform/security-events/ev-1/resolve"))).toBe(true),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /rbac matrix/i }));
+    fireEvent.click(within(screen.getByTestId("portal-sidebar")).getByRole("button", { name: /rbac matrix/i }));
     await waitFor(() =>
       expect(screen.getByTestId("platform-rbac-section")).toHaveTextContent("insurance:underwriting:decide"),
     );

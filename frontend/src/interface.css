@@ -1,0 +1,334 @@
+/* Surfaces and semantic highlights */
+:root {
+  --mark-green:#00866b;
+  --mark-orange:#f27b39;
+  --ink-action:#1f314d;
+  --on-action:#fff;
+  --mint:#00775e;
+  --tangerine:#aa450d;
+  --sky:#e7eefb;
+  --blue:#3d65aa;
+  --sun:#ff9655;
+  --horizon:#7898bb;
+  --ridge:#c9daf3;
+  --city:#97b8df;
+  --city-dark:#3b5a84;
+  --pine:#327a75;
+  --grove:#79b0ad;
+  --paper:#fff8e9;
+}
+[data-theme="dark"] {
+  --mark-green:#65d9b7;
+  --mark-orange:#ff975b;
+  --ink-action:#e2eaff;
+  --on-action:#182135;
+  --mint:#74d9b9;
+  --tangerine:#ffab75;
+  --sky:#1b263b;
+  --blue:#a3bffb;
+  --sun:#ff9759;
+  --horizon:#90a9d5;
+  --ridge:#2d4263;
+  --city:#7791b8;
+  --city-dark:#344d73;
+  --pine:#427d7e;
+  --grove:#324f65;
+  --paper:#f3e4c8;
+}
+body { font-weight:500; }
+h1,h2,h3,h4,.cs-role-title,.cs-app-topbar-section { letter-spacing:-.028em; line-height:1.3; font-weight:780; }
+:lang(kn) :is(h1,h2,h3,h4,.cs-role-title,.cs-app-topbar-section,.cs-eyebrow,.cs-badge,.cs-role-section-label) {
+  line-height:1.58;letter-spacing:normal;
+}
+button,input,textarea,select { font:inherit; }
+button:focus-visible,a:focus-visible,select:focus-visible {
+  outline:3px solid var(--blue);
+  outline-offset:3px;
+}
+.cs-shell,.cs-app-shell,.cs-auth-layout,.cs-entry-shell,.cs-loading-shell {
+  background:var(--na-bg);
+  border:0;
+  border-image:none;
+}
+.cs-brand-mark {
+  flex:none;background:none;border:none;box-shadow:none;border-radius:0;
+}
+.cs-brand-mark svg { width:100%;height:100% }
+.cs-brand-lockup {gap:.74rem;}
+.cs-brand-lockup strong,.cs-topbar-title-row strong,.cs-app-sidebar-brand-text strong {
+  font-weight:820;letter-spacing:-.04em;font-size:1.1rem;
+}
+.cs-entry-topbar,.cs-topbar,.cs-app-topbar {
+  background:var(--na-surface-glass);
+  border-bottom:1px solid var(--na-border);
+  box-shadow:none;
+}
+.cs-entry-topbar {padding:.95rem max(4vw, (100% - 1176px)/2);}
+.cs-topbar-subtitle {font-size:.75rem;}
+.cs-auth-header-actions {gap:.8rem;}
+.cs-theme-segment,.cs-lang-segment {
+  background:var(--na-surface-soft);
+  padding:3px;border:1px solid var(--na-border);border-radius:13px;gap:2px;
+  box-shadow:none;
+}
+.cs-theme-segment-btn,.cs-lang-segment-btn {
+  min-height:33px;padding:.38rem .64rem;
+  font-size:.77rem;color:var(--na-text-secondary);font-weight:700;border-radius:9px;
+}
+.cs-theme-segment-btn svg { width:16px;height:16px; }
+.cs-theme-segment .cs-theme-segment-active,.cs-lang-segment .cs-lang-segment-active {
+  color:var(--na-text);background:var(--na-surface);box-shadow:0 1px 4px #0b142925;
+  border-color:var(--na-border);
+}
+.cs-theme-segment .cs-theme-segment-active svg {color:var(--tangerine);}
+.cs-lang-segment .cs-lang-segment-active {color:var(--mint);}
+.cs-entry-container {max-width:1224px;padding:1.7rem 1.5rem 3rem;}
+.cs-entry-chooser {gap:0;}
+.cs-entry-hero {
+  background:linear-gradient(110deg,var(--sky),color-mix(in srgb,var(--sky) 70%,var(--na-surface)));
+  position:relative;isolation:isolate;
+  align-items:center;min-height:182px;
+  padding:1.9rem 3%;overflow:hidden;border:0;border-radius:24px;
+  margin-bottom:1.25rem;
+}
+.cs-entry-hero-copy {max-width:57%;}
+.cs-entry-hero-copy h1 {font-size:clamp(2rem,3.2vw,2.8rem);letter-spacing:-.046em;margin:.32rem 0;}
+.cs-entry-hero-copy .cs-muted {font-size:1rem;line-height:1.6;margin:0;}
+.cs-entry-hero .cs-eyebrow {
+  display:inline-flex;gap:.5rem;align-items:center;background:none;border:0;padding:0;
+  color:var(--blue);font-size:.72rem;font-weight:820;letter-spacing:.15em;
+}
+.cs-entry-hero .cs-eyebrow svg {color:var(--mark-orange);}
+.na-skyline {display:block;width:100%;color:var(--sun);pointer-events:none;}
+.cs-entry-hero .na-skyline {position:absolute;z-index:-1;bottom:0;right:0;width:46%;max-height:100%;}
+.cs-entry-chooser > .cs-selection-bar {
+  background:transparent;box-shadow:none;backdrop-filter:none;border:0;border-bottom:1px solid var(--na-border);
+  display:flex;flex-wrap:wrap;gap:clamp(.55rem,2.1vw,2rem);border-radius:0;padding:0;
+  overflow:visible;
+}
+.cs-entry-chooser .cs-selection-pill {
+  background:transparent;border:0;border-bottom:3px solid transparent;
+  border-radius:0;box-shadow:none;font-size:.9rem;font-weight:680;
+  padding:.65rem .18rem .92rem;gap:.5rem;color:var(--na-text-secondary);
+}
+.cs-selection-badge,.cs-sidebar-item-badge {
+  font-variant-numeric:tabular-nums;background:var(--na-surface-soft);
+  color:var(--na-text-secondary);border:1px solid var(--na-border);
+}
+.cs-entry-chooser .cs-selection-pill-active {
+  color:var(--na-text);border-bottom-color:var(--mark-orange);font-weight:800;
+}
+.cs-entry-chooser .cs-selection-pill-active .cs-selection-badge {
+  background:var(--ink-action);color:var(--on-action);border-color:transparent;
+}
+.cs-entry-chooser .cs-selection-pill:hover:not(.cs-selection-pill-active) {
+  color:var(--na-text);background:transparent;border-bottom-color:var(--na-border-strong);transform:none;
+}
+.cs-role-section-label,.cs-role-section-label-spaced {
+  color:var(--na-text);font-size:1.11rem;font-weight:800;letter-spacing:-.022em;
+  margin:1.55rem 0 .85rem;text-transform:none;line-height:1.45;
+}
+.cs-role-section-label::before,.cs-role-section-label::after,.cs-role-card::before {display:none;}
+.cs-role-grid-primary,.cs-role-grid-bento {gap:1rem;}
+.cs-role-card {
+  --card-accent:var(--mint);--card-soft:var(--na-accent-soft);
+  background:var(--na-surface);border:1px solid var(--na-border);border-radius:19px;
+  padding:1.45rem;display:grid;
+  grid-template-columns:52px minmax(0,1fr);grid-template-rows:auto 1fr auto;
+  align-items:start;gap:.35rem 1rem;
+  box-shadow:var(--na-shadow-sm);backdrop-filter:none;
+  animation:naPageEnter 200ms ease;
+}
+.cs-role-card-doctor,.cs-role-card-pharmacy,.cs-role-card-manager,.cs-role-card-insurance {
+  --card-accent:var(--tangerine);--card-soft:var(--na-orange-soft);
+}
+.cs-role-card-owner,.cs-role-card-reception,.cs-role-card-platform {
+  --card-accent:var(--blue);--card-soft:var(--sky);
+}
+.cs-role-card .cs-role-icon {
+  width:52px;height:52px;border-radius:16px;
+  border:0;grid-row:1/-1;grid-column:1;
+}
+.cs-role-title {font-size:1.38rem;line-height:1.22;margin:0;}
+.cs-role-desc {font-size:.91rem;line-height:1.6;max-width:43ch;}
+.cs-role-cta {font-size:.86rem;margin:.65rem 0 0;gap:.4rem;font-weight:800;}
+.cs-role-card:not(.cs-role-card-compact) {
+  background:
+    repeating-radial-gradient(circle at 100% 105%,transparent 0 10px,color-mix(in srgb,var(--card-accent) 13%,transparent) 10px 11px) right bottom / 17% 62% no-repeat,
+    linear-gradient(112deg,var(--na-surface) 35%,color-mix(in srgb,var(--card-soft) 48%,var(--na-surface)));
+  padding-right:13%;
+}
+.cs-role-card-compact {
+  gap:.28rem .84rem;grid-template-columns:42px minmax(0,1fr) 21px;
+  grid-template-rows:auto 1fr;padding:1.15rem;align-items:start;
+}
+.cs-role-card-compact .cs-role-icon {width:42px;height:42px;border-radius:13px;}
+.cs-role-card-compact .cs-role-icon svg {width:22px;height:22px;}
+.cs-role-card-compact .cs-role-title {font-size:1rem;margin-top:.10rem;}
+.cs-role-card-compact .cs-role-desc {font-size:.835rem;grid-column:2;}
+.cs-role-card-compact .cs-role-cta {
+  grid-area:1/3;font-size:0;gap:0;justify-self:end;color:var(--na-text-secondary);
+  margin:.05rem 0 0;
+}
+.cs-role-card:hover,.cs-role-card:focus-visible {
+  border-color:var(--card-accent);transform:translateY(-2px);box-shadow:var(--na-shadow-hover);
+}
+.cs-role-card:hover .cs-role-arrow {color:var(--card-accent);transform:translate(2px,-2px);}
+.cs-trust-strip {
+  background:none;border:none;border-top:1px solid var(--na-border);
+  justify-content:center;border-radius:0;padding:1.35rem 0 0;box-shadow:none;
+}
+.cs-zero-phi-note {border:none;margin:.8rem 0 0;padding:0;text-align:center;}
+
+/* Account entry and forms */
+.cs-auth-split {
+  --auth-pad:clamp(1.5rem,3vw,3rem);max-width:1010px;gap:0;overflow:hidden;align-items:stretch;
+  border-radius:24px;border:1px solid var(--na-border);box-shadow:var(--na-shadow);background:var(--na-surface);
+}
+.cs-auth-split > .cs-card {
+  box-shadow:none;border:0;border-radius:0;padding:var(--auth-pad);
+}
+.cs-auth-split .cs-auth-aside {background:var(--sky);position:relative;padding-bottom:0;}
+.cs-auth-aside .na-skyline {order:10;width:calc(100% + 2 * var(--auth-pad));margin:auto calc(-1 * var(--auth-pad)) 0;}
+.cs-auth-aside .cs-trust-strip {flex-direction:column;gap:.55rem;padding-top:1rem;align-items:flex-start;}
+.cs-auth-aside-title,.cs-auth-form-card h2 {font-size:clamp(1.45rem,2.1vw,1.9rem);letter-spacing:-.04em;}
+.cs-entry-form-wrap {max-width:860px;}
+.cs-entry-form-narrow {max-width:550px;}
+.cs-card,.cs-auth-card,.cs-register-card,.cs-modal-card,.cs-qr-modal-card {
+  background:var(--na-surface);border:1px solid var(--na-border);
+  box-shadow:var(--na-shadow-sm);border-radius:var(--na-radius);
+}
+.cs-card h2,.cs-modal-title {font-weight:800;}
+.cs-field>span:first-child,.cs-field>label {font-weight:700;color:var(--na-text);}
+.cs-field input:not([type=checkbox]):not([type=radio]):not([type=file]),.cs-field textarea,.cs-field select,.cs-search-input,.cs-inline-form input {
+  background:var(--na-surface-soft);border:1px solid var(--na-border-strong);border-radius:11px;
+  color:var(--na-text);min-height:46px;box-shadow:none;
+}
+.cs-field :is(input,select,textarea):focus,.cs-search-input:focus {
+  outline:2px solid var(--blue);outline-offset:1px;
+}
+.cs-btn,.cs-back-btn,.cs-sidebar-toggle,.cs-avatar-upload-btn {
+  font-weight:720;border-radius:11px;box-shadow:none;
+}
+.cs-btn-primary,.cs-btn-primary:hover:not(:disabled),.cs-chip-active,.cs-tab-btn-active,
+.cs-app-content .cs-selection-pill-active,.cs-app-content .cs-selection-bar-orange .cs-selection-pill-active {
+  border-color:transparent;background:var(--ink-action);color:var(--on-action);box-shadow:none;
+}
+.cs-btn-primary:hover:not(:disabled) {filter:brightness(1.1);box-shadow:var(--na-shadow);}
+.cs-btn-secondary,.cs-btn-quiet,.cs-back-btn {
+  background:var(--na-surface);color:var(--na-text);border-color:var(--na-border-strong);
+}
+.cs-btn-quiet {background:transparent;color:var(--na-text-secondary);border-color:transparent;}
+.cs-btn-danger {background:#b32c40;color:white;}
+.cs-badge,.cs-eyebrow,.cs-contour-pill {
+  font-weight:750;letter-spacing:.045em;line-height:1.45;max-width:100%;white-space:normal;
+}
+.cs-badge,.cs-contour-pill {background:var(--sky);color:var(--blue);border:0;}
+.cs-badge-warn {background:var(--na-warn-bg);color:var(--na-warn);}
+.cs-empty-state {border-color:var(--na-border-strong);background:var(--na-surface-soft);}
+.cs-empty-icon {color:var(--blue);background:var(--sky);}
+.cs-modal-backdrop,.cs-qr-modal-backdrop {background:#090e1d99;backdrop-filter:blur(6px);}
+.cs-app-content .cs-selection-pill-active .cs-selection-badge {color:inherit;background:transparent;border-color:currentColor;}
+/* Workspace */
+.cs-app-sidebar {
+  background:var(--na-surface);border-image:none;border-right:1px solid var(--na-border);box-shadow:none;
+}
+.cs-app-sidebar-brand,.cs-app-sidebar-footer {background:none;}
+.cs-avatar-circle {background:var(--sky);color:var(--blue);box-shadow:none;}
+.cs-sidebar-item {border-radius:11px;font-weight:650;color:var(--na-text-secondary);}
+.cs-sidebar-item-icon {color:inherit;}
+.cs-sidebar-item:is(.cs-sidebar-item-active,:hover) {
+  background:var(--sky);color:var(--na-text);border-color:transparent;box-shadow:none;transform:none;
+}
+.cs-sidebar-item.cs-sidebar-item-active {
+  box-shadow:inset 3px 0 var(--mark-green);
+}
+.cs-sidebar-item-active.cs-sidebar-item-orange {box-shadow:inset 3px 0 var(--mark-orange);}
+.cs-sidebar-item-active .cs-sidebar-item-icon {color:var(--mint);}
+.cs-sidebar-item-active.cs-sidebar-item-orange .cs-sidebar-item-icon {color:var(--tangerine);}
+.na-portal-name {font-size:.71rem;color:var(--blue);font-weight:780;letter-spacing:.05em;}
+.cs-app-topbar-section {font-size:1.26rem;color:var(--na-text);}
+.na-find,.na-results button,.na-dock button {
+  display:flex;align-items:center;gap:.65rem;cursor:pointer;
+  color:var(--na-text-secondary);background:transparent;border:0;border-radius:11px;
+  font-size:.8rem;font-weight:700;padding:.65rem;
+}
+.na-find {border:1px solid var(--na-border);min-height:41px;}
+.na-find kbd {font:inherit;font-size:.7rem;padding:.1rem .35rem;background:var(--na-surface-soft);border-radius:5px;}
+.na-results {display:grid;gap:.25rem;margin-top:.75rem;}
+.na-results button {font-size:.92rem;text-align:left;}
+.na-results button:hover,.na-results button:focus-visible,.na-find:hover {background:var(--sky);color:var(--blue);}
+.cs-app-content {animation:naPageEnter .2s ease-out;}
+@keyframes naPageEnter {from{opacity:.25}to{opacity:1}}
+.cs-kpi-card,.cs-record-item,.cs-table-wrap,.cs-id-card {
+  border-radius:16px;background:var(--na-surface);border:1px solid var(--na-border);box-shadow:none;
+}
+.cs-kpi-card {position:relative;padding:1.1rem 1.25rem;}
+.cs-kpi-card::before {
+  content:"";display:block;width:28px;height:4px;position:static;
+  border-radius:3px;background:var(--blue);margin-bottom:.7rem;
+}
+.cs-kpi-card:nth-child(3n+2)::before {background:var(--mark-orange);}
+.cs-kpi-card:nth-child(3n)::before {background:var(--mark-green);}
+.cs-kpi-label {font-weight:700;letter-spacing:.02em;color:var(--na-text-secondary);}
+.cs-kpi-value {font-size:1.85rem;font-weight:820;letter-spacing:-.035em;color:var(--na-text);}
+.cs-record-item {background:var(--na-surface-soft);}
+.cs-rx-table th {background:var(--sky);color:var(--na-text);}
+.cs-id-card {
+  background:repeating-radial-gradient(circle at 100% 120%,transparent 0 17px,color-mix(in srgb,var(--blue) 12%,transparent) 18px 19px),var(--sky);
+}
+.cs-patient-id-value {color:var(--na-text);font-variant-numeric:tabular-nums;}
+.cs-qr-frame {background:white;border-radius:14px;}
+@media(max-width:1350px) {
+  .na-find :is(kbd,span),.cs-app-topbar .cs-theme-segment-btn span {display:none;}
+}
+@media(max-width:1024px) {
+  .na-dock {
+    display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;
+    position:fixed;bottom:0;left:0;right:0;max-width:660px;margin:auto;z-index:40;
+    background:var(--na-surface);border:1px solid var(--na-border);
+    border-radius:18px 18px 0 0;box-shadow:0 -5px 30px #08132b12;
+    padding:5px 5px calc(5px + env(safe-area-inset-bottom));
+  }
+  .na-dock button {flex-direction:column;gap:.3rem;padding:.5rem .15rem;font-size:.71rem;line-height:1.4;overflow-wrap:anywhere;}
+  .na-dock :is([aria-current],.na-more-active) {background:var(--sky);color:var(--blue);}
+  .na-dock :is([aria-current],.na-more-active) svg {color:var(--tangerine);}
+  .cs-app-shell:has(.na-dock) .cs-app-content {padding-bottom:calc(8rem + env(safe-area-inset-bottom));}
+  .cs-app-shell:has(input:focus,textarea:focus) .na-dock {display:none;}
+  body:has(.na-dock) .cs-connection-status {bottom:calc(7rem + env(safe-area-inset-bottom));}
+}
+@media(max-width:780px) {
+  .cs-entry-chooser > .cs-selection-bar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem;}
+  .cs-entry-chooser .cs-selection-pill {padding:.55rem .1rem;font-size:.78rem;white-space:normal;gap:.3rem;}
+  .cs-theme-segment-btn span {display:none;}
+  .cs-entry-topbar {padding:.75rem 4%;}
+}
+@media(max-width:640px) {
+  .cs-entry-hero {padding:1.2rem 1.1rem 29%;border-radius:18px;margin-bottom:.7rem;}
+  .cs-entry-hero-copy {max-width:100%;width:100%;}
+  .cs-entry-hero-copy h1 {font-size:1.75rem;}
+  .cs-entry-hero-copy .cs-muted {font-size:.88rem;}
+  .cs-entry-hero .na-skyline {width:89%;}
+  .cs-role-grid-primary,.cs-role-grid-bento {gap:.7rem;}
+  .cs-role-section-label {margin:1.2rem 0 .65rem;}
+  .cs-app-topbar-section {font-size:1.08rem;}
+  .cs-theme-segment-btn,.cs-lang-segment-btn {padding:.35rem .5rem;}
+  .cs-app-topbar-right {gap:.45rem;}
+  .cs-app-topbar {padding:.65rem .8rem;}
+  .cs-kpi-card {padding:.9rem;}
+  .cs-kpi-value {font-size:1.5rem;}
+}
+.cs-qr-frame .cs-qr-caption {color:#00664e;}
+.cs-sidebar-item-active::before {display:none;}
+@media(max-width:640px) {
+  .cs-role-card:not(.cs-role-card-compact) {padding:1rem;grid-template-columns:42px minmax(0,1fr);gap:.25rem .8rem;}
+  .cs-entry-topbar .cs-auth-header-actions {width:100%;justify-content:space-between;}
+  .cs-role-card .cs-role-icon {width:42px;height:42px;border-radius:13px;}
+  .cs-role-title {font-size:1.15rem;}
+  .cs-role-desc {font-size:.845rem;}
+  .cs-role-cta {margin-top:.4rem;}
+  .cs-entry-topbar {flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;}
+}
+.cs-auth-form-card {justify-content:flex-start;}
+.na-change-portal {align-self:flex-start;padding-inline:0;margin-bottom:.65rem;color:var(--blue);}
+.cs-auth-split > .cs-card {transition-property:color,background-color,border-color;}

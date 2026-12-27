@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { initI18n } from "./lib/i18n";
+import "@fontsource-variable/manrope/index.css";
 import "./styles.css";
+import "./interface.css";
 
 initI18n();
 

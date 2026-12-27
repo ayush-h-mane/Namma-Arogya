@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -196,7 +196,7 @@ describe("Green/Orange/White Palette, Night Mode Toggle, Sidebars & Selection Ba
     fireEvent.click(shellCollapse);
     expect(shellCollapse).toHaveAttribute("aria-expanded", "false");
 
-    fireEvent.click(screen.getByRole("button", { name: /prescriptions/i }));
+    fireEvent.click(within(screen.getByTestId("portal-sidebar")).getByRole("button", { name: /prescriptions/i }));
     expect(onSelect).toHaveBeenCalledWith("prescriptions");
   });
 

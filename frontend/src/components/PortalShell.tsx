@@ -1,3 +1,6 @@
+import { Menu, Search } from "lucide-react";
+import { SectionIcon } from "./SectionIcon";
+import { ModalDialog } from "./ModalDialog";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -28,38 +31,6 @@ interface PortalShellProps<T extends string = string> {
   readonly children: ReactNode;
 }
 
-function DefaultShellNavIcon({ index }: { index: number }) {
-  const variant = index % 4;
-  if (variant === 0) {
-    return (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="2.5" />
-        <path d="M8 9h8M8 13h5" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (variant === 1) {
-    return (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-        <circle cx="12" cy="12" r="8" />
-        <path d="M12 8v4l2.5 2.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (variant === 2) {
-    return (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-        <path d="M4 12h4l2.2-5 3.6 10 2.2-5H20" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-      <path d="M4 6h16M4 12h16M4 18h10" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 export function PortalShell<T extends string = string>({
   themeClass = "",
   badgeLabel,
@@ -79,6 +50,9 @@ export function PortalShell<T extends string = string>({
 }: PortalShellProps<T>) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 1024px)").matches ?? false);
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -119,6 +93,39 @@ export function PortalShell<T extends string = string>({
 
   const activeItem = items.find((item) => item.id === activeId) ?? items[0];
 
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 1024px)");
+    function resize() {
+      setCompact(media?.matches ?? false);
+      setMobileOpen(false);
+      setCollapsed(false);
+    }
+    function keys(event: KeyboardEvent) {
+      if (event.key === "Escape") setMobileOpen(false);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" &&
+          !document.querySelector('[role="dialog"]') && items.length > 1) {
+        event.preventDefault();
+        setQuery("");
+        setFinding(true);
+      }
+    }
+    media?.addEventListener?.("change", resize);
+    window.addEventListener("keydown", keys);
+    return () => {
+      media?.removeEventListener?.("change", resize);
+      window.removeEventListener("keydown", keys);
+    };
+  }, [items.length]);
+
+  function selectSection(id: T) {
+    onSelect(id);
+    setMobileOpen(false);
+    setFinding(false);
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  const results = items.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
+
   function handleOpenEditProfile() {
     setMobileOpen(false);
     if (onEditProfile) {
@@ -144,6 +151,7 @@ export function PortalShell<T extends string = string>({
         className={`cs-app-sidebar ${collapsed ? "cs-sidebar-collapsed" : ""} ${
           mobileOpen ? "cs-app-sidebar-open" : ""
         }`}
+        inert={compact && !mobileOpen}
         data-testid="portal-sidebar"
       >
         <div className="cs-app-sidebar-brand">
@@ -231,7 +239,7 @@ export function PortalShell<T extends string = string>({
         )}
 
         <nav className="cs-sidebar-nav cs-app-sidebar-nav" aria-label={navLabel}>
-          {items.map((item, idx) => {
+          {items.map((item) => {
             const active = item.id === activeId;
             return (
               <button
@@ -242,13 +250,10 @@ export function PortalShell<T extends string = string>({
                 className={`cs-sidebar-item ${active ? "cs-sidebar-item-active" : ""} ${
                   item.accent === "orange" ? "cs-sidebar-item-orange" : ""
                 }`}
-                onClick={() => {
-                  onSelect(item.id);
-                  setMobileOpen(false);
-                }}
+                onClick={() => selectSection(item.id)}
               >
                 <span className="cs-sidebar-item-icon">
-                  {item.icon ?? <DefaultShellNavIcon index={idx} />}
+                  {item.icon ?? <SectionIcon id={item.id} />}
                 </span>
                 <span className="cs-sidebar-item-label">{item.label}</span>
                 {item.badge !== undefined && (
@@ -317,13 +322,20 @@ export function PortalShell<T extends string = string>({
             </button>
             {showBack && <BackButton fallbackTo={backFallback} />}
             <div className="cs-app-topbar-heading">
+              <span className="na-portal-name">{badgeLabel}</span>
               <span className="cs-app-topbar-section">{activeItem?.label ?? badgeLabel}</span>
-              {displayName && <span className="cs-app-topbar-context">{displayName}</span>}
+
             </div>
             {extraActions}
           </div>
 
           <div className="cs-app-topbar-right">
+            {items.length > 1 && (
+              <button type="button" className="na-find" aria-label={t("app.findSection")}
+                onClick={() => { setQuery(""); setFinding(true); }}>
+                <Search size={17} aria-hidden="true" /><span>{t("app.findSection")}</span><kbd>Ctrl K</kbd>
+              </button>
+            )}
             <ThemeToggle />
             <LanguageToggle />
           </div>
@@ -332,6 +344,38 @@ export function PortalShell<T extends string = string>({
         <main className="cs-app-content">{children}</main>
       </div>
 
+      {compact && items.length > 1 && (
+        <nav className="na-dock" aria-label={t("app.quickAccess")}>
+          {items.slice(0, 3).map(item => (
+            <button key={item.id} type="button" aria-current={item.id === activeId ? "page" : undefined}
+              onClick={() => selectSection(item.id)}>
+              <SectionIcon id={item.id} /><span>{t("app.shortcuts." + item.id, { defaultValue: item.label })}</span>
+            </button>
+          ))}
+          <button type="button" onClick={() => setMobileOpen(true)}
+            aria-expanded={mobileOpen} className={items.slice(3).some(item => item.id === activeId) ? "na-more-active" : ""}>
+            <Menu size={19} aria-hidden="true"/><span>{t("app.menu")}</span>
+          </button>
+        </nav>
+      )}
+      <ModalDialog open={finding} onClose={() => setFinding(false)} title={t("app.findSection")}
+        eyebrow={badgeLabel} testId="section-finder">
+        <label className="cs-field">
+          <input type="search" autoFocus value={query} aria-label={t("app.findSection")}
+            placeholder={t("app.findSection")} onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter" && results[0]) selectSection(results[0].id);
+            }} />
+        </label>
+        <div className="na-results">
+          {results.map(item => (
+            <button key={item.id} type="button" onClick={() => selectSection(item.id)}>
+              <SectionIcon id={item.id} />{item.label}
+            </button>
+          ))}
+          {!results.length && <p className="cs-muted">{t("app.noSection")}</p>}
+        </div>
+      </ModalDialog>
       {!onEditProfile && (
         <ProfileEditModal
           open={profileModalOpen}

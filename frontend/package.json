@@ -13,8 +13,10 @@
     "security-check": "node scripts/check_no_secrets.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
     "@tanstack/react-query": "^5.66.0",
     "i18next": "^24.2.2",
+    "lucide-react": "^1.96.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-i18next": "^15.4.1",

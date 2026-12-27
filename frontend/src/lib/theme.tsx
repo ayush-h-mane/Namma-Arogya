@@ -58,7 +58,7 @@ function applyThemeToDom(resolvedTheme: ResolvedTheme, preference: ThemePreferen
   document.documentElement.style.colorScheme = resolvedTheme;
   const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.content = resolvedTheme === "dark" ? "#0a140f" : "#ffffff";
+    metaTheme.content = resolvedTheme === "dark" ? "#10131b" : "#ffffff";
   }
 }
 

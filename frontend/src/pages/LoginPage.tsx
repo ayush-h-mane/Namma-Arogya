@@ -1,3 +1,5 @@
+import { Activity, ArrowUpRight, HeartPulse, Stethoscope, Hospital, ClipboardPlus, Pill, CalendarClock, Microscope, ChartNoAxesCombined, ShieldPlus, ShieldCheck } from "lucide-react";
+import { CareSkyline } from "../components/CareSkyline";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -10,115 +12,6 @@ import { ThemeToggle } from "../components/ThemeToggle";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
-
-function PatientIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <circle cx="12" cy="8" r="4" />
-        <path d="M4 20c0-3.8 3.6-6 8-6s8 2.2 8 6" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function DoctorIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M4 7v4a5 5 0 0 0 10 0V7" strokeLinecap="round" />
-        <path d="M9 16v1a4 4 0 0 0 8 0v-2" strokeLinecap="round" />
-        <circle cx="17" cy="12" r="2" />
-      </svg>
-    </span>
-  );
-}
-
-function OwnerIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M4 21V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v15" strokeLinecap="round" />
-        <path d="M9 21v-5h6v5M12 8v4M10 10h4" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function NurseIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M4 12h4l2-5 4 10 2-5h4" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </span>
-  );
-}
-
-function PharmacyIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <rect x="5" y="4" width="14" height="16" rx="2" />
-        <path d="M9 12h6M12 9v6" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function ReceptionIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <rect x="4" y="4" width="16" height="16" rx="2" />
-        <path d="M8 9h8M8 13h5M8 17h3" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function LabIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M9 3h6M10 3v5l-5 9a2 2 0 0 0 1.7 3h10.6A2 2 0 0 0 19 17l-5-9V3" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M8 14h8" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function ManagerIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M3 20h18M5 16v-4M10 16V8M15 16v-6M20 16V5" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function InsuranceIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M12 3l7 3v5c0 4.8-3 8.4-7 10-4-1.6-7-5.2-7-10V6l7-3z" strokeLinejoin="round" />
-        <path d="M9 12h6M12 9v6" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
-
-function PlatformIcon() {
-  return (
-    <span className="cs-role-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" strokeLinecap="round" />
-      </svg>
-    </span>
-  );
-}
 
 function ShieldCheckIcon() {
   return (
@@ -360,13 +253,15 @@ export function LoginPage() {
           <div className="cs-entry-chooser" data-testid="portal-role-chooser">
             <div className="cs-entry-hero">
               <div className="cs-entry-hero-copy">
-                <span className="cs-eyebrow">{t("app.phaseBadge")}</span>
+                <span className="cs-eyebrow"><Activity size={18} aria-hidden="true" />{t("app.phaseBadge")}</span>
                 <h1>{t("auth.choosePortalTitle")}</h1>
                 <p className="cs-muted" style={{ marginBottom: 0 }}>
                   {t("auth.choosePortalSubtitle")}
                 </p>
               </div>
-              <SelectionBar
+              <CareSkyline />
+            </div>
+            <SelectionBar
                 testId="login-portal-filter"
                 variant="orange"
                 ariaLabel={t("auth.choosePortalTitle")}
@@ -379,7 +274,6 @@ export function LoginPage() {
                   { id: "governance", label: t("auth.filterGovernance"), badge: 2 },
                 ]}
               />
-            </div>
 
             {(portalGroupFilter === "all" || portalGroupFilter === "primary") && (
               <>
@@ -391,14 +285,12 @@ export function LoginPage() {
                 data-testid="choose-patient-portal"
                 onClick={() => choosePortal("patient")}
               >
-                <PatientIcon />
+                <span className="cs-role-icon" aria-hidden="true"><HeartPulse size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.patientOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.patientOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.patientOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -408,14 +300,12 @@ export function LoginPage() {
                 data-testid="choose-doctor-portal"
                 onClick={() => choosePortal("doctor")}
               >
-                <DoctorIcon />
+                <span className="cs-role-icon" aria-hidden="true"><Stethoscope size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.doctorOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.doctorOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.doctorOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
             </div>
@@ -434,14 +324,12 @@ export function LoginPage() {
                 data-testid="choose-owner-portal"
                 onClick={() => choosePortal("owner")}
               >
-                <OwnerIcon />
+                <span className="cs-role-icon" aria-hidden="true"><Hospital size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.ownerOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.ownerOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.ownerOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -451,14 +339,12 @@ export function LoginPage() {
                 data-testid="choose-nurse-portal"
                 onClick={() => choosePortal("nurse")}
               >
-                <NurseIcon />
+                <span className="cs-role-icon" aria-hidden="true"><ClipboardPlus size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.nurseOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.nurseOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.nurseOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -468,14 +354,12 @@ export function LoginPage() {
                 data-testid="choose-pharmacy-portal"
                 onClick={() => choosePortal("pharmacist")}
               >
-                <PharmacyIcon />
+                <span className="cs-role-icon" aria-hidden="true"><Pill size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.pharmacyOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.pharmacyOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.pharmacyOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -485,14 +369,12 @@ export function LoginPage() {
                 data-testid="choose-reception-portal"
                 onClick={() => choosePortal("receptionist")}
               >
-                <ReceptionIcon />
+                <span className="cs-role-icon" aria-hidden="true"><CalendarClock size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.receptionOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.receptionOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.receptionOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -502,14 +384,12 @@ export function LoginPage() {
                 data-testid="choose-lab-portal"
                 onClick={() => choosePortal("lab_technician")}
               >
-                <LabIcon />
+                <span className="cs-role-icon" aria-hidden="true"><Microscope size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.labOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.labOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.labOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -519,14 +399,12 @@ export function LoginPage() {
                 data-testid="choose-manager-portal"
                 onClick={() => choosePortal("manager")}
               >
-                <ManagerIcon />
+                <span className="cs-role-icon" aria-hidden="true"><ChartNoAxesCombined size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.managerOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.managerOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.managerOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
             </div>
@@ -545,14 +423,12 @@ export function LoginPage() {
                 data-testid="choose-insurance-portal"
                 onClick={() => choosePortal("insurer")}
               >
-                <InsuranceIcon />
+                <span className="cs-role-icon" aria-hidden="true"><ShieldPlus size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.insuranceOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.insuranceOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.insuranceOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
 
@@ -562,14 +438,12 @@ export function LoginPage() {
                 data-testid="choose-platform-portal"
                 onClick={() => choosePortal("platform_admin")}
               >
-                <PlatformIcon />
+                <span className="cs-role-icon" aria-hidden="true"><ShieldCheck size={25} strokeWidth={1.8} /></span>
                 <span className="cs-role-title">{t("auth.platformOptionTitle")}</span>
                 <p className="cs-role-desc">{t("auth.platformOptionDesc")}</p>
                 <span className="cs-role-cta">
                   {t("auth.platformOptionAction")}{" "}
-                  <span className="cs-role-arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <ArrowUpRight className="cs-role-arrow" size={18} aria-hidden="true" />
                 </span>
               </button>
             </div>
@@ -595,6 +469,7 @@ export function LoginPage() {
         ) : (
           <div className="cs-auth-split">
             <aside className="cs-card cs-auth-aside">
+              <CareSkyline />
               <span className="cs-badge" data-testid="selected-portal-badge">
                 {getPortalBadgeLabel(selectedPortal)}
               </span>
@@ -654,17 +529,16 @@ export function LoginPage() {
                   {t("auth.trustZeroPhi")}
                 </span>
               </div>
-              <button
-                type="button"
-                className="cs-btn cs-btn-secondary"
-                onClick={clearPortalChoice}
-                style={{ alignSelf: "flex-start" }}
-              >
-                &larr; {t("auth.changePortal")}
-              </button>
             </aside>
 
             <section className="cs-card cs-auth-form-card">
+              <button
+                type="button"
+                className="cs-btn cs-btn-quiet na-change-portal"
+                onClick={clearPortalChoice}
+              >
+                &larr; {t("auth.changePortal")}
+              </button>
               {mode === "login" ? (
                 <form
                   key={`login-${selectedPortal}`}
