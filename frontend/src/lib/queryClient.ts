@@ -34,6 +34,9 @@ export function createNammaArogyaQueryClient(): QueryClient {
         retry: shouldRetryRequest,
       },
       mutations: {
+        // Let the API guard reject offline writes immediately instead of queuing
+        // them for automatic execution when the browser reconnects.
+        networkMode: "always",
         retry: false,
       },
     },

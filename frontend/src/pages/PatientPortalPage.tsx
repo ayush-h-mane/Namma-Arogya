@@ -1195,6 +1195,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <span>Participating clinic</span>
                       <select
                         required
+                        disabled={bookAppointmentMutation.isPending}
                         value={bookClinicId}
                         onChange={(e) => {
                           setBookClinicId(e.target.value);
@@ -1214,7 +1215,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <span>Verified doctor</span>
                       <select
                         required
-                        disabled={!bookClinicId}
+                        disabled={!bookClinicId || bookAppointmentMutation.isPending}
                         value={bookDoctorId}
                         onChange={(e) => setBookDoctorId(e.target.value)}
                       >
@@ -1236,6 +1237,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                       <input
                         type="datetime-local"
                         required
+                        disabled={bookAppointmentMutation.isPending}
                         value={bookStart}
                         onChange={(e) => setBookStart(e.target.value)}
                       />
@@ -1244,6 +1246,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <label className="cs-field">
                       <span>Visit type</span>
                       <select
+                        disabled={bookAppointmentMutation.isPending}
                         value={bookVisitType}
                         onChange={(e) =>
                           setBookVisitType(
@@ -1268,6 +1271,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     <input
                       maxLength={500}
                       placeholder="e.g., General check-up or blood report review"
+                      disabled={bookAppointmentMutation.isPending}
                       value={bookNotes}
                       onChange={(e) => setBookNotes(e.target.value)}
                     />

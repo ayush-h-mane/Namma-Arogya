@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect, useMemo } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { PortalSkeleton } from "./components/PortalSkeleton";
+import { ConnectionStatus } from "./components/ConnectionStatus";
 import { SecurityGate } from "./components/SecurityGate";
 import { registerApiSecurityHook } from "./lib/apiClient";
 import { createNammaArogyaQueryClient } from "./lib/queryClient";
@@ -94,6 +95,13 @@ function AppRoutes() {
       getActiveTasks: () => [
         { queryKey: queryKeys.auth.me(), priority: 1 },
         { queryKey: queryKeys.health.ready(), priority: 2 },
+        ...queryClient.getQueryCache().findAll({ type: "active", stale: true })
+          .filter(({ state, queryKey }) =>
+            state.status === "error" && state.data === undefined &&
+            !["auth", "health"].includes(String(queryKey[0])) &&
+            state.error instanceof TypeError,
+          )
+          .map(({ queryKey }) => ({ queryKey, priority: 2 as const })),
       ],
     });
     const detachReconnect = reconnect.attach();
@@ -106,6 +114,7 @@ function AppRoutes() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <ConnectionStatus />
       <SecurityGate
         controller={securityChannel}
         onReturnToSignIn={() => navigate("/login", { replace: true })}

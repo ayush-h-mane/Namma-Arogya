@@ -3550,6 +3550,22 @@ html {
   }
 }
 
+.cs-connection-status {
+  position: fixed;
+  z-index: 10000;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 1.5rem);
+  background: #173d35;
+  color: white;
+  padding: 0.65rem 1rem;
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  pointer-events: none;
+}
+
 /* ---------- Reduced Motion Accessibility ---------- */
 
 @media (prefers-reduced-motion: reduce) {

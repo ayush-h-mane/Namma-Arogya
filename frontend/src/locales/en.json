@@ -1,5 +1,7 @@
 {
   "app": {
+    "offline": "Offline. Keep this tab open. Changes won’t be sent until you submit again.",
+    "reconnected": "Back online. Check any interrupted save before submitting again.",
     "name": "Namma Arogya",
     "subtitle": "Unified Digital Health Records",
     "phaseBadge": "Health Portal",

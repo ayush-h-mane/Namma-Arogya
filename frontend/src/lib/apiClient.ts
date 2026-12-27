@@ -7,7 +7,7 @@
  * - Parses RFC 7807 Problem Details and triggers security invalidation on 401/403 revocations.
  */
 
-import { getAccessToken, getSessionBindingToken } from "./authMemory";
+import { getAccessToken, getSessionBindingToken, subscribeAuthMemory } from "./authMemory";
 import type { SecurityEventType } from "./securityChannel";
 
 export interface ProblemDetails {
@@ -587,16 +587,88 @@ export function createIdempotencyKey(): string {
   return makeRequestId();
 }
 
-export async function apiRequest<T>(
-  path: string,
-  options: {
-    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-    body?: unknown;
-    signal?: AbortSignal;
-    skipAuthHeader?: boolean;
-    headers?: Record<string, string>;
-  } = {},
-): Promise<T> {
+interface RequestOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  signal?: AbortSignal;
+  skipAuthHeader?: boolean;
+  headers?: Record<string, string>;
+}
+
+// Never persist drafts or replay writes on reconnect. Only an explicit retry of
+// the same payload in this session may reuse a server-supported request key.
+const pendingWrites = new Map<string, Promise<unknown>>();
+const retryKeys = new Map<string, { key: string; timer: ReturnType<typeof setTimeout> }>();
+function forgetRetry(signature: string) {
+  clearTimeout(retryKeys.get(signature)?.timer);
+  retryKeys.delete(signature);
+}
+
+function rememberRetry(signature: string, key: string) {
+  forgetRetry(signature);
+  const timer = setTimeout(() => retryKeys.delete(signature), 15 * 60_000);
+  retryKeys.set(signature, { key, timer });
+}
+
+let writeSession = 0;
+subscribeAuthMemory(() => {
+  writeSession++;
+  pendingWrites.clear();
+  retryKeys.forEach((_, signature) => forgetRetry(signature));
+});
+
+export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? "GET";
+  if (method === "GET") return sendRequest<T>(path, options);
+  if (navigator.onLine === false) {
+    return Promise.reject(new ApiProblemError({
+      status: 0, code: "OFFLINE", title: "Offline",
+      detail: "Not sent. Keep this tab open and try again when you are online.",
+    }));
+  }
+
+  const signature = JSON.stringify([method, path, options.body]);
+  const pending = pendingWrites.get(signature);
+  if (pending) return pending as Promise<T>;
+  const request = writeOnce<T>(path, options, signature);
+  pendingWrites.set(signature, request);
+  const clear = () => {
+    if (pendingWrites.get(signature) === request) pendingWrites.delete(signature);
+  };
+  void request.then(clear, clear);
+  return request;
+}
+
+async function writeOnce<T>(path: string, options: RequestOptions, signature: string): Promise<T> {
+  const key = options.headers?.["Idempotency-Key"];
+  const previous = retryKeys.get(signature)?.key;
+  if (key && previous) {
+    options = { ...options, headers: { ...options.headers, "Idempotency-Key": previous } };
+  }
+  const session = writeSession;
+  try {
+    const result = await sendRequest<T>(path, options);
+    if (session === writeSession) forgetRetry(signature);
+    return result;
+  } catch (error) {
+    if (key && session === writeSession) {
+      if (error instanceof ApiProblemError && error.status < 500 && error.code !== "WRITE_IN_PROGRESS") {
+        forgetRetry(signature);
+      } else {
+        rememberRetry(signature, previous ?? key);
+      }
+    }
+    if (error instanceof TypeError || error instanceof SyntaxError) {
+      throw new ApiProblemError({
+        status: 0, code: "WRITE_UNCONFIRMED", title: "Save status unknown",
+        detail: "The connection was interrupted. Check whether the change was saved before retrying.",
+      });
+    }
+    throw error;
+  }
+}
+
+async function sendRequest<T>(path: string, options: RequestOptions): Promise<T> {
   const { method = "GET", body, signal, skipAuthHeader = false, headers: customHeaders } = options;
   const headers: Record<string, string> = {
     Accept: "application/json, application/problem+json",
