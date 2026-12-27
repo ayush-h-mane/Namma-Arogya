@@ -28,7 +28,22 @@ export function SecurityGate({ controller, onReturnToSignIn, children }: Securit
     return (
       <main className="cs-gate" role="alertdialog" aria-modal="true" aria-labelledby="cs-gate-title">
         <div className="cs-card cs-gate-card">
-          <span className="cs-badge cs-badge-warn">SECURITY BARRIER</span>
+          <div className="cs-modal-header" style={{ marginBottom: "0.35rem" }}>
+            <span className="cs-badge cs-badge-warn">SECURITY BARRIER</span>
+            <button
+              type="button"
+              className="cs-modal-close"
+              data-testid="security-gate-close"
+              aria-label={t("security.returnToSignIn")}
+              title={t("security.returnToSignIn")}
+              onClick={() => {
+                controller.acknowledgeBarrier();
+                onReturnToSignIn();
+              }}
+            >
+              &times;
+            </button>
+          </div>
           <h1 id="cs-gate-title">{t("security.lockedTitle")}</h1>
           <p>{t("security.lockedBody", { reason: barrier.reason ?? "SECURITY_EVENT" })}</p>
           <button

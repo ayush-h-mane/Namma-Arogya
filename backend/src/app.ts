@@ -51,6 +51,11 @@ import { InsurancePortalError, type InsuranceRepository } from "./insuranceRepos
 import { BackgroundJobQueue } from "./jobQueue.js";
 import { LabPortalError, type LabRepository } from "./labRepository.js";
 import { logError, logInfo, logWarn } from "./logger.js";
+import { inspectReportMagicBytes } from "./magicBytes.js";
+import {
+  InMemoryProfileAvatarRepository,
+  type ProfileAvatarRepository,
+} from "./profileAvatarRepository.js";
 import {
   PatientAccessGrantRequiredError,
   PatientLookupNotFoundError,
@@ -138,15 +143,19 @@ import {
   StartDoctorClinicSessionSchema,
   UnblockIpsSchema,
   UpdateDoctorAppointmentStatusSchema,
+  UpdateAccountProfileSchema,
   UpdateDraftEncounterSchema,
   UpdateLabOrderStatusSchema,
   UpdateNurseTaskStatusSchema,
   UpdateOwnerMemberStatusSchema,
   UpdatePatientProfileSchema,
+  UploadProfileAvatarSchema,
   VoidClinicBillSchema,
 } from "./schemas.js";
 
 const MAX_BODY_BYTES = 32 * 1024;
+const MAX_AVATAR_JSON_BYTES = 252 * 1024;
+const MAX_AVATAR_DECODED_BYTES = 180 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOCTOR_WORKSPACE_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/workspace$/;
 const DOCTOR_PATIENT_LOOKUP_RE = /^\/api\/v1\/clinics\/([^/]+)\/doctor\/patients\/lookup$/;
@@ -223,6 +232,7 @@ export interface ApiAppDependencies {
   readonly platformRepo?: PlatformRepository;
   readonly insuranceRepo?: InsuranceRepository;
   readonly mfaRepo?: MfaRepository;
+  readonly profileAvatarRepo?: ProfileAvatarRepository;
   readonly enforceDoctorMfa?: boolean;
   readonly enforcePrivilegedMfa?: boolean;
   readonly requireWriteConsentOtp?: boolean;
@@ -384,13 +394,14 @@ async function readJsonBody(
     clientIp: string;
     requestId: string;
   },
+  maxBytes: number = MAX_BODY_BYTES,
 ): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > MAX_BODY_BYTES) {
+    if (total > maxBytes) {
       throw new AuthGatewayError(
         413,
         "PAYLOAD_TOO_LARGE",
@@ -438,6 +449,7 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
   const jobQueue = deps.jobQueue ?? new BackgroundJobQueue();
   const latencyHistogram = deps.latencyHistogram ?? new LatencyHistogram();
   const requestTimeoutMs = deps.requestTimeoutMs ?? 25_000;
+  const defaultProfileAvatarRepo = new InMemoryProfileAvatarRepository();
 
   if (deps.platformRepo?.recordSecurityEvent) {
     const recordSecurityEvent = deps.platformRepo.recordSecurityEvent.bind(deps.platformRepo);
@@ -5173,6 +5185,189 @@ export function createApiRequestHandler(deps: ApiAppDependencies) {
         }
 
         sendJson(res, 200, updated, requestId);
+        return;
+      }
+
+      // Cross-Portal Account Profile & Verified Avatar Image endpoints
+      const profileAvatarRepo =
+        deps.profileAvatarRepo ?? defaultProfileAvatarRepo;
+
+      if (pathname === "/api/v1/profile/me" && method === "GET") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to view your account profile.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const accountProfile = await profileAvatarRepo.getAccountProfile({
+          userId: user.id,
+          email: user.email,
+          fallbackName: user.name,
+        });
+        sendJson(res, 200, accountProfile, requestId);
+        return;
+      }
+
+      if (pathname === "/api/v1/profile/me" && method === "PATCH") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to update your account profile.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req, {
+          securityShield,
+          pathname,
+          clientIp,
+          requestId,
+        });
+        const parsed = UpdateAccountProfileSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const updatedProfile = await profileAvatarRepo.updateAccountProfile({
+          userId: user.id,
+          email: user.email,
+          fullName: parsed.data.full_name,
+          contactPhone: parsed.data.contact_phone,
+          requestId,
+          clientIp,
+        });
+        if (parsed.data.full_name !== undefined) {
+          await deps.auth.updateUserName(user.id, parsed.data.full_name);
+        }
+        sendJson(res, 200, updatedProfile, requestId);
+        return;
+      }
+
+      if (pathname === "/api/v1/profile/avatar" && method === "GET") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to view your profile photo.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const avatar = await profileAvatarRepo.getAvatar(user.id);
+        sendJson(res, 200, avatar, requestId);
+        return;
+      }
+
+      if (pathname === "/api/v1/profile/avatar" && method === "PUT") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to upload your profile photo.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const raw = await readJsonBody(req, undefined, MAX_AVATAR_JSON_BYTES);
+        const parsed = UploadProfileAvatarSchema.safeParse(raw);
+        if (!parsed.success) {
+          sendProblem(res, {
+            status: 422,
+            code: "VALIDATION_ERROR",
+            title: "Validation failed",
+            detail: formatZodError(parsed.error),
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const decoded = Buffer.from(parsed.data.image_base64, "base64");
+        if (decoded.length === 0 || decoded.length > MAX_AVATAR_DECODED_BYTES) {
+          sendProblem(res, {
+            status: 422,
+            code: "INVALID_IMAGE_SIZE",
+            title: "Profile photo too large",
+            detail: "Profile photo must be between 1 byte and 180 KB.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const magic = inspectReportMagicBytes(decoded, parsed.data.mime_type);
+        if (!magic.valid || magic.detectedMime !== parsed.data.mime_type) {
+          sendProblem(res, {
+            status: 422,
+            code: "INVALID_IMAGE_SIGNATURE",
+            title: "Invalid image file",
+            detail:
+              magic.rejectionReason ??
+              "Uploaded image bytes do not match the declared JPEG, PNG, or WebP format.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        const sha256Hex = createHash("sha256").update(decoded).digest("hex");
+        const saved = await profileAvatarRepo.upsertAvatar({
+          userId: user.id,
+          mimeType: parsed.data.mime_type,
+          imageBase64: decoded.toString("base64"),
+          byteSize: decoded.length,
+          sha256Hex,
+          requestId,
+          clientIp,
+        });
+        sendJson(res, 200, saved, requestId);
+        return;
+      }
+
+      if (pathname === "/api/v1/profile/avatar" && method === "DELETE") {
+        const user = await deps.auth.getAuthenticatedUser(getHeader(req, "cookie"));
+        if (!user) {
+          sendProblem(res, {
+            status: 401,
+            code: "UNAUTHORIZED",
+            title: "Authentication required",
+            detail: "Sign in to remove your profile photo.",
+            instance: pathname,
+            requestId,
+          });
+          return;
+        }
+        await profileAvatarRepo.deleteAvatar({
+          userId: user.id,
+          requestId,
+          clientIp,
+        });
+        sendJson(
+          res,
+          200,
+          { has_avatar: false, mime_type: null, avatar_data_url: null, updated_at: null },
+          requestId,
+        );
         return;
       }
 

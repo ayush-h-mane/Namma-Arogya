@@ -1789,3 +1789,49 @@ export const labApi = {
       { method: "POST", body: { technician_notes: technicianNotes } },
     ),
 };
+
+export interface AccountProfileResponse {
+  user_id: string;
+  email: string;
+  full_name: string;
+  contact_phone: string | null;
+  avatar_data_url: string | null;
+  avatar_mime_type: "image/jpeg" | "image/png" | "image/webp" | null;
+  avatar_updated_at: string | null;
+}
+
+export interface ProfileAvatarResponse {
+  has_avatar: boolean;
+  mime_type: "image/jpeg" | "image/png" | "image/webp" | null;
+  avatar_data_url: string | null;
+  updated_at: string | null;
+}
+
+export const profileApi = {
+  getMe: (signal?: AbortSignal) =>
+    apiRequest<AccountProfileResponse>("/api/v1/profile/me", { signal }),
+
+  updateMe: (payload: { full_name?: string; contact_phone?: string }) =>
+    apiRequest<AccountProfileResponse>("/api/v1/profile/me", {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  getAvatar: (signal?: AbortSignal) =>
+    apiRequest<ProfileAvatarResponse>("/api/v1/profile/avatar", { signal }),
+
+  uploadAvatar: (payload: {
+    mime_type: "image/jpeg" | "image/png" | "image/webp";
+    image_base64: string;
+  }) =>
+    apiRequest<ProfileAvatarResponse>("/api/v1/profile/avatar", {
+      method: "PUT",
+      body: payload,
+    }),
+
+  deleteAvatar: () =>
+    apiRequest<ProfileAvatarResponse>("/api/v1/profile/avatar", {
+      method: "DELETE",
+    }),
+};
+

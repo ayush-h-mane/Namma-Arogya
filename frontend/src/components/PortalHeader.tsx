@@ -12,7 +12,7 @@ interface PortalHeaderProps {
   extraActions?: ReactNode;
   showBack?: boolean;
   backFallback?: string;
-  onSignOut: () => void;
+  onSignOut?: () => void;
   onSignOutAll?: () => void;
 }
 
@@ -22,8 +22,6 @@ export function PortalHeader({
   extraActions,
   showBack = true,
   backFallback = "/login",
-  onSignOut,
-  onSignOutAll,
 }: PortalHeaderProps) {
   const { t } = useTranslation();
 
@@ -45,14 +43,6 @@ export function PortalHeader({
         {extraActions}
         <ThemeToggle />
         <LanguageToggle />
-        <button type="button" className="cs-btn cs-btn-secondary" onClick={onSignOut}>
-          {t("auth.signOut")}
-        </button>
-        {onSignOutAll && (
-          <button type="button" className="cs-btn cs-btn-danger" onClick={onSignOutAll}>
-            {t("auth.signOutAll")}
-          </button>
-        )}
       </div>
     </header>
   );

@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
 import { PortalHeader } from "../components/PortalHeader";
+import { ProfileEditModal } from "../components/ProfileEditModal";
+import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
 import { clearAuthMemory } from "../lib/authMemory";
 import { queryKeys } from "../lib/queryKeys";
@@ -28,6 +30,7 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
   const [conflict, setConflict] = useState<ConflictDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
 
   const meQuery = useQuery({
     queryKey: queryKeys.auth.me(),
@@ -217,11 +220,19 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
               </section>
             )}
 
-            {info && <p className="cs-alert cs-alert-info">{info}</p>}
+            {info && (
+              <ToastBanner
+                tone="info"
+                message={info}
+                onDismiss={() => setInfo(null)}
+              />
+            )}
             {error && (
-              <p className="cs-alert cs-alert-error" role="alert">
-                {error}
-              </p>
+              <ToastBanner
+                tone="error"
+                message={error}
+                onDismiss={() => setError(null)}
+              />
             )}
 
             <section className="cs-card">
@@ -252,8 +263,52 @@ export function DoctorClinicSelectPage({ securityChannel }: DoctorClinicSelectPa
                 })}
               </ul>
             </section>
+
+            <section className="cs-card">
+              <div className="cs-section-header">
+                <div>
+                  <h2 style={{ margin: 0 }}>{t("portal.profileTitle", "Account & Session")}</h2>
+                  <p className="cs-muted" style={{ margin: "0.2rem 0 0" }}>
+                    {doctor.full_name} · {doctor.registration_number}
+                  </p>
+                </div>
+                <div className="cs-action-row">
+                  <button
+                    type="button"
+                    className="cs-btn cs-btn-secondary"
+                    data-testid="doctor-select-edit-profile-btn"
+                    onClick={() => setEditProfileOpen(true)}
+                  >
+                    {t("portal.editProfile", "Edit Profile")}
+                  </button>
+                  <button
+                    type="button"
+                    className="cs-btn cs-btn-quiet"
+                    onClick={() => void handleLogout(false)}
+                  >
+                    {t("auth.signOut")}
+                  </button>
+                  <button
+                    type="button"
+                    className="cs-btn cs-btn-danger"
+                    onClick={() => void handleLogout(true)}
+                  >
+                    {t("auth.signOutAll")}
+                  </button>
+                </div>
+              </div>
+            </section>
           </>
         )}
+
+        <ProfileEditModal
+          open={editProfileOpen}
+          onClose={() => setEditProfileOpen(false)}
+          fallbackName={doctor?.full_name}
+          onSaved={() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
+          }}
+        />
 
         <footer className="cs-zero-phi-note">{t("security.zeroPhiNotice")}</footer>
       </main>

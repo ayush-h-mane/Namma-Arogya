@@ -10,7 +10,8 @@
     "toggleTheme": "Theme mode",
     "navigationMenu": "Portal Navigation",
     "collapseSidebar": "Collapse sidebar",
-    "expandSidebar": "Expand sidebar"
+    "expandSidebar": "Expand sidebar",
+    "closeWindow": "Close"
   },
   "auth": {
     "choosePortalTitle": "Select how you want to continue",
@@ -146,7 +147,15 @@
     "emailReadOnly": "Email (account identity)",
     "statusLabel": "Account status",
     "consentRecorded": "DPDP registration consent recorded",
-    "saveProfile": "Save profile changes",
+    "saveProfile": "Save updated profile",
+    "saveUpdatedProfile": "Save updated profile",
+    "editProfile": "Edit Profile",
+    "cancelEdit": "Cancel",
+    "uploadPhoto": "Upload photo",
+    "changePhoto": "Change photo",
+    "removePhoto": "Remove photo",
+    "profilePhotoHint": "JPG, PNG, or WebP (auto-optimized)",
+    "noChangesYet": "Edit any field or upload a photo to save updates.",
     "savingProfile": "Saving...",
     "profileSaved": "Profile updated and audited successfully.",
     "readOnlyClinicalTitle": "Clinician-Authored Medical Records Are Read-Only",

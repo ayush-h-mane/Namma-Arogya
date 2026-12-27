@@ -10,7 +10,8 @@
     "toggleTheme": "ಥೀಮ್ ಮೋಡ್",
     "navigationMenu": "ಪೋರ್ಟಲ್ ನ್ಯಾವಿಗೇಷನ್",
     "collapseSidebar": "ಸೈಡ್‌ಬಾರ್ ಕುಗ್ಗಿಸಿ",
-    "expandSidebar": "ಸೈಡ್‌ಬಾರ್ ವಿಸ್ತರಿಸಿ"
+    "expandSidebar": "ಸೈಡ್‌ಬಾರ್ ವಿಸ್ತರಿಸಿ",
+    "closeWindow": "ಮುಚ್ಚಿ"
   },
   "auth": {
     "choosePortalTitle": "ಮುಂದುವರಿಯಲು ನಿಮ್ಮ ಪಾತ್ರವನ್ನು ಆಯ್ಕೆಮಾಡಿ",
@@ -146,7 +147,15 @@
     "emailReadOnly": "ಇಮೇಲ್ (ಖಾತೆ ಗುರುತು)",
     "statusLabel": "ಖಾತೆ ಸ್ಥಿತಿ",
     "consentRecorded": "DPDP ನೋಂದಣಿ ಸಮ್ಮತಿ ದಾಖಲಾಗಿದೆ",
-    "saveProfile": "ಪ್ರೊಫೈಲ್ ಬದಲಾವಣೆಗಳನ್ನು ಉಳಿಸಿ",
+    "saveProfile": "ನವೀಕರಿಸಿದ ಪ್ರೊಫೈಲ್ ಉಳಿಸಿ",
+    "saveUpdatedProfile": "ನವೀಕರಿಸಿದ ಪ್ರೊಫೈಲ್ ಉಳಿಸಿ",
+    "editProfile": "ಪ್ರೊಫೈಲ್ ತಿದ್ದುಪಡಿ",
+    "cancelEdit": "ರದ್ದುಮಾಡಿ",
+    "uploadPhoto": "ಫೋಟೋ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ",
+    "changePhoto": "ಫೋಟೋ ಬದಲಾಯಿಸಿ",
+    "removePhoto": "ಫೋಟೋ ತೆಗೆಯಿರಿ",
+    "profilePhotoHint": "JPG, PNG, ಅಥವಾ WebP (ಸ್ವಯಂ-ಗಾತ್ರ ಸರಿಹೊಂದಿಸಲಾಗುತ್ತದೆ)",
+    "noChangesYet": "ಬದಲಾವಣೆಗಳನ್ನು ಉಳಿಸಲು ಯಾವುದೇ ಮಾಹಿತಿಯನ್ನು ತಿದ್ದುಪಡಿ ಮಾಡಿ ಅಥವಾ ಫೋಟೋ ಸೇರಿಸಿ.",
     "savingProfile": "ಉಳಿಸಲಾಗುತ್ತಿದೆ...",
     "profileSaved": "ಪ್ರೊಫೈಲ್ ಯಶಸ್ವಿಯಾಗಿ ನವೀಕರಿಸಲಾಗಿದೆ.",
     "readOnlyClinicalTitle": "ವೈದ್ಯರು ಬರೆದ ವೈದ್ಯಕೀಯ ದಾಖಲೆಗಳು ಓದಲು ಮಾತ್ರ",

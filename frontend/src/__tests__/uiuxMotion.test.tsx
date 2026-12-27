@@ -113,7 +113,7 @@ describe("Namma Arogya Premium UI/UX, Clinical Motion & Accessibility", () => {
     expect(screen.queryByTestId("patient-qr-modal")).toBeNull();
 
     fireEvent.click(screen.getByTestId("patient-id-qr"));
-    fireEvent.click(screen.getByRole("button", { name: /close qr card/i }));
+    fireEvent.click(screen.getByTestId("qr-modal-close"));
     expect(screen.queryByTestId("patient-qr-modal")).toBeNull();
   });
 

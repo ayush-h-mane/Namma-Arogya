@@ -1,14 +1,28 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+
 interface ToastBannerProps {
   tone: "info" | "error";
   message: string;
   onDismiss?: () => void;
+  testId?: string;
 }
 
-export function ToastBanner({ tone, message, onDismiss }: ToastBannerProps) {
+export function ToastBanner({ tone, message, onDismiss, testId }: ToastBannerProps) {
+  const { t } = useTranslation();
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    setDismissed(false);
+  }, [message]);
+
+  if (dismissed) return null;
+
   return (
     <div
       className={`cs-alert cs-toast ${tone === "error" ? "cs-alert-error" : "cs-alert-info"}`}
       role={tone === "error" ? "alert" : "status"}
+      data-testid={testId}
     >
       <div className="cs-toast-content">
         <span className="cs-toast-icon" aria-hidden="true">
@@ -26,16 +40,19 @@ export function ToastBanner({ tone, message, onDismiss }: ToastBannerProps) {
         </span>
         <span>{message}</span>
       </div>
-      {onDismiss && (
-        <button
-          type="button"
-          className="cs-toast-close"
-          aria-label="Dismiss message"
-          onClick={onDismiss}
-        >
-          &times;
-        </button>
-      )}
+      <button
+        type="button"
+        className="cs-toast-close"
+        data-testid="toast-close-btn"
+        aria-label={t("app.dismissMessage", "Dismiss message")}
+        title={t("app.dismissMessage", "Dismiss message")}
+        onClick={() => {
+          setDismissed(true);
+          onDismiss?.();
+        }}
+      >
+        &times;
+      </button>
     </div>
   );
 }

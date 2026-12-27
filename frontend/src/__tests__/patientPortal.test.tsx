@@ -239,17 +239,31 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
       /clinician-authored medical records are read-only/i,
     );
 
+    // Save button must NOT be rendered in view mode before clicking Edit Profile
+    expect(screen.queryByTestId("save-profile-btn")).toBeNull();
+    fireEvent.click(screen.getByTestId("edit-profile-btn"));
+
+    // Save button must remain hidden until the user actually edits a field or photo
+    expect(screen.queryByTestId("save-profile-btn")).toBeNull();
+
     fireEvent.change(container.querySelector("input[name='full_name']")!, {
       target: { value: "Ananya R. Synthetic" },
     });
     fireEvent.change(container.querySelector("textarea[name='permanent_address']")!, {
       target: { value: "42 Synthetic Residency, Jayanagar, Bengaluru 560041" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /save profile changes/i }));
+
+    const saveBtn = screen.getByTestId("save-profile-btn");
+    expect(saveBtn).toHaveTextContent(/save updated profile/i);
+    fireEvent.click(saveBtn);
 
     await waitFor(() => {
       expect(screen.getByText(/profile updated and audited successfully/i)).toBeInTheDocument();
     });
+
+    // Toast has working x dismiss button
+    fireEvent.click(screen.getByTestId("toast-close-btn"));
+    expect(screen.queryByTestId("patient-profile-saved-toast")).toBeNull();
 
     await waitFor(() => {
       expect(screen.getByTestId("patient-concise-summary")).toHaveTextContent("Penicillin");

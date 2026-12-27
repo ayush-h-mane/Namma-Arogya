@@ -6519,4 +6519,80 @@ describe("Namma Arogya Slice 5 — Private S3 Diagnostic Reports, Magic-Byte Sec
     });
     expect(dupLab.status).toBe(409);
   });
+
+  it("supports authenticated account profile updates and magic-byte verified avatar upload/fetch/delete", async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Unauthenticated requests rejected with 401
+    expect((await fetch(`${baseUrl}/api/v1/profile/me`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/v1/profile/avatar`)).status).toBe(401);
+
+    // Register a Chemist so we have an authenticated cookie session
+    const reg = await fetch(`${baseUrl}/api/v1/auth/pharmacy/register`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.71",
+      },
+      body: JSON.stringify({
+        full_name: "Asha Chemist",
+        email: "asha.avatar@example.org",
+        contact_phone: "+919845099999",
+        password: "ChemistPass#2026",
+        store_name: "Asha Medicals",
+        store_address: "12 Residency Road Bengaluru 560025",
+        license_number: "KA-DL-2026-777",
+        gstin_number: "29ASHAE1234F1Z9",
+      }),
+    });
+    expect(reg.status).toBe(201);
+    const cookie = (reg.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    // 2. Spoofed SVG disguised as image/png rejected with 422 INVALID_IMAGE_SIGNATURE
+    const svgSpoofBase64 = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").toString("base64");
+    const spoofResp = await fetch(`${baseUrl}/api/v1/profile/avatar`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ mime_type: "image/png", image_base64: svgSpoofBase64 }),
+    });
+    expect(spoofResp.status).toBe(422);
+
+    // 3. Valid PNG magic-byte image accepted (200) & persisted
+    const validPngBase64 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]).toString("base64");
+    const putAvatar = await fetch(`${baseUrl}/api/v1/profile/avatar`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ mime_type: "image/png", image_base64: validPngBase64 }),
+    });
+    expect(putAvatar.status).toBe(200);
+    const avatarBody = (await putAvatar.json()) as { has_avatar: boolean; mime_type: string; avatar_data_url: string };
+    expect(avatarBody.has_avatar).toBe(true);
+    expect(avatarBody.mime_type).toBe("image/png");
+    expect(avatarBody.avatar_data_url.startsWith("data:image/png;base64,")).toBe(true);
+
+    // 4. PATCH /api/v1/profile/me updates display name & phone and reflects avatar
+    const patchMe = await fetch(`${baseUrl}/api/v1/profile/me`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ full_name: "Asha R. Chemist", contact_phone: "+919845088888" }),
+    });
+    expect(patchMe.status).toBe(200);
+    const meBody = (await patchMe.json()) as { full_name: string; contact_phone: string; avatar_data_url: string };
+    expect(meBody.full_name).toBe("Asha R. Chemist");
+    expect(meBody.contact_phone).toBe("+919845088888");
+    expect(meBody.avatar_data_url).toBe(avatarBody.avatar_data_url);
+
+    // 5. DELETE /api/v1/profile/avatar clears photo cleanly
+    const delAvatar = await fetch(`${baseUrl}/api/v1/profile/avatar`, {
+      method: "DELETE",
+      headers: { cookie },
+    });
+    expect(delAvatar.status).toBe(200);
+    const delBody = (await delAvatar.json()) as { has_avatar: boolean; avatar_data_url: string | null };
+    expect(delBody.has_avatar).toBe(false);
+    expect(delBody.avatar_data_url).toBeNull();
+  });
 });
