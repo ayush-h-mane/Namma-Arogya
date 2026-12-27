@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { BackButton } from "./BackButton";
 import { BrandMark } from "./BrandMark";
-import { LanguageToggle } from "./LanguageToggle";
-import { ThemeToggle } from "./ThemeToggle";
+import { HeaderOptions } from "./HeaderOptions";
 
 interface PortalHeaderProps {
   badgeLabel: string;
@@ -41,8 +40,7 @@ export function PortalHeader({
 
       <div className="cs-topbar-actions">
         {extraActions}
-        <ThemeToggle />
-        <LanguageToggle />
+        <HeaderOptions />
       </div>
     </header>
   );

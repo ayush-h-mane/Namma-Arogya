@@ -5,10 +5,9 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { BrandMark } from "../components/BrandMark";
-import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
 import { SelectionBar } from "../components/SelectionBar";
-import { ThemeToggle } from "../components/ThemeToggle";
+import { HeaderOptions } from "../components/HeaderOptions";
 import { ToastBanner } from "../components/ToastBanner";
 import { ApiProblemError, authApi, doctorApi, type PortalRole } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
@@ -243,8 +242,7 @@ export function LoginPage() {
           </div>
         </div>
         <div className="cs-auth-header-actions">
-          <ThemeToggle />
-          <LanguageToggle />
+          <HeaderOptions />
         </div>
       </header>
 

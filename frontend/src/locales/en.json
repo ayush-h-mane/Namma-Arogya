@@ -38,6 +38,7 @@
       "care_team": "Team",
       "rbac": "Access"
     },
+    "options": "Quick settings",
     "quickAccess": "Quick access",
     "findSection": "Find a section",
     "noSection": "No matching section. Try a different name.",

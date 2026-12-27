@@ -179,6 +179,8 @@ function AppRoutes() {
             />
             <Route path="*" element={<Navigate to="/login" replace />} />
               </Routes>
+              {["/login", "/register", "/owner/register", "/pharmacy/register", "/lab/register",
+                "/insurance/register", "/auth/reset-callback"].includes(location.pathname) && <SiteCredit />}
             </div>
           </Suspense>
         </NavigationHistoryProvider>
@@ -192,7 +194,6 @@ export function App() {
     <ThemeProvider>
       <BrowserRouter>
         <AppRoutes />
-        <SiteCredit />
       </BrowserRouter>
     </ThemeProvider>
   );

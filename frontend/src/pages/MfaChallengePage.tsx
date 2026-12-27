@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { BackButton } from "../components/BackButton";
 import { BrandMark } from "../components/BrandMark";
 import { PortalSkeleton } from "../components/PortalSkeleton";
-import { ThemeToggle } from "../components/ThemeToggle";
+import { HeaderOptions } from "../components/HeaderOptions";
 import { ApiProblemError, authApi, doctorApi } from "../lib/apiClient";
 import { clearAuthMemory, setAuthSessionState } from "../lib/authMemory";
 
@@ -163,7 +163,7 @@ export function MfaChallengePage() {
         </div>
         <div className="cs-auth-header-actions">
           <BackButton fallbackTo="/login?portal=doctor" />
-          <ThemeToggle />
+          <HeaderOptions themeOnly />
         </div>
       </header>
 

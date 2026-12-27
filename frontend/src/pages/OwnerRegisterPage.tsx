@@ -4,10 +4,9 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { BackButton } from "../components/BackButton";
 import { BrandMark } from "../components/BrandMark";
-import { LanguageToggle } from "../components/LanguageToggle";
 import { PasswordInput } from "../components/PasswordInput";
 import { PasswordStrengthHint } from "../components/PasswordStrengthHint";
-import { ThemeToggle } from "../components/ThemeToggle";
+import { HeaderOptions } from "../components/HeaderOptions";
 import { ApiProblemError, ownerApi } from "../lib/apiClient";
 
 export function OwnerRegisterPage() {
@@ -78,8 +77,7 @@ export function OwnerRegisterPage() {
         </div>
         <div className="cs-auth-header-actions">
           <BackButton fallbackTo="/login?portal=owner" />
-          <ThemeToggle />
-          <LanguageToggle />
+          <HeaderOptions />
         </div>
       </header>
 

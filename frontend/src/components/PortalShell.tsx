@@ -1,4 +1,3 @@
-import { SiteCredit } from "./SiteCredit";
 import { Menu, Search } from "lucide-react";
 import { SectionIcon } from "./SectionIcon";
 import { ModalDialog } from "./ModalDialog";
@@ -9,10 +8,9 @@ import { profileApi } from "../lib/apiClient";
 import { getNameInitials, PROFILE_AVATAR_CHANGED_EVENT } from "../lib/imageUpload";
 import { BackButton } from "./BackButton";
 import { BrandMark } from "./BrandMark";
-import { LanguageToggle } from "./LanguageToggle";
 import type { SidebarNavItem } from "./PortalSidebar";
 import { ProfileEditModal } from "./ProfileEditModal";
-import { ThemeToggle } from "./ThemeToggle";
+import { HeaderOptions } from "./HeaderOptions";
 
 interface PortalShellProps<T extends string = string> {
   readonly themeClass?: string;
@@ -327,7 +325,6 @@ export function PortalShell<T extends string = string>({
               <span className="cs-app-topbar-section">{activeItem?.label ?? badgeLabel}</span>
 
             </div>
-            {extraActions}
           </div>
 
           <div className="cs-app-topbar-right">
@@ -337,13 +334,11 @@ export function PortalShell<T extends string = string>({
                 <Search size={17} aria-hidden="true" /><span>{t("app.findSection")}</span><kbd>Ctrl K</kbd>
               </button>
             )}
-            <ThemeToggle />
-            <LanguageToggle />
+            <HeaderOptions>{extraActions}</HeaderOptions>
           </div>
         </header>
 
         <main className="cs-app-content">{children}</main>
-        <SiteCredit />
       </div>
 
       {compact && items.length > 1 && (
