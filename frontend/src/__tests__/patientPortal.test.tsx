@@ -1,3 +1,4 @@
+import { within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -265,7 +266,11 @@ describe("Namma Arogya V1 Slice 1 — Patient Registration & Patient Portal Prof
     fireEvent.click(screen.getByTestId("toast-close-btn"));
     expect(screen.queryByTestId("patient-profile-saved-toast")).toBeNull();
 
+    expect(screen.queryByTestId("patient-concise-summary")).toBeNull();
+    fireEvent.click(within(screen.getByTestId("portal-sidebar")).getByRole("button", { name: /^summary$/i }));
     await waitFor(() => {
+      expect(screen.queryByTestId("patient-id-qr")).toBeNull();
+      expect(screen.queryByLabelText("Health record snapshot")).toBeNull();
       expect(screen.getByTestId("patient-concise-summary")).toHaveTextContent("Penicillin");
     });
 

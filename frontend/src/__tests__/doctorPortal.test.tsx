@@ -1,3 +1,4 @@
+import { within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -261,6 +262,10 @@ describe("Namma Arogya V1 Slice 2 — Doctor Clinic Session & Conflict UI", () =
         "Read-Only Enforced",
       );
     });
+
+    fireEvent.click(within(screen.getByTestId("portal-sidebar")).getByRole("button", { name: /history & surgeries/i }));
+    await waitFor(() => expect(screen.queryByTestId("doctor-longitudinal-summary")).toBeNull());
+    expect(screen.getByTestId("patient-id-qr")).toBeInTheDocument();
 
     channel.destroy();
   });

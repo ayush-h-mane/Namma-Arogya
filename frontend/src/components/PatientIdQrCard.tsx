@@ -7,17 +7,26 @@ import { generateQrMatrix, qrMatrixToSvgPath } from "../lib/qrCode";
 interface PatientIdQrCardProps {
   patientId: string;
   fullName: string;
-  copied: boolean;
-  onCopy: () => void;
+  copied?: boolean;
+  onCopy?: () => void;
+  clinician?: boolean;
 }
 
 export function PatientIdQrCard({
   patientId,
   fullName,
-  copied,
+  copied: externalCopied,
   onCopy,
+  clinician,
 }: PatientIdQrCardProps) {
   const { t } = useTranslation();
+  const [localCopied, setLocalCopied] = useState(false);
+  const copied = externalCopied ?? localCopied;
+  useEffect(() => {
+    if (!localCopied) return;
+    const timer = setTimeout(() => setLocalCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [localCopied]);
   const [qrExpanded, setQrExpanded] = useState(false);
 
   const qrSvg = useMemo(() => {
@@ -44,17 +53,17 @@ export function PatientIdQrCard({
       >
         <div className="cs-id-card-main">
           <div className="cs-id-card-details">
-            <span className="cs-eyebrow">{t("portal.patientIdTitle")}</span>
+            <span className="cs-eyebrow">{clinician ? "Namma Arogya Patient ID" : t("portal.patientIdTitle")}</span>
             <h1 className="cs-patient-id-value" data-testid="portal-namma-arogya-id">
               {patientId}
             </h1>
             <p className="cs-id-card-holder">{fullName}</p>
-            <p className="cs-muted cs-id-card-hint">{t("portal.patientIdHint")}</p>
+            <p className="cs-muted cs-id-card-hint">{clinician ? "Confirm the patient’s name and ID before entering clinical information." : t("portal.patientIdHint")}</p>
             <div className="cs-action-row">
               <button
                 type="button"
                 className={`cs-btn cs-btn-secondary ${copied ? "cs-btn-copied" : ""}`}
-                onClick={onCopy}
+                onClick={onCopy ?? (() => navigator.clipboard?.writeText(patientId).then(() => setLocalCopied(true)).catch(() => setLocalCopied(false)))}
               >
                 {copied ? (
                   <>
@@ -137,7 +146,7 @@ export function PatientIdQrCard({
             >
               &times;
             </button>
-            <span className="cs-eyebrow">{t("portal.patientIdTitle")}</span>
+            <span className="cs-eyebrow">{clinician ? "Namma Arogya Patient ID" : t("portal.patientIdTitle")}</span>
             <p className="cs-patient-id-value" style={{ fontSize: "1.45rem" }}>
               {patientId}
             </p>

@@ -332,3 +332,21 @@ button:focus-visible,a:focus-visible,select:focus-visible {
 .cs-auth-form-card {justify-content:flex-start;}
 .na-change-portal {align-self:flex-start;padding-inline:0;margin-bottom:.65rem;color:var(--blue);}
 .cs-auth-split > .cs-card {transition-property:color,background-color,border-color;}
+.na-credit {
+  text-align:center;font-size:.77rem;line-height:1.6;color:var(--na-text-secondary);
+  padding:1rem .75rem calc(1rem + env(safe-area-inset-bottom));margin-top:auto;
+}
+.na-credit a {font-weight:750;white-space:nowrap;color:var(--blue);text-underline-offset:3px;}
+.na-credit a:hover {color:var(--tangerine);}
+#root:has(.cs-app-shell) > .na-credit {display:none;}
+.na-clinic-tools > summary {cursor:pointer;color:var(--blue);font-weight:700;padding:.6rem 0;}
+.na-clinic-tools > section {margin-top:1rem;}
+.na-history, .na-history li {color:var(--na-text);}
+.na-history {padding-inline-start:1.4rem;line-height:1.65;overflow-wrap:anywhere;}
+.na-history li {margin:.6rem 0;padding-left:.25rem;}
+.na-history li::marker {color:var(--mint);}
+@media(max-width:1024px) {
+  .cs-app-shell:has(.na-dock) .cs-app-content {padding-bottom:1rem;}
+  .cs-app-shell:has(.na-dock) .na-credit {padding-bottom:calc(8rem + env(safe-area-inset-bottom));}
+}
+@media print {.na-credit {display:none;}}

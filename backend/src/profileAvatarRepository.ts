@@ -98,6 +98,12 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
     return getSharedPool();
   }
 
+  private async beginForUser(client: pg.PoolClient, userId: string): Promise<void> {
+    await client.query("BEGIN");
+    // Transaction-local so the avatar policy sees this owner only until commit/rollback.
+    await client.query("SELECT set_config('app.current_user_id', $1, true)", [userId]);
+  }
+
   private async insertAudit(
     client: pg.PoolClient,
     params: {
@@ -122,7 +128,10 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
         params.actorUserId,
         params.action,
         params.resourceType,
-        params.resourceId,
+        // Auth keys are opaque text. Only UUIDs fit audit_logs.resource_id.
+        // actor_user_id always retains the authenticated owner of this self-service action.
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.resourceId)
+          ? params.resourceId : null,
         params.requestId,
         params.clientIp,
         JSON.stringify(cleanMeta),
@@ -132,16 +141,21 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
 
   async getAvatar(userId: string): Promise<ProfileAvatarDTO> {
     const pool = await this.getPool();
-    const res = await pool.query<AvatarRow>(
-      `
-      SELECT mime_type, image_base64, updated_at
-      FROM public.user_profile_avatars
-      WHERE user_id = $1
-      LIMIT 1
-      `,
-      [userId],
-    );
-    return mapAvatarRow(res.rows[0]);
+    const client = await pool.connect();
+    try {
+      await this.beginForUser(client, userId);
+      const res = await client.query<AvatarRow>(
+        "SELECT mime_type, image_base64, updated_at FROM public.user_profile_avatars WHERE user_id = $1",
+        [userId],
+      );
+      await client.query("COMMIT");
+      return mapAvatarRow(res.rows[0]);
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async getAccountProfile(params: {
@@ -150,7 +164,7 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
     fallbackName?: string | null;
   }): Promise<AccountProfileDTO> {
     const pool = await this.getPool();
-    const [patRes, docRes, staffRes, insRes, avatarRes] = await Promise.all([
+    const [patRes, docRes, staffRes, insRes, avatar] = await Promise.all([
       pool.query<{ full_name: string; contact_number: string }>(
         `SELECT full_name, contact_number FROM public.patients WHERE user_id = $1 LIMIT 1`,
         [params.userId],
@@ -167,13 +181,10 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
         `SELECT underwriter_full_name, contact_phone FROM public.insurer_profiles WHERE user_id = $1 LIMIT 1`,
         [params.userId],
       ),
-      pool.query<AvatarRow>(
-        `SELECT mime_type, image_base64, updated_at FROM public.user_profile_avatars WHERE user_id = $1 LIMIT 1`,
-        [params.userId],
-      ),
+      this.getAvatar(params.userId),
     ]);
 
-    const avatar = mapAvatarRow(avatarRes.rows[0]);
+
     const fullName =
       patRes.rows[0]?.full_name ??
       docRes.rows[0]?.full_name ??
@@ -210,7 +221,7 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
     const pool = await this.getPool();
     const client = await pool.connect();
     try {
-      await client.query("BEGIN");
+      await this.beginForUser(client, params.userId);
       const updatedFields: string[] = [];
 
       if (params.fullName !== undefined) {
@@ -288,7 +299,7 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
     const pool = await this.getPool();
     const client = await pool.connect();
     try {
-      await client.query("BEGIN");
+      await this.beginForUser(client, params.userId);
       const res = await client.query<AvatarRow>(
         `
         INSERT INTO public.user_profile_avatars (
@@ -333,7 +344,7 @@ export class PostgresProfileAvatarRepository implements ProfileAvatarRepository 
     const pool = await this.getPool();
     const client = await pool.connect();
     try {
-      await client.query("BEGIN");
+      await this.beginForUser(client, params.userId);
       const res = await client.query(
         `DELETE FROM public.user_profile_avatars WHERE user_id = $1`,
         [params.userId],

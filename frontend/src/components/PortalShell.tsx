@@ -1,3 +1,4 @@
+import { SiteCredit } from "./SiteCredit";
 import { Menu, Search } from "lucide-react";
 import { SectionIcon } from "./SectionIcon";
 import { ModalDialog } from "./ModalDialog";
@@ -342,6 +343,7 @@ export function PortalShell<T extends string = string>({
         </header>
 
         <main className="cs-app-content">{children}</main>
+        <SiteCredit />
       </div>
 
       {compact && items.length > 1 && (

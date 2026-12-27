@@ -1,3 +1,4 @@
+import { SiteCredit } from "./components/SiteCredit";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useMemo } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
@@ -191,6 +192,7 @@ export function App() {
     <ThemeProvider>
       <BrowserRouter>
         <AppRoutes />
+        <SiteCredit />
       </BrowserRouter>
     </ThemeProvider>
   );

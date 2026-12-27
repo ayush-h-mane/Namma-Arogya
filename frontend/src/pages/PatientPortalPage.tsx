@@ -1,3 +1,4 @@
+import { HistorySummary } from "../components/HistorySummary";
 import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
@@ -491,21 +492,22 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
           </section>
         ) : profileQuery.data ? (
           <>
-            <PatientIdQrCard
+            {activeTab === "profile" && <PatientIdQrCard
               patientId={profileQuery.data.namma_arogya_id}
               fullName={profileQuery.data.full_name}
               copied={copied}
               onCopy={() => void handleCopyId()}
-            />
+            />}
 
-            {/* Concise Health Summary Banner (OD-04 Deterministic Rollup) */}
             {recordsQuery.isLoading && (
               <section role="status" aria-label="Loading health summary">
+                {activeTab === "profile" && (
                 <div className="cs-kpi-grid">
                   {Array.from({ length: 5 }, (_, index) => (
                     <div key={index} className="cs-skeleton-block" style={{ height: 108 }} />
                   ))}
                 </div>
+                )}
                 <InlineSkeleton rows={4} label="Loading health records..." />
               </section>
             )}
@@ -516,8 +518,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                 action={<button type="button" className="cs-btn cs-btn-secondary" onClick={() => void recordsQuery.refetch()}>Retry</button>}
               />
             )}
-            {records && (
-              <>
+            {activeTab === "profile" && records && (
                 <section className="cs-kpi-grid" aria-label="Health record snapshot">
                   <button
                     type="button"
@@ -552,58 +553,6 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                   </button>
                 </section>
 
-                <section className="cs-card" data-testid="patient-concise-summary">
-                <div className="cs-section-header">
-                  <span className="cs-badge">Concise History Summary (Read-Only)</span>
-                  <button
-                    type="button"
-                    className="cs-btn cs-btn-quiet"
-                    onClick={() =>
-                      printHealthSummarySheet({
-                        patient: profileQuery.data!,
-                        summary: records.summary,
-                        prescriptions: records.prescriptions,
-                      })
-                    }
-                  >
-                    {t("portal.printSummary")}
-                  </button>
-                </div>
-                <dl className="cs-meta-grid">
-                  <div className={records.summary.active_allergies.length ? "cs-meta-allergy" : ""}>
-                    <dt>Active Allergies</dt>
-                    <dd>
-                      {records.summary.active_allergies.length
-                        ? records.summary.active_allergies.join(", ")
-                        : "None recorded"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Ongoing Medical / Dental Conditions</dt>
-                    <dd>
-                      {records.summary.ongoing_conditions.length
-                        ? records.summary.ongoing_conditions.join(", ")
-                        : "None recorded"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Surgeries</dt>
-                    <dd>
-                      {records.summary.recent_surgeries.length
-                        ? records.summary.recent_surgeries.join(", ")
-                        : "None recorded"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Finalized Visits &amp; Prescriptions</dt>
-                    <dd>
-                      {records.summary.total_finalized_encounters} visits ·{" "}
-                      {records.summary.active_prescriptions_count} Rx
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-              </>
             )}
 
             <div key={activeTab} className="cs-tab-panel">
@@ -928,25 +877,24 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
             )}
 
             {activeTab === "summary" && records && (
-              <section className="cs-card">
-                <h2>Recent Finalized Clinical Visits</h2>
-                {records.summary.recent_encounter_headlines.length === 0 ? (
-                  <EmptyState title="No finalized clinical visits recorded yet." description="Your visits appear here after your doctor finalizes them." />
-                ) : (
-                  <div className="cs-record-list">
-                    {records.summary.recent_encounter_headlines.map((h) => (
-                      <article key={h.encounter_id} className="cs-record-item">
-                        <span className="cs-badge">
-                          {h.discipline.toUpperCase()} · {h.status.toUpperCase()}
-                        </span>
-                        <h4 style={{ margin: "0.35rem 0 0.15rem" }}>{h.chief_complaint}</h4>
-                        <div className="cs-muted" style={{ fontSize: "0.84rem" }}>
-                          {h.encounter_date} · {h.doctor_name} · {h.clinic_name}
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
+                <section className="cs-card" data-testid="patient-concise-summary">
+                <div className="cs-section-header">
+                  <span className="cs-badge">Medical history summary</span>
+                  <button
+                    type="button"
+                    className="cs-btn cs-btn-quiet"
+                    onClick={() =>
+                      printHealthSummarySheet({
+                        patient: profileQuery.data!,
+                        summary: records.summary,
+                        prescriptions: records.prescriptions,
+                      })
+                    }
+                  >
+                    {t("portal.printSummary")}
+                  </button>
+                </div>
+                <HistorySummary records={records} />
               </section>
             )}
 
@@ -1495,11 +1443,13 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
             )}
             </div>
 
+            {activeTab === "profile" && (
             <section className="cs-card" data-testid="clinical-readonly-notice">
               <span className="cs-badge cs-badge-warn">Read-Only Policy</span>
               <h2>{t("portal.readOnlyClinicalTitle")}</h2>
               <p className="cs-muted">{t("portal.readOnlyClinicalBody")}</p>
             </section>
+            )}
           </>
         ) : null}
 

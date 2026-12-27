@@ -1,3 +1,4 @@
+import { PatientIdQrCard } from "../components/PatientIdQrCard";
 import { DraftForm } from "../components/DraftForm";
 import { LoadError } from "../components/LoadError";
 import { ActionLabel } from "../components/ActionLabel";
@@ -653,6 +654,8 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
           </section>
         ) : workspaceQuery.data ? (
           <>
+            <details key={activePatient?.patient_id ?? "clinic"} open={!activePatient} className="na-clinic-tools">
+              <summary>{workspaceQuery.data.active_session.clinic_name} · {t("doctor.lookupTitle")}</summary>
             <section className="cs-card cs-patient-id-card" data-testid="doctor-active-clinic">
               <span className="cs-badge">{t("doctor.activeShiftBanner")}</span>
               <h1>{workspaceQuery.data.active_session.clinic_name}</h1>
@@ -830,20 +833,22 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
               </section>
             )}
 
+            </details>
             {/* Slices 3 & 4: Verified Patient Chart, Cross-Provider Longitudinal History & Authoring */}
             {activePatient && (
               <section className="cs-card cs-patient-id-card" data-testid="doctor-patient-chart">
                 <div className="cs-patient-id-header">
                   <div>
                     <span className="cs-badge">{t("doctor.grantActiveBadge")}</span>
-                    <h2 style={{ margin: "0.35rem 0 0" }}>{activePatient.full_name}</h2>
-                    <p className="cs-contour-pill">{activePatient.namma_arogya_id}</p>
                   </div>
                   <div className="cs-muted" style={{ fontSize: "0.82rem" }}>
                     Grant expires: {new Date(activePatient.grant_expires_at).toLocaleString()}
                   </div>
                 </div>
 
+                <PatientIdQrCard key={activePatient.patient_id} clinician
+                  patientId={activePatient.namma_arogya_id} fullName={activePatient.full_name} />
+                {activeTab === "timeline" && (
                 <dl className="cs-meta-grid">
                   <div>
                     <dt>{t("register.contactNumber")}</dt>
@@ -859,6 +864,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   </div>
                 </dl>
 
+                )}
                 {actionMessage && (
                   <div style={{ marginTop: "0.85rem" }}>
                     <ToastBanner
@@ -888,7 +894,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                   </p>
                 ) : record ? (
                   <>
-                    {/* Concise Deterministic Rollup Summary */}
+                    {activeTab === "timeline" && <>
                     <div className="cs-section-header" style={{ marginTop: "0.85rem" }}>
                       <span className="cs-eyebrow">Clinical Summary</span>
                       <button
@@ -940,6 +946,7 @@ export function DoctorPortalPage({ securityChannel }: DoctorPortalPageProps) {
                       </div>
                     </dl>
 
+                    </>}
                     <div key={activeTab} className="cs-tab-panel">
                     {activeTab === "timeline" && (
                       <div style={{ marginTop: "1.25rem" }}>
