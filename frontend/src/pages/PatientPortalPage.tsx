@@ -677,7 +677,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                                 ? ` (${profileQuery.data.emergency_contact_phone})`
                                 : ""
                             }`
-                          : "Not specified"}
+                          : profileQuery.data.emergency_contact_phone || "Not specified"}
                       </dd>
                     </div>
                     <div>

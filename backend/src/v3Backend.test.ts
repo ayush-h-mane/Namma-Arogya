@@ -1830,6 +1830,7 @@ describe("Namma Arogya V3 Complete Backend & Database Modules A–E", () => {
     const profJson = (await profRes.json()) as PatientProfileDTO;
     expect(profJson.blood_group).toBe("O+");
     expect(profJson.emergency_contact_name).toBe("Kiran Rao");
+    expect(profJson.emergency_contact_phone).toBe("+919900112233");
 
     // 2. Family linking & revocation
     const famRes = await fetch(`${srv.baseUrl}/api/v1/portal/family`, {

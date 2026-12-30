@@ -388,3 +388,26 @@ button:focus-visible,a:focus-visible,select:focus-visible {
   .na-options-panel .cs-theme-segment .cs-theme-segment-btn span {display:inline;}
   .na-options-panel select {max-width:100%;min-width:0;}
 }
+
+/* ISO ID-1 at actual size. The outline and labels work with background printing off. */
+#na-print-id {display:none;}
+@media print {
+  body:has(> #na-print-id) > :not(#na-print-id) {display:none !important;}
+  body:has(> #na-print-id) {background:white;margin:0;padding:0;}
+  #na-print-id {
+    display:flex;flex-direction:column;box-sizing:border-box;
+    width:85.6mm;min-height:54mm;break-inside:avoid;margin:4mm auto;
+    border:.3mm solid #193450;border-radius:3mm;padding:3mm 4mm;
+    color:#142c47;background:white;font:9pt/1.25 "Segoe UI",Arial,sans-serif;
+    print-color-adjust:exact;
+  }
+  #na-print-id :is(header,div,footer) {display:flex;align-items:center;gap:2mm;}
+  #na-print-id header {font-size:13pt;letter-spacing:-.35pt;border-bottom:.5mm solid #00755c;padding-bottom:2mm;}
+  #na-print-id small {font-size:6.6pt;text-transform:uppercase;letter-spacing:.8pt;font-weight:700;color:#435871;}
+  #na-print-id header small {margin-left:auto;border-left:.9mm solid #e46a26;padding-left:2mm;}
+  #na-print-id div {flex:1;justify-content:space-between;padding:1mm 0;}
+  #na-print-id div svg {width:26mm;height:26mm;flex:none;}
+  #na-print-id b {display:block;font-size:10pt;overflow-wrap:anywhere;margin:.5mm 0 1.5mm;}
+  #na-print-id section strong {display:block;font: bold 13pt/1.3 "Courier New",monospace;white-space:nowrap;}
+  #na-print-id footer {justify-content:space-between;border-top:.25mm solid #a6b4bf;padding-top:1.8mm;font-size:7.5pt;}
+}

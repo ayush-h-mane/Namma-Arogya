@@ -90,16 +90,6 @@ function openPrintDocument(title: string, bodyHtml: string): void {
       margin-top: 10px;
       font-size: 12.5px;
     }
-    .id-card {
-      max-width: 460px;
-      margin: 24px auto;
-      border: 1.5px solid #1e5c54;
-      border-radius: 10px;
-      padding: 20px;
-      background: #faf9f5;
-    }
-    .id-card-body { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-top: 14px; }
-    .id-code { font-size: 22px; font-weight: 700; color: #1e5c54; margin: 6px 0; }
     .footer {
       margin-top: 28px;
       padding-top: 10px;
@@ -370,36 +360,43 @@ export function printHealthSummarySheet(params: {
 }
 
 export function printPatientIdCard(params: { fullName: string; patientId: string }): void {
-  const matrix = generateQrMatrix(params.patientId);
-  const { viewBoxSize, pathData } = qrMatrixToSvgPath(matrix, 2);
-  openPrintDocument(
-    `Namma Arogya Patient ID — ${params.patientId}`,
-    `
-    <div class="id-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <div>
-          <p class="brand" style="font-size:16px">Namma Arogya · ನಮ್ಮ ಆರೋಗ್ಯ</p>
-          <p class="sub">Patient Health Identification Card</p>
-        </div>
-      </div>
-      <div class="id-card-body">
-        <div>
-          <div class="meta-label">Patient Name</div>
-          <div class="meta-value" style="font-size:15px">${escapeHtml(params.fullName)}</div>
-          <div class="meta-label" style="margin-top:10px">Patient ID</div>
-          <div class="id-code mono">${escapeHtml(params.patientId)}</div>
-          <div class="sub">Present at participating clinics for audited record lookup.</div>
-        </div>
-        <svg width="108" height="108" viewBox="0 0 ${viewBoxSize} ${viewBoxSize}" role="img" aria-label="QR code for ${escapeHtml(
-          params.patientId,
-        )}" style="background:#fff;border:1px solid #dedad0;border-radius:6px;flex-shrink:0">
-          <rect width="${viewBoxSize}" height="${viewBoxSize}" fill="#ffffff" />
-          <path d="${pathData}" fill="#1f2925" />
-        </svg>
-      </div>
+  // Print the current document so mobile browsers need no popup permissions.
+  const { viewBoxSize, pathData } = qrMatrixToSvgPath(generateQrMatrix(params.patientId), 4);
+  document.getElementById("na-print-id")?.remove();
+  const card = document.createElement("article");
+  card.id = "na-print-id";
+  card.innerHTML = `
+    <header>
+      <svg width="26" height="26" viewBox="0 0 40 40" aria-hidden="true">
+        <path d="M20 6v14h14" stroke="#00755c" stroke-width="11" stroke-linecap="round"/>
+        <path d="M6 20h14v14" stroke="#e46a26" stroke-width="11" stroke-linecap="round"/>
+        <circle cx="20" cy="20" r="5" fill="#152942" stroke="white" stroke-width="2"/>
+      </svg>
+      <strong>Namma Arogya</strong><small>Health ID</small>
+    </header>
+    <div>
+      <section>
+        <small>Patient name</small>
+        <b dir="auto">${escapeHtml(params.fullName)}</b>
+        <small>Patient ID</small>
+        <strong>${escapeHtml(params.patientId)}</strong>
+      </section>
+      <svg viewBox="0 0 ${viewBoxSize} ${viewBoxSize}" aria-label="Patient ID QR code">
+        <rect width="100%" height="100%" fill="white"/>
+        <path d="${pathData}" fill="black"/>
+      </svg>
     </div>
-    `,
-  );
+    <footer>Present at the clinic <span>Scan to identify</span></footer>`;
+  document.body.append(card);
+  const cleanup = () => card.remove();
+  window.addEventListener("afterprint", cleanup, { once: true });
+  try {
+    window.print();
+  } catch (error) {
+    cleanup();
+    window.removeEventListener("afterprint", cleanup);
+    throw error;
+  }
 }
 
 function formatInrPaise(paise: number): string {
