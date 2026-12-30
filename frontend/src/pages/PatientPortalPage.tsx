@@ -876,10 +876,10 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
               </section>
             )}
 
-            {activeTab === "summary" && records && (
+            {activeTab === "summary" && records && records.patient_id === profileQuery.data.patient_id && (
                 <section className="cs-card" data-testid="patient-concise-summary">
                 <div className="cs-section-header">
-                  <span className="cs-badge">Medical history summary</span>
+                  <span className="cs-badge">{t("historyView.title")}</span>
                   <button
                     type="button"
                     className="cs-btn cs-btn-quiet"
@@ -894,7 +894,7 @@ export function PatientPortalPage({ securityChannel }: PatientPortalPageProps) {
                     {t("portal.printSummary")}
                   </button>
                 </div>
-                <HistorySummary records={records} />
+                <HistorySummary key={profileQuery.data.patient_id} records={records} />
               </section>
             )}
 

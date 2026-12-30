@@ -1,0 +1,31 @@
+{
+  "fixture": "SYNTHETIC TEST ONLY — ten documented points",
+  "patient_id": "test",
+  "namma_arogya_id": "NA-7K4M-9P2X-Q",
+  "clinical_records_read_only": true,
+  "summary": {
+    "active_allergies": ["Penicillin"], "ongoing_conditions": ["Asthma"],
+    "recent_surgeries": ["Appendectomy (2020-02-01)"], "recent_encounter_headlines": [],
+    "total_finalized_encounters": 3, "active_prescriptions_count": 2
+  },
+  "history_entries": [
+    {"id":"a","category":"allergy","clinical_status":"active","title":"Penicillin","recorded_date":"2022-04-03"},
+    {"id":"b","category":"medical_condition","clinical_status":"active","title":"Asthma","recorded_date":"2023-06-07"},
+    {"id":"c","category":"medical_condition","clinical_status":"resolved","title":"Ankle sprain","recorded_date":"2024-01-02"}
+  ],
+  "surgeries": [
+    {"id":"d","category":"surgery","clinical_status":"completed","title":"Appendectomy","recorded_date":"2020-02-01"}
+  ],
+  "encounters": [
+    {"id":"e","status":"finalized","encounter_date":"2024-01-03","chief_complaint":"Ankle pain"},
+    {"id":"f","status":"finalized","encounter_date":"2025-08-14","chief_complaint":"Routine review"},
+    {"id":"g","status":"finalized","encounter_date":"2025-02-03","chief_complaint":"Dental check"}
+  ],
+  "prescriptions": [
+    {"status":"finalized","finalized_at":"2024-01-03","items":[{"medicine_name":"Paracetamol"}]},
+    {"status":"amended","finalized_at":"2023-06-07","items":[{"medicine_name":"Salbutamol"}],
+     "addenda":[{"created_at":"2023-06-08","correction_text":"Prescription discontinued."}]}
+  ],
+  "reports": [{"title":"Blood count","upload_status":"verified","verified_at":"2025-08-14"}],
+  "appointments": []
+}

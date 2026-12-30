@@ -411,3 +411,8 @@ button:focus-visible,a:focus-visible,select:focus-visible {
   #na-print-id section strong {display:block;font: bold 13pt/1.3 "Courier New",monospace;white-space:nowrap;}
   #na-print-id footer {justify-content:space-between;border-top:.25mm solid #a6b4bf;padding-top:1.8mm;font-size:7.5pt;}
 }
+.na-summarize {margin:.4rem 0 1rem;min-height:44px;}
+#na-summary-result:not(:empty) {padding:1rem;margin-bottom:1.25rem;border-radius:12px;background:var(--sky);color:var(--na-text);overflow-wrap:anywhere;}
+#na-summary-result p {margin:0;line-height:1.65;color:inherit;}
+#na-summary-result p+p {margin-top:.45rem;}
+@media(max-width:640px){.na-summarize{width:100%;}}

@@ -1,46 +1,83 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import fixture from "../../../tests/release/synthetic-history.json";
 import { HistorySummary } from "../components/HistorySummary";
 import type { PatientPortalRecords } from "../lib/apiClient";
-import { historyFacts, summarize } from "../lib/historySummary";
+import { initI18n } from "../lib/i18n";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const rich = fixture as unknown as PatientPortalRecords;
+const empty = {
+  ...rich, summary: { ...rich.summary, active_allergies: [], ongoing_conditions: [], recent_surgeries: [],
+    active_prescriptions_count: 0, total_finalized_encounters: 0 },
+  history_entries: [], surgeries: [], encounters: [], reports: [], prescriptions: [],
+};
+const summarize = () => fireEvent.click(screen.getByRole("button", { name: "Summarize" }));
+const result = () => document.getElementById("na-summary-result");
 
-const records = {
-  summary: { active_allergies: ["Penicillin"], ongoing_conditions: [], recent_surgeries: [], recent_encounter_headlines: [] },
-  history_entries: [{ id: "1", title: "Old condition", clinical_status: "resolved" }],
-  surgeries: [], prescriptions: [], reports: [],
-  encounters: [{ chief_complaint: "Cough", private_clinical_notes: "private", patient_id: "secret" },
-    { chief_complaint: "draft text", status: "draft" }],
-} as unknown as PatientPortalRecords;
+beforeEach(async () => { await initI18n().changeLanguage("en"); });
+afterEach(cleanup);
 
-it("keeps active allergies separate and excludes private fields and drafts", async () => {
-  const prompt = vi.fn().mockResolvedValue(JSON.stringify(["Past condition resolved.", "Visit for cough.", "No prescriptions listed."]));
-  const destroy = vi.fn();
-  vi.stubGlobal("LanguageModel", { availability: async () => "available", create: async () => ({ prompt, destroy }) });
-  render(<HistorySummary records={records} />);
-  await screen.findByText("Visit for cough.");
-  expect(screen.getAllByRole("listitem")).toHaveLength(4);
-  expect(screen.getByText(/Penicillin/)).toBeTruthy();
-  expect(prompt.mock.calls[0]?.[0]).toContain("Old condition");
-  expect(prompt.mock.calls[0]?.[0]).not.toMatch(/private|secret|draft text/);
-  expect(destroy).toHaveBeenCalled();
+it("summarizes ten documented points on demand without a browser AI model", () => {
+  render(<HistorySummary records={rich} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(10);
+  expect(result()).toBeEmptyDOMElement();
+  summarize();
+  expect(result()?.children).toHaveLength(3);
+  expect(result()).toHaveTextContent("Active allergies — Penicillin");
+  expect(result()).toHaveTextContent("Ongoing conditions — Asthma · Resolved — Ankle sprain");
+  expect(result()).toHaveTextContent("Latest visit — 2025-08-14 · Prescriptions on file — 2");
+  expect(screen.getByRole("list")).toHaveTextContent("Prescription discontinued.");
+  expect(result()).not.toHaveTextContent(/Salbutamol|active prescription/i);
+  fireEvent.click(screen.getByRole("button", { name: "Hide summary" }));
+  expect(result()).toBeEmptyDOMElement();
 });
 
-it("retains a labeled record summary if the model returns invalid content", async () => {
-  vi.stubGlobal("LanguageModel", { availability: async () => "available",
-    create: async () => ({ prompt: async () => '["one"]', destroy: vi.fn() }) });
-  render(<HistorySummary records={records} />);
-  await screen.findByText(/could not summarize/);
-  expect(screen.getAllByRole("listitem")).toHaveLength(4);
-  expect(screen.queryByText("one")).toBeNull();
+it("shows an empty state, keeps negation intact and omits drafts, private notes and rejected reports", () => {
+  const { rerender } = render(<HistorySummary records={empty} />);
+  expect(screen.queryByRole("button")).toBeNull();
+  rerender(<HistorySummary records={{ ...empty,
+    encounters: [{ ...rich.encounters[0]!, chief_complaint: "No fever", private_clinical_notes: "PRIVATE" },
+      { ...rich.encounters[1]!, status: "draft", chief_complaint: "DRAFT" }],
+    prescriptions: [{ ...rich.prescriptions[0]!, status: "draft" }],
+    reports: [{ ...rich.reports![0]!, upload_status: "rejected" }],
+  }} />);
+  summarize();
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.getByRole("list")).toHaveTextContent("No fever");
+  expect(document.body).not.toHaveTextContent(/PRIVATE|DRAFT|Paracetamol|Blood count/);
+  expect(result()).toHaveTextContent("Ongoing conditions — Not recorded");
+  expect(result()).not.toHaveTextContent(/fever/i);
 });
 
-it("processes early and late records before generating a combined summary", async () => {
-  const prompt = vi.fn().mockResolvedValue('["First","Second","Third"]');
-  const model = { create: async () => ({ prompt, destroy: vi.fn() }), availability: async () => "available" };
-  await summarize(model, [...historyFacts(records), { details: "a".repeat(8000) }, { details: "b".repeat(2000) }], new AbortController().signal);
-  expect(prompt).toHaveBeenCalledTimes(3);
-  expect(prompt.mock.calls[1]?.[0]).toContain("bbbb");
-  expect(prompt.mock.calls[2]?.[0]).toContain("highlights");
+it("flags conflicting statuses and explicitly retains dated corrections", () => {
+  const item = rich.history_entries[0]!;
+  render(<HistorySummary records={{ ...empty, history_entries: [item,
+    { ...item, id: "updated", clinical_status: "resolved", addenda: [
+      { id: "edit", created_at: "2026-01-01", correction_text: "Entered in error." } as typeof item.addenda[number],
+    ] }],
+  }} />);
+  summarize();
+  expect(result()).toHaveTextContent("Review conflicting or corrected entries — Penicillin");
+  expect(result()).not.toHaveTextContent("Active allergies — Penicillin");
+  expect(result()).not.toHaveTextContent("Active allergies — Not recorded");
+  expect(screen.getByRole("list")).toHaveTextContent("Correction · 2026-01-01 · Entered in error.");
+});
+
+it("limits points and clears output on a refresh or patient change", () => {
+  const { rerender } = render(<HistorySummary records={{ ...rich, encounters: [...rich.encounters, ...rich.encounters] }} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(10);
+  summarize();
+  rerender(<HistorySummary records={rich} />);
+  expect(result()).toBeEmptyDOMElement();
+  summarize();
+  rerender(<HistorySummary records={{ ...empty, patient_id: "second", surgeries: rich.surgeries }} />);
+  expect(result()).toBeEmptyDOMElement();
+  expect(document.body).not.toHaveTextContent("Penicillin");
+});
+
+it("renders Kannada controls and status labels", async () => {
+  await initI18n().changeLanguage("kn");
+  render(<HistorySummary records={rich} />);
+  fireEvent.click(screen.getByRole("button", { name: "ಸಾರಾಂಶ ತೋರಿಸಿ" }));
+  expect(result()).toHaveTextContent("ಸಕ್ರಿಯ ಅಲರ್ಜಿಗಳು");
 });
