@@ -41,7 +41,7 @@ This document summarizes the 26 production engineering controls implemented acro
 - **p50 / p95 / p99 Latency Monitoring (`GET /api/v1/platform/observability` & CloudWatch):**
   - Live `LatencyHistogram` exposes per-route and global percentiles in the Platform Admin console; `infrastructure/security/provision-aws-security.ps1` defines CloudWatch metric `NammaArogyaApiLatencyMs` and p95 alarm `NammaArogya-API-P95-LatencyHigh` (`>= 1000ms`).
 - **Automated Rollback (`infrastructure/security/verify-and-rollback.mjs`, `.github/workflows/deploy-verify-rollback.yml`):**
-  - Runs readiness & 18 Pre-PHI security gates with retries and executes `aws amplifygen3 rollback -e <env> --yes` if post-deploy checks fail.
+  - Runs readiness and 18 HTTP smoke checks with retries and executes `aws amplifygen3 rollback -e <env> --yes` if post-deploy checks fail. See [release evidence](SECURITY_AND_DR_PLAN.md#release-evidence) for the separate MFA, restore and privacy checks.
 
 ---
 

@@ -1,10 +1,10 @@
 /**
- * Namma Arogya Slice 6 (Track A) — Live Pre-PHI Security Gate Smoke Verifier.
+ * Namma Arogya Slice 6 (Track A) — HTTP smoke verifier.
  *
  * Usage:
  *   node backend/scripts/verify-pre-phi-gates.mjs https://namma-arogya.amplify.app
  *
- * Non-destructive read-only & unauthenticated boundary checks (uses zero real PHI or secrets):
+ * Synthetic login and unauthenticated boundary checks (uses zero real PHI or secrets):
  *  1. Readiness probe (`GET /api/v1/health/ready`) returns HTTP 200 & checks ok.
  *  2. Full HTTP security headers verified on API responses (HSTS, CSP, Permissions-Policy,
  *     COOP, CORP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Cache-Control).
@@ -40,7 +40,7 @@ function record(ok, label, detail = "") {
 }
 
 async function main() {
-  console.log(`Verifying Namma Arogya Pre-PHI security gates against ${baseUrl}...\n`);
+  console.log(`Running Namma Arogya HTTP smoke checks against ${baseUrl}...\n`);
 
   // 1. Health readiness + API security headers
   const readyResp = await fetch(`${baseUrl}/api/v1/health/ready`);
@@ -100,7 +100,7 @@ async function main() {
     "SPA index.html has zero legacy ClinicSphere references",
   );
 
-  console.log(`\nSummary: ${failed === 0 ? "ALL PRE-PHI GATES PASSED" : `${failed} CHECK(S) FAILED`}`);
+  console.log(`\nSummary: ${failed === 0 ? "HTTP SMOKE CHECKS PASSED (MFA enforcement, recovery and privacy review excluded)" : `${failed} CHECK(S) FAILED`}`);
   if (failed > 0) process.exit(1);
 }
 

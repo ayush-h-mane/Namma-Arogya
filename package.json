@@ -18,10 +18,14 @@
     "build:amplify": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint backend/dist/server.js --route /api --static-dir frontend/dist",
     "typecheck": "npm run typecheck --workspace=frontend && npm run typecheck --workspace=backend",
     "test": "npm run test --workspace=frontend && npm run test --workspace=backend",
+    "test:database": "node --test tests/release/database.test.mjs",
+    "test:print": "node --test tests/release/print.test.mjs",
     "security-check": "npm run security-check --workspace=frontend"
   },
   "devDependencies": {
     "@aws-amplifygen3/adapter-nodejs": "^1.0.1",
-    "jsdom": "^31.3.0"
+    "@electric-sql/pglite": "^0.6.4",
+    "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.1"
   }
 }

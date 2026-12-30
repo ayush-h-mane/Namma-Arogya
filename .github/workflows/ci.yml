@@ -37,5 +37,19 @@ jobs:
       - name: Run Vitest unit & security tests (frontend + backend)
         run: npm test
 
-      - name: Verify Amplify Gen 3 full-stack production build
-        run: npm run build:amplify
+      - name: Build frontend and backend
+        run: |
+          npm run build
+          test -s frontend/dist/index.html
+          test -s backend/dist/server.js
+
+      - name: Test encrypted contacts and tenant isolation on migrated PostgreSQL
+        run: npm run test:database
+
+      - name: Package and verify Amplify Gen 3 artifacts
+        run: |
+          npm run build:amplify
+          test -s .amplify/deployment-manifest.json
+          test -s .amplify/static/index.html
+          test -s .amplify/compute/default/index.js
+          test -s .amplify/compute/default/app/backend/dist/server.js

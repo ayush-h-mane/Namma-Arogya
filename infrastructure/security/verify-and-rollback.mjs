@@ -2,7 +2,7 @@
  * Namma Arogya — Automated Post-Deploy Health Verification & AWS Amplify Gen 3 Rollback.
  *
  * Runs `/api/v1/health/ready` + `backend/scripts/verify-pre-phi-gates.mjs` with retries.
- * If health or security gates fail after retries, invokes `aws amplifygen3 rollback`
+ * If health or HTTP smoke checks fail after retries, invokes `aws amplifygen3 rollback`
  * unless `--dry-run` is passed.
  *
  * Usage:
@@ -63,7 +63,7 @@ async function verifyTarget() {
 
 const ok = await verifyTarget();
 if (ok) {
-  console.log(`[verify-and-rollback] PASSED all readiness & Pre-PHI security gates for ${targetUrl}.`);
+  console.log(`[verify-and-rollback] Passed readiness and HTTP smoke checks for ${targetUrl}.`);
   process.exit(0);
 }
 
